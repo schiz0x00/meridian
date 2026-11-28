@@ -1,0 +1,301 @@
+import { z } from "zod";
+
+/* -------------------------------------------------------------------------- */
+/* Shared primitives                                                           */
+/* -------------------------------------------------------------------------- */
+
+export const isoDateTimeSchema = z.string().min(1);
+export const idSchema = z.string().min(1).max(128);
+export const hostSchema = z.string().trim().min(1).max(255);
+export const portSchema = z.number().int().min(1).max(65535);
+export const tagSchema = z.string().trim().min(1).max(48);
+export const hexColorSchema = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Expected a 6-digit hex colour");
+
+export const themeModeSchema = z.enum(["system", "light", "dark"]);
+export const densitySchema = z.enum(["comfortable", "compact"]);
+export const authTypeSchema = z.enum(["password", "key"]);
+export const containerRuntimeSchema = z.enum(["docker", "podman"]);
+export const terminalTypeSchema = z.enum(["ssh", "mosh"]);
+
+/* -------------------------------------------------------------------------- */
+/* Settings                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export const terminalSettingsSchema = z.object({
+  fontFamily: z.string().min(1).max(120),
+  fontSize: z.number().int().min(6).max(40),
+  themeId: z.string().min(1).max(80),
+  cursorStyle: z.enum(["block", "bar", "underline"]),
+  cursorBlink: z.boolean(),
+  scrollback: z.number().int().min(0).max(200_000),
+});
+
+export const monitoringSettingsSchema = z.object({
+  intervalSeconds: z.number().int().min(1).max(300),
+  pauseWhenHidden: z.boolean(),
+  historyPoints: z.number().int().min(60).max(10_000),
+});
+
+export const notificationSettingsSchema = z.object({
+  alerts: z.boolean(),
+  scripts: z.boolean(),
+  desktop: z.boolean(),
+});
+
+export const securitySettingsSchema = z.object({
+  autoLockMinutes: z.number().int().min(0).max(240),
+  lockOnMinimize: z.boolean(),
+});
+
+export const networkSettingsSchema = z.object({
+  proxyId: z.string().min(1).max(128).nullable(),
+});
+
+export const assistantSettingsSchema = z.object({
+  defaultProviderId: z.string().min(1).max(128).nullable(),
+});
+
+export const settingsSchema = z.object({
+  theme: themeModeSchema,
+  density: densitySchema,
+  reduceMotion: z.boolean(),
+  terminal: terminalSettingsSchema,
+  monitoring: monitoringSettingsSchema,
+  notifications: notificationSettingsSchema,
+  security: securitySettingsSchema,
+  network: networkSettingsSchema,
+  assistant: assistantSettingsSchema,
+});
+
+export const settingsPatchSchema = z.object({
+  theme: themeModeSchema.optional(),
+  density: densitySchema.optional(),
+  reduceMotion: z.boolean().optional(),
+  terminal: terminalSettingsSchema.partial().optional(),
+  monitoring: monitoringSettingsSchema.partial().optional(),
+  notifications: notificationSettingsSchema.partial().optional(),
+  security: securitySettingsSchema.partial().optional(),
+  network: networkSettingsSchema.partial().optional(),
+  assistant: assistantSettingsSchema.partial().optional(),
+});
+
+/* -------------------------------------------------------------------------- */
+/* Inventory                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export const failoverTargetSchema = z.object({
+  host: hostSchema,
+  port: portSchema,
+  jumpServerId: idSchema.optional(),
+});
+
+export const serverInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  host: hostSchema,
+  port: portSchema,
+  username: z.string().trim().min(1).max(128),
+  authType: authTypeSchema,
+  keyId: idSchema.optional(),
+  groupIds: z.array(idSchema).max(100),
+  tags: z.array(tagSchema).max(100),
+  notes: z.string().max(10_000),
+  terminalType: terminalTypeSchema,
+  jumpServerId: idSchema.optional(),
+  proxyId: idSchema.optional(),
+  failover: failoverTargetSchema.optional(),
+  startupScript: z.string().max(20_000).optional(),
+  sftpDefaultDir: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine((v) => v.startsWith("/"), {
+      message: "SFTP directory must be an absolute path",
+    }),
+  metricsEnabled: z.boolean(),
+  containersEnabled: z.boolean(),
+  containerRuntime: containerRuntimeSchema,
+  agentForwarding: z.boolean(),
+  keepaliveSeconds: z.number().int().min(0).max(3600),
+  wolMac: z
+    .string()
+    .regex(/^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/, "Expected a MAC address")
+    .optional(),
+  defaultInterface: z.string().min(1).max(64).optional(),
+  hiddenDisks: z.array(z.string().min(1).max(512)).max(200),
+  /** Write-only credential input. Never persisted directly. */
+  password: z.string().max(4096).optional(),
+  /** Write-only key passphrase input. Never persisted directly. */
+  passphrase: z.string().max(4096).optional(),
+});
+
+export const groupSchema = z.object({
+  id: idSchema.optional(),
+  name: z.string().trim().min(1).max(80),
+  color: hexColorSchema,
+});
+
+export const keyImportSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  privateKey: z.string().min(1).max(200_000),
+  passphrase: z.string().max(4096).optional(),
+  comment: z.string().max(500).optional(),
+});
+
+export const keyGenerateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  algorithm: z.enum(["ed25519", "rsa-2048", "rsa-4096"]),
+  comment: z.string().max(500).optional(),
+  passphrase: z.string().max(4096).optional(),
+});
+
+export const snippetSchema = z.object({
+  id: idSchema.optional(),
+  name: z.string().trim().min(1).max(120),
+  command: z.string().min(1).max(100_000),
+  description: z.string().max(2000),
+  tags: z.array(tagSchema).max(50),
+});
+
+export const tunnelSchema = z.object({
+  id: idSchema.optional(),
+  name: z.string().trim().min(1).max(120),
+  serverId: idSchema,
+  type: z.enum(["local", "remote", "dynamic"]),
+  bindHost: z.string().min(1).max(255),
+  localPort: portSchema,
+  remoteHost: z.string().max(255),
+  remotePort: portSchema,
+  autoStart: z.boolean(),
+});
+
+export const alertRuleSchema = z.object({
+  id: idSchema.optional(),
+  name: z.string().trim().min(1).max(120),
+  metric: z.enum(["cpu", "memory", "disk", "load", "offline", "container"]),
+  operator: z.enum(["gt", "gte", "lt", "lte", "eq", "neq"]),
+  threshold: z.number().finite().min(0).max(100_000),
+  durationSeconds: z.number().int().min(0).max(86_400),
+  scope: z.enum(["all", "server", "group"]),
+  scopeId: idSchema.optional(),
+  severity: z.enum(["info", "warning", "critical"]),
+  cooldownSeconds: z.number().int().min(0).max(86_400),
+  enabled: z.boolean(),
+});
+
+export const proxySchema = z.object({
+  id: idSchema.optional(),
+  name: z.string().trim().min(1).max(120),
+  host: hostSchema,
+  port: portSchema,
+  authType: authTypeSchema,
+  username: z.string().trim().max(128),
+  password: z.string().max(4096).optional(),
+});
+
+/* -------------------------------------------------------------------------- */
+/* Backup                                                                      */
+/* -------------------------------------------------------------------------- */
+
+const backupRecordSchema = z.object({ id: z.string().min(1) }).passthrough();
+
+export const backupDataSchema = z.object({
+  servers: z.array(backupRecordSchema).max(5000).optional(),
+  groups: z.array(backupRecordSchema).max(5000).optional(),
+  keys: z.array(backupRecordSchema).max(5000).optional(),
+  snippets: z.array(backupRecordSchema).max(5000).optional(),
+  containerTemplates: z.array(backupRecordSchema).max(5000).optional(),
+  tunnels: z.array(backupRecordSchema).max(5000).optional(),
+  alertRules: z.array(backupRecordSchema).max(5000).optional(),
+  proxyProfiles: z.array(backupRecordSchema).max(5000).optional(),
+  settings: settingsSchema.partial().optional(),
+});
+
+export const backupEnvelopeSchema = z.object({
+  kind: z.literal("meridian-config"),
+  version: z.number().int().min(1).max(1000),
+  exportedAt: isoDateTimeSchema,
+  data: backupDataSchema,
+});
+
+export const backupImportSchema = z.object({
+  mode: z.enum(["merge", "replace"]).default("merge"),
+});
+
+/* -------------------------------------------------------------------------- */
+/* IPC payloads                                                                */
+/* -------------------------------------------------------------------------- */
+
+export const windowActionSchema = z.enum([
+  "minimize",
+  "maximize",
+  "close",
+  "isMaximized",
+]);
+
+export const openExternalSchema = z.object({
+  url: z
+    .string()
+    .min(1)
+    .max(2048)
+    .refine((value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === "http:" || url.protocol === "https:";
+      } catch {
+        return false;
+      }
+    }, "Only http(s) URLs may be opened"),
+});
+
+export const showItemInFolderSchema = z.object({
+  path: z.string().min(1).max(4096),
+});
+
+export const logsListSchema = z.object({
+  limit: z.number().int().min(1).max(500).default(500),
+});
+
+export const filePurposeSchema = z.enum([
+  "key",
+  "config",
+  "backup",
+  "image",
+  "script",
+  "any",
+]);
+
+export const pickFileSchema = z.object({
+  purpose: filePurposeSchema,
+  multiple: z.boolean().default(false),
+});
+
+export const pickSaveFileSchema = z.object({
+  purpose: filePurposeSchema,
+  defaultName: z.string().max(255).optional(),
+});
+
+export const testPingSchema = z.object({}).optional();
+
+/* -------------------------------------------------------------------------- */
+/* Inferred types                                                              */
+/* -------------------------------------------------------------------------- */
+
+export type SettingsInput = z.infer<typeof settingsSchema>;
+export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
+export type ServerInput = z.infer<typeof serverInputSchema>;
+export type GroupInput = z.infer<typeof groupSchema>;
+export type KeyImportInput = z.infer<typeof keyImportSchema>;
+export type KeyGenerateInput = z.infer<typeof keyGenerateSchema>;
+export type SnippetInput = z.infer<typeof snippetSchema>;
+export type TunnelInput = z.infer<typeof tunnelSchema>;
+export type AlertRuleInput = z.infer<typeof alertRuleSchema>;
+export type ProxyInput = z.infer<typeof proxySchema>;
+export type BackupEnvelope = z.infer<typeof backupEnvelopeSchema>;
+export type BackupData = z.infer<typeof backupDataSchema>;
+export type BackupImportInput = z.infer<typeof backupImportSchema>;
+export type WindowAction = z.infer<typeof windowActionSchema>;
+export type FilePurpose = z.infer<typeof filePurposeSchema>;
+export type PickFileInput = z.infer<typeof pickFileSchema>;
+export type PickSaveFileInput = z.infer<typeof pickSaveFileSchema>;

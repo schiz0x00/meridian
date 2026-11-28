@@ -1,0 +1,664 @@
+/**
+ * Domain types shared by the main process, preload and renderer.
+ *
+ * These types describe persisted records and runtime snapshots. Secret material
+ * (passwords, passphrases, private keys, API keys) is never part of a persisted
+ * record: records hold opaque secret references, and only the main-process
+ * SecretStore can resolve them.
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Primitives                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export type ThemeMode = "system" | "light" | "dark";
+export type Density = "comfortable" | "compact";
+export type HealthState =
+  "nominal" | "strained" | "critical" | "offline" | "connecting" | "error";
+export type ServerStatus =
+  "online" | "offline" | "connecting" | "error" | "unknown";
+export type Severity = "info" | "warning" | "critical";
+export type AuthType = "password" | "key";
+export type ContainerRuntime = "docker" | "podman";
+export type TerminalType = "ssh" | "mosh";
+export type TunnelType = "local" | "remote" | "dynamic";
+export type TunnelState = "stopped" | "starting" | "running" | "error";
+export type AlertState = "active" | "acknowledged" | "resolved";
+export type AlertMetric =
+  "cpu" | "memory" | "disk" | "load" | "offline" | "container";
+export type AlertOperator = "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
+export type AiProviderKind = "openai" | "anthropic" | "openai-compatible";
+export type IsoTimestamp = string;
+
+/* -------------------------------------------------------------------------- */
+/* Settings                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface TerminalSettings {
+  fontFamily: string;
+  fontSize: number;
+  themeId: string;
+  cursorStyle: "block" | "bar" | "underline";
+  cursorBlink: boolean;
+  scrollback: number;
+}
+
+export interface MonitoringSettings {
+  intervalSeconds: number;
+  pauseWhenHidden: boolean;
+  historyPoints: number;
+}
+
+export interface NotificationSettings {
+  alerts: boolean;
+  scripts: boolean;
+  desktop: boolean;
+}
+
+export interface SecuritySettings {
+  autoLockMinutes: number;
+  lockOnMinimize: boolean;
+}
+
+export interface NetworkSettings {
+  proxyId: string | null;
+}
+
+export interface AssistantSettings {
+  defaultProviderId: string | null;
+}
+
+export interface Settings {
+  theme: ThemeMode;
+  density: Density;
+  reduceMotion: boolean;
+  terminal: TerminalSettings;
+  monitoring: MonitoringSettings;
+  notifications: NotificationSettings;
+  security: SecuritySettings;
+  network: NetworkSettings;
+  assistant: AssistantSettings;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Inventory                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface FailoverTarget {
+  host: string;
+  port: number;
+  jumpServerId?: string;
+}
+
+export interface ServerProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: AuthType;
+  /** Opaque reference into the encrypted secret store. */
+  passwordRef?: string;
+  keyId?: string;
+  /** Opaque reference into the encrypted secret store. */
+  keyPassphraseRef?: string;
+  groupIds: string[];
+  tags: string[];
+  notes: string;
+  terminalType: TerminalType;
+  jumpServerId?: string;
+  proxyId?: string;
+  failover?: FailoverTarget;
+  startupScript?: string;
+  sftpDefaultDir: string;
+  metricsEnabled: boolean;
+  containersEnabled: boolean;
+  containerRuntime: ContainerRuntime;
+  agentForwarding: boolean;
+  keepaliveSeconds: number;
+  wolMac?: string;
+  defaultInterface?: string;
+  hiddenDisks: string[];
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+/** Server record safe to send to the renderer. */
+export interface ServerSnapshot {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: AuthType;
+  keyId?: string;
+  groupIds: string[];
+  tags: string[];
+  notes: string;
+  terminalType: TerminalType;
+  jumpServerId?: string;
+  proxyId?: string;
+  failover?: FailoverTarget;
+  startupScript?: string;
+  sftpDefaultDir: string;
+  metricsEnabled: boolean;
+  containersEnabled: boolean;
+  containerRuntime: ContainerRuntime;
+  agentForwarding: boolean;
+  keepaliveSeconds: number;
+  wolMac?: string;
+  defaultInterface?: string;
+  hiddenDisks: string[];
+  hasPassword: boolean;
+  hasKey: boolean;
+  hasKeyPassphrase: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface KeyMeta {
+  id: string;
+  name: string;
+  algorithm: string;
+  publicKey: string;
+  fingerprint: string;
+  comment: string;
+  hasPassphrase: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
+  description: string;
+  tags: string[];
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface ContainerTemplate {
+  id: string;
+  name: string;
+  image: string;
+  command: string;
+  ports: string[];
+  env: string[];
+  mounts: string[];
+  labels: string[];
+  serverIds: string[];
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface Tunnel {
+  id: string;
+  name: string;
+  serverId: string;
+  type: TunnelType;
+  bindHost: string;
+  localPort: number;
+  remoteHost: string;
+  remotePort: number;
+  autoStart: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface TunnelRuntime {
+  tunnelId: string;
+  state: TunnelState;
+  bytesIn: number;
+  bytesOut: number;
+  connections: number;
+  error?: string;
+}
+
+export interface AlertRule {
+  id: string;
+  name: string;
+  metric: AlertMetric;
+  operator: AlertOperator;
+  threshold: number;
+  durationSeconds: number;
+  scope: "all" | "server" | "group";
+  scopeId?: string;
+  severity: Severity;
+  cooldownSeconds: number;
+  enabled: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface AlertEvent {
+  id: string;
+  ruleId: string;
+  serverId: string;
+  severity: Severity;
+  state: AlertState;
+  message: string;
+  value: number;
+  startedAt: IsoTimestamp;
+  resolvedAt?: IsoTimestamp;
+  acknowledgedAt?: IsoTimestamp;
+}
+
+export interface ProxyProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  authType: AuthType;
+  username: string;
+  /** Opaque reference into the encrypted secret store. */
+  passwordRef?: string;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface KnownHost {
+  host: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+  addedAt: IsoTimestamp;
+}
+
+export interface KnownHostSnapshot {
+  host: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+  addedAt: IsoTimestamp;
+}
+
+export interface ScriptRun {
+  id: string;
+  snippetId?: string;
+  serverId: string;
+  command: string;
+  status: "running" | "succeeded" | "failed" | "cancelled";
+  exitCode: number | null;
+  startedAt: IsoTimestamp;
+  finishedAt?: IsoTimestamp;
+  output: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* AI assistant                                                                */
+/* -------------------------------------------------------------------------- */
+
+export interface AiProvider {
+  id: string;
+  name: string;
+  kind: AiProviderKind;
+  baseUrl: string;
+  model: string;
+  /** Opaque reference into the encrypted secret store. */
+  apiKeyRef?: string;
+  enabled: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export interface AiProviderSnapshot {
+  id: string;
+  name: string;
+  kind: AiProviderKind;
+  baseUrl: string;
+  model: string;
+  enabled: boolean;
+  hasApiKey: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+export type AiRole = "system" | "user" | "assistant" | "tool";
+
+export interface AiMessage {
+  id: string;
+  role: AiRole;
+  content: string;
+  createdAt: IsoTimestamp;
+}
+
+export interface AiConversation {
+  id: string;
+  title: string;
+  providerId: string;
+  messages: AiMessage[];
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Metrics                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export interface CpuBreakdown {
+  user: number;
+  system: number;
+  iowait: number;
+  nice: number;
+  irq: number;
+  softirq: number;
+  steal: number;
+  idle: number;
+}
+
+export interface CpuStats {
+  usagePercent: number;
+  coreCount: number;
+  model: string;
+  temperatureC?: number;
+  breakdown: CpuBreakdown;
+  cores: number[];
+}
+
+export interface LoadAverage {
+  one: number;
+  five: number;
+  fifteen: number;
+}
+
+export interface MemoryStats {
+  total: number;
+  used: number;
+  free: number;
+  available: number;
+  buffers: number;
+  cached: number;
+  swapTotal: number;
+  swapUsed: number;
+}
+
+export interface DiskStats {
+  device: string;
+  mount: string;
+  filesystem: string;
+  total: number;
+  used: number;
+  free: number;
+  usagePercent: number;
+  readBytesPerSecond: number;
+  writeBytesPerSecond: number;
+  readIops: number;
+  writeIops: number;
+  ioWaitPercent: number;
+}
+
+export interface NetworkInterfaceStats {
+  name: string;
+  addresses: string[];
+  up: boolean;
+  rxBytes: number;
+  txBytes: number;
+  rxBytesPerSecond: number;
+  txBytesPerSecond: number;
+  rxPackets: number;
+  txPackets: number;
+  rxErrors: number;
+  txErrors: number;
+}
+
+export interface NetworkStats {
+  defaultInterface: string | null;
+  interfaces: NetworkInterfaceStats[];
+}
+
+export interface ProtocolCounters {
+  tcp: {
+    established: number;
+    timeWait: number;
+    retransmits: number;
+    retransmitPercent: number;
+  };
+  udp: { inDatagrams: number; outDatagrams: number };
+  ip: { inReceives: number; outRequests: number };
+  icmp: { inMsgs: number; outMsgs: number };
+}
+
+export interface GpuProcess {
+  pid: number;
+  name: string;
+  memoryUsed: number;
+}
+
+export interface GpuInfo {
+  index: number;
+  name: string;
+  utilizationPercent: number;
+  memoryTotal: number;
+  memoryUsed: number;
+  temperatureC?: number;
+  processes: GpuProcess[];
+}
+
+export interface ProcessInfo {
+  pid: number;
+  user: string;
+  cpuPercent: number;
+  memoryPercent: number;
+  memoryBytes: number;
+  state: string;
+  command: string;
+  threads: number;
+  startedAt: IsoTimestamp;
+}
+
+export interface MetricSample {
+  hostname: string;
+  os: string;
+  kernel: string;
+  arch: string;
+  uptimeSeconds: number;
+  cpu: CpuStats;
+  load: LoadAverage;
+  memory: MemoryStats;
+  disks: DiskStats[];
+  network: NetworkStats;
+  protocols: ProtocolCounters;
+  gpus: GpuInfo[];
+  processes: ProcessInfo[];
+  timestamp: IsoTimestamp;
+  source: "builtin" | "custom";
+}
+
+export interface HealthAssessment {
+  state: HealthState;
+  score: number;
+  reasons: string[];
+}
+
+export interface ServerRuntimeState {
+  serverId: string;
+  status: ServerStatus;
+  lastError?: string;
+  latencyMs: number | null;
+  lastSample: MetricSample | null;
+  history: MetricSample[];
+  containers: DockerContainer[];
+  activeAlerts: AlertEvent[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Terminal                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface TerminalSession {
+  id: string;
+  serverId: string;
+  title: string;
+  cols: number;
+  rows: number;
+  status: "connecting" | "open" | "closed" | "error";
+  error?: string;
+  createdAt: IsoTimestamp;
+}
+
+export interface QuickKey {
+  id: string;
+  label: string;
+  sequence: string;
+  group: "common" | "navigation" | "control" | "function";
+  description: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Docker                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export interface DockerPort {
+  privatePort: number;
+  publicPort?: number;
+  type: "tcp" | "udp";
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: "running" | "exited" | "paused" | "created" | "restarting" | "dead";
+  status: string;
+  ports: DockerPort[];
+  createdAt: IsoTimestamp;
+  cpuPercent?: number;
+  memoryUsed?: number;
+  memoryLimit?: number;
+}
+
+export interface DockerImage {
+  id: string;
+  repository: string;
+  tag: string;
+  size: number;
+  createdAt: IsoTimestamp;
+}
+
+export interface DockerVolume {
+  name: string;
+  driver: string;
+  mountpoint: string;
+  size?: number;
+}
+
+export interface DockerNetwork {
+  id: string;
+  name: string;
+  driver: string;
+  scope: string;
+}
+
+export interface DockerSystemInfo {
+  runtime: ContainerRuntime;
+  version: string;
+  containers: number;
+  containersRunning: number;
+  images: number;
+  volumes: number;
+  networks: number;
+  diskUsed: number;
+  diskTotal: number;
+}
+
+export interface ComposeProject {
+  name: string;
+  status: string;
+  configFiles: string[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Persistence                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface WindowState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized: boolean;
+}
+
+export interface AssistantState {
+  providers: AiProvider[];
+  conversations: AiConversation[];
+}
+
+export interface PersistedState {
+  version: number;
+  servers: ServerProfile[];
+  groups: Group[];
+  keys: KeyMeta[];
+  snippets: Snippet[];
+  containerTemplates: ContainerTemplate[];
+  tunnels: Tunnel[];
+  alertRules: AlertRule[];
+  alerts: AlertEvent[];
+  proxyProfiles: ProxyProfile[];
+  knownHosts: Record<string, KnownHost>;
+  settings: Settings;
+  scriptRuns: ScriptRun[];
+  assistant: AssistantState;
+  window: WindowState;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Bootstrap snapshot                                                          */
+/* -------------------------------------------------------------------------- */
+
+export interface MonitoringState {
+  active: boolean;
+  paused: boolean;
+  intervalSeconds: number;
+  serversMonitored: number;
+}
+
+export type ToastKind = "info" | "success" | "warning" | "error";
+
+export interface ToastPayload {
+  kind: ToastKind;
+  title: string;
+  message?: string;
+  durationMs?: number;
+}
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export interface LogEntry {
+  id: string;
+  timestamp: IsoTimestamp;
+  level: LogLevel;
+  message: string;
+  context?: Record<string, unknown>;
+}
+
+export interface BootstrapSnapshot {
+  version: string;
+  platform: NodeJS.Platform;
+  isTestMode: boolean;
+  servers: ServerSnapshot[];
+  groups: Group[];
+  keys: KeyMeta[];
+  settings: Settings;
+  alertRules: AlertRule[];
+  tunnels: Tunnel[];
+  snippets: Snippet[];
+  knownHosts: KnownHostSnapshot[];
+  assistant: {
+    providers: AiProviderSnapshot[];
+    conversationCount: number;
+  };
+  window: {
+    maximized: boolean;
+  };
+  monitoring: MonitoringState;
+}
