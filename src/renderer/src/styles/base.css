@@ -26,7 +26,7 @@ body {
   font-family: var(--font-ui);
   font-size: var(--text-body);
   line-height: 1.5;
-  font-weight: 450;
+  font-weight: var(--weight-body);
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
@@ -52,6 +52,10 @@ button {
   cursor: pointer;
 }
 
+button:disabled {
+  cursor: not-allowed;
+}
+
 a {
   color: var(--accent);
   text-decoration: none;
@@ -74,8 +78,8 @@ h4 {
 
 /* Selection */
 ::selection {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
-  color: var(--text);
+  background: var(--selection-bg);
+  color: var(--selection-text);
 }
 
 /* Focus ring */
@@ -87,23 +91,23 @@ h4 {
 
 /* Scrollbars */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-pill);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
+  background: var(--scrollbar-thumb-hover);
   background-clip: padding-box;
 }
 
@@ -114,12 +118,43 @@ h4 {
   font-variant-numeric: tabular-nums;
 }
 
+.small {
+  font-size: var(--text-small);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Micro-label */
 .micro-label {
   font-size: var(--text-micro);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--muted);
+}
+
+/* Screen-reader only */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* app region helpers */
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
 }
 
 /* ------------------------------------------------------------------ */
@@ -142,6 +177,11 @@ h4 {
   gap: 12px;
   text-align: center;
   padding: 24px;
+  color: var(--accent);
+}
+
+.splash__inner .splash__title {
+  color: var(--text);
 }
 
 .splash__title {
@@ -156,46 +196,6 @@ h4 {
   color: var(--muted);
   max-width: 46ch;
   word-break: break-word;
-}
-
-/* Retry button */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: var(--control-height);
-  padding: 0 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--text);
-  font-weight: 550;
-  font-size: var(--text-small);
-  transition:
-    background var(--fast) var(--ease),
-    border-color var(--fast) var(--ease),
-    transform var(--fast) var(--ease);
-}
-
-.btn:hover {
-  background: var(--surface-3);
-  border-color: var(--line-strong);
-}
-
-.btn:active {
-  transform: translateY(0.5px);
-}
-
-.btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
-.btn--primary:hover {
-  background: var(--accent-2);
-  border-color: var(--accent-2);
 }
 
 /* Pulse for loading spinner */
@@ -214,141 +214,21 @@ h4 {
   animation: meridian-spin 0.7s linear infinite;
 }
 
-/* ------------------------------------------------------------------ */
-/* Landing surface (placeholder; full UI arrives in a later slice)    */
-/* ------------------------------------------------------------------ */
-
-.landing {
-  height: 100vh;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-8);
-  padding: var(--space-8);
-  text-align: center;
-  background:
-    radial-gradient(
-      120% 120% at 50% 0%,
-      color-mix(in srgb, var(--accent) 8%, transparent),
-      transparent 60%
-    ),
-    var(--bg);
+/* page-enter animation */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.landing__brand {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.landing__mark {
-  color: var(--accent);
-  display: inline-flex;
-}
-
-.landing__wordmark {
-  font-size: var(--text-title);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.landing__tagline {
-  color: var(--text-2);
-  font-size: var(--text-small);
-  letter-spacing: 0.02em;
-}
-
-.landing__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  justify-content: center;
-  margin-top: var(--space-2);
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  font-size: var(--text-micro);
-}
-
-.chip__label {
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
-}
-
-.chip__value {
-  color: var(--text-2);
-}
-
-.status-card {
-  width: 100%;
-  max-width: 420px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: var(--card-pad);
-  text-align: left;
-  box-shadow: var(--shadow);
-}
-
-.status-card__header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-}
-
-.status-card__title {
-  font-size: var(--text-section);
-  font-weight: 600;
-}
-
-.status-card__body {
-  color: var(--text-2);
-  font-size: var(--text-small);
-  margin-bottom: var(--space-4);
-}
-
-.status-card__counts {
-  display: flex;
-  gap: var(--space-4);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line);
-}
-
-.count {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.count__value {
-  font-size: 20px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--faint);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--faint) 22%, transparent);
-}
-
-.status-dot--nominal {
-  background: var(--mint);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 22%, transparent);
+/* no horizontal page scroll */
+html,
+body {
+  max-width: 100vw;
+  overflow-x: hidden;
 }

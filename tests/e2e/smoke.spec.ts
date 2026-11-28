@@ -38,7 +38,8 @@ test("smoke: secure window, bootstrap IPC, theme persistence", async () => {
     // Title + brand text.
     expect(await page.title()).toContain("Meridian");
     await expect(page.getByText("Meridian", { exact: true })).toBeVisible();
-    await expect(page.getByText("Workspace ready")).toBeVisible();
+    await expect(page.getByTestId("titlebar")).toBeVisible();
+    await expect(page.getByTestId("status-bar")).toBeVisible();
 
     // Bootstrap IPC returns a real snapshot.
     const snapshot = await page.evaluate(() => window.meridian.app.bootstrap());

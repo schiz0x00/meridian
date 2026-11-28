@@ -1,172 +1,117 @@
-import { useEffect, useState } from "react";
-import { APP_NAME, APP_TAGLINE } from "@shared/constants";
-import type { BootstrapSnapshot, Settings, ThemeMode } from "@shared/types";
-import { OrbitalMark } from "./OrbitalMark";
+import { useEffect } from "react";
+import { APP_NAME } from "@shared/constants";
+import { OrbitalMark } from "./components/ui/OrbitalMark";
+import { Button } from "./components/ui/Button";
+import { AppShell } from "./components/shell/AppShell";
+import { useAppStore } from "./state/app";
+import { useUiStore } from "./state/ui";
+import { subscribeEvents } from "./state/events";
+import { routeTitle, useRoute, type Route } from "./lib/router";
+import { applyDocumentSettings, prefersDark } from "./lib/theme";
+import { renderRoute } from "./pages";
+import { NotFound } from "./pages/NotFound";
 
-type LoadState =
-  | { kind: "loading" }
-  | { kind: "ready"; snapshot: BootstrapSnapshot }
-  | { kind: "error"; message: string };
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
-function resolveTheme(theme: ThemeMode, systemDark: boolean): "dark" | "light" {
-  if (theme === "system") return systemDark ? "dark" : "light";
-  return theme === "light" ? "light" : "dark";
+function pageTitle(route: Route, serverName?: string): string {
+  if (route.name === "server" && serverName) return serverName;
+  if (route.name === "notFound") return "Not found";
+  return routeTitle(route);
 }
 
 export function App() {
-  const [state, setState] = useState<LoadState>({ kind: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
+  const status = useAppStore((s) => s.status);
+  const snapshot = useAppStore((s) => s.snapshot);
+  const error = useAppStore((s) => s.error);
+  const refresh = useAppStore((s) => s.refresh);
 
-  // Bootstrap.
+  const route = useRoute();
+  const setRoute = useUiStore((s) => s.setRoute);
+
+  // Bootstrap once.
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const snapshot = await window.meridian.app.bootstrap();
-        if (!cancelled) setState({ kind: "ready", snapshot });
-      } catch (error) {
-        if (!cancelled) setState({ kind: "error", message: errorMessage(error) });
-      }
-    })();
-    return () => {
-      cancelled = true;
+    void useAppStore.getState().refresh();
+  }, []);
+
+  // One event subscription.
+  useEffect(() => subscribeEvents(), []);
+
+  // Keep ui store route in sync with the hash router.
+  useEffect(() => {
+    setRoute(route);
+  }, [route, setRoute]);
+
+  // Apply theme/density/reduce-motion; track OS color-scheme + motion changes.
+  useEffect(() => {
+    const settings = useAppStore.getState().snapshot?.settings;
+    if (!settings) return;
+    applyDocumentSettings(settings);
+
+    const darkMq = window.matchMedia("(prefers-color-scheme: dark)");
+    const motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const reapply = (): void => {
+      const current = useAppStore.getState().snapshot?.settings;
+      if (current) applyDocumentSettings(current);
     };
-  }, [attempt]);
+    darkMq.addEventListener("change", reapply);
+    motionMq.addEventListener("change", reapply);
+    return () => {
+      darkMq.removeEventListener("change", reapply);
+      motionMq.removeEventListener("change", reapply);
+    };
+  }, [snapshot?.settings]);
 
-  // Track OS-level color scheme for theme: "system".
+  // Default theme before snapshot loads.
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => setSystemDark(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+    if (!snapshot) {
+      document.documentElement.dataset.theme = prefersDark() ? "dark" : "light";
+    }
+  }, [snapshot]);
 
-  // Keep settings in sync with main-process broadcasts.
+  // Document title per route.
   useEffect(() => {
-    const off = window.meridian.onEvent((event) => {
-      if (event.type === "settings:changed") {
-        const settings: Settings = event.settings;
-        setState((prev) =>
-          prev.kind === "ready"
-            ? { kind: "ready", snapshot: { ...prev.snapshot, settings } }
-            : prev,
-        );
-      }
-    });
-    return off;
-  }, []);
+    const serverName =
+      route.name === "server"
+        ? snapshot?.servers.find((s) => s.id === route.id)?.name
+        : undefined;
+    const title = pageTitle(route, serverName);
+    document.title = title === APP_NAME ? APP_NAME : `${title} · ${APP_NAME}`;
+  }, [route, snapshot?.servers]);
 
-  const settings: Settings | null =
-    state.kind === "ready" ? state.snapshot.settings : null;
-  const theme = resolveTheme(settings?.theme ?? "dark", systemDark);
-  const density = settings?.density ?? "comfortable";
-  const reduceMotion = settings?.reduceMotion ?? false;
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
-
-  useEffect(() => {
-    document.documentElement.dataset.density = density;
-  }, [density]);
-
-  useEffect(() => {
-    document.documentElement.dataset.reduceMotion = String(reduceMotion);
-  }, [reduceMotion]);
-
-  useEffect(() => {
-    document.title = APP_NAME;
-  }, []);
-
-  if (state.kind === "loading") {
+  if (status === "loading") {
     return (
-      <div className="splash">
+      <div className="splash" data-testid="splash">
         <div className="splash__inner">
-          <span className="spinner" aria-hidden="true" />
+          <OrbitalMark size={56} />
           <p className="splash__title">Starting Meridian…</p>
         </div>
       </div>
     );
   }
 
-  if (state.kind === "error") {
+  if (status === "error" || !snapshot) {
     return (
-      <div className="splash">
+      <div className="splash" data-testid="bootstrap-error">
         <div className="splash__inner">
           <OrbitalMark size={48} />
           <p className="splash__title">Couldn't start Meridian</p>
           <p className="splash__detail" role="alert">
-            {state.message}
+            {error ?? "Unknown error"}
           </p>
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={() => {
-              setState({ kind: "loading" });
-              setAttempt((n) => n + 1);
-            }}
-          >
+          <Button variant="primary" onClick={() => void refresh()}>
             Retry
-          </button>
+          </Button>
         </div>
       </div>
     );
   }
 
-  const { snapshot } = state;
-
   return (
-    <main className="landing">
-      <section className="landing__brand" aria-label="Meridian">
-        <span className="landing__mark">
-          <OrbitalMark size={64} />
-        </span>
-        <h1 className="landing__wordmark">{APP_NAME}</h1>
-        <p className="landing__tagline">{APP_TAGLINE}</p>
-
-        <div className="landing__chips">
-          <span className="chip">
-            <span className="chip__label">version</span>
-            <span className="chip__value mono">{snapshot.version}</span>
-          </span>
-          <span className="chip">
-            <span className="chip__label">platform</span>
-            <span className="chip__value mono">{snapshot.platform}</span>
-          </span>
-        </div>
-      </section>
-
-      <section className="status-card" aria-label="Workspace status">
-        <header className="status-card__header">
-          <span className="status-dot status-dot--nominal" aria-hidden="true" />
-          <h2 className="status-card__title">Workspace ready</h2>
-        </header>
-        <p className="status-card__body">
-          The secure shell is up. Your encrypted workspace is loaded and ready.
-        </p>
-        <dl className="status-card__counts">
-          <div className="count">
-            <dt className="micro-label">Servers</dt>
-            <dd className="count__value mono">{snapshot.servers.length}</dd>
-          </div>
-          <div className="count">
-            <dt className="micro-label">Keys</dt>
-            <dd className="count__value mono">{snapshot.keys.length}</dd>
-          </div>
-          <div className="count">
-            <dt className="micro-label">Secrets</dt>
-            <dd className="count__value mono">{snapshot.secrets.mode}</dd>
-          </div>
-        </dl>
-      </section>
-    </main>
+    <AppShell>
+      <RouteView route={route} />
+    </AppShell>
   );
+}
+
+function RouteView({ route }: { route: Route }) {
+  if (route.name === "notFound") return <NotFound />;
+  return renderRoute(route);
 }

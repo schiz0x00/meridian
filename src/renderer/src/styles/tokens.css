@@ -1,6 +1,7 @@
 /* Meridian design tokens. Source of truth: docs/DESIGN_SYSTEM.md. */
 
 :root {
+  /* Surfaces */
   --bg: #08090b;
   --bg-elev: #0d0f12;
   --surface: #111419;
@@ -8,38 +9,77 @@
   --surface-3: #1d222a;
   --line: #242a33;
   --line-strong: #333b47;
+
+  /* Text */
   --text: #f3f1ec;
   --text-2: #b7bbc3;
   --muted: #7e8590;
   --faint: #555c67;
+
+  /* Accent */
   --accent: #ff6b3d;
   --accent-2: #ff8a63;
   --accent-ink: #1a0c06;
+  --accent-tint: color-mix(in srgb, var(--accent) 14%, transparent);
+
+  /* Signal */
   --mint: #57d6b2;
   --amber: #f5b544;
   --red: #ff5a5f;
   --blue: #72a7ff;
   --violet: #b58cff;
   --ring-track: #232830;
+
+  /* Elevation */
   --shadow: 0 20px 60px rgb(0 0 0 / 0.45);
+  --shadow-sm: 0 4px 14px rgb(0 0 0 / 0.3);
+  --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+
+  /* Radii */
   --radius: 14px;
   --radius-sm: 10px;
   --radius-xs: 8px;
+  --radius-pill: 999px;
+
+  /* Type */
   --font-ui: "Inter Variable", Inter, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --text-display: 56px;
+  --text-title: 26px;
+  --text-section: 15px;
+  --text-body: 13.5px;
+  --text-small: 12px;
+  --text-micro: 10.5px;
+  --weight-display: 500;
+  --weight-title: 600;
+  --weight-section: 600;
+  --weight-body: 450;
+
+  /* Motion */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --fast: 140ms;
   --med: 220ms;
+  --slow: 700ms;
+  --page-enter: 180ms;
 
-  /* Focus ring */
+  /* Focus */
   --focus-ring-width: 2px;
   --focus-ring-color: color-mix(in srgb, var(--accent) 55%, transparent);
   --focus-ring-offset: 1px;
+  --focus-ring:
+    0 0 0 var(--focus-ring-width) var(--focus-ring-color),
+    0 0 0 calc(var(--focus-ring-width) + var(--focus-ring-offset)) var(--bg);
 
   /* Density (comfortable default) */
   --row-height: 44px;
   --card-pad: 20px;
   --control-height: 34px;
+  --sidebar-width: 236px;
+  --sidebar-collapsed-width: 68px;
+  --titlebar-height: 38px;
+  --statusbar-height: 26px;
+
+  /* Spacing scale: 4 8 12 16 20 24 32 40 56 */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -50,17 +90,19 @@
   --space-10: 40px;
   --space-14: 56px;
   --gutter: 28px;
-  --titlebar-height: 38px;
 
-  /* Typography scale */
-  --text-display: 56px;
-  --text-title: 26px;
-  --text-section: 15px;
-  --text-body: 13.5px;
-  --text-small: 12px;
-  --text-micro: 10.5px;
+  /* Selection */
+  --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
+  --selection-text: var(--text);
+
+  /* Scrollbar */
+  --scrollbar-size: 10px;
+  --scrollbar-thumb: var(--line-strong);
+  --scrollbar-thumb-hover: var(--muted);
+  --scrollbar-track: transparent;
 }
 
+/* ---- Light theme: genuinely usable, not inverted ---- */
 [data-theme="light"] {
   --bg: #f4f1ea;
   --bg-elev: #ede9e1;
@@ -76,6 +118,7 @@
   --accent: #e8552a;
   --accent-2: #c9441d;
   --accent-ink: #fff7f2;
+  --accent-tint: color-mix(in srgb, var(--accent) 12%, transparent);
   --mint: #169c79;
   --amber: #b87508;
   --red: #d93a3f;
@@ -83,9 +126,11 @@
   --violet: #7b52c9;
   --ring-track: #e8e2d8;
   --shadow: 0 18px 50px rgb(35 28 18 / 0.12);
+  --shadow-sm: 0 4px 14px rgb(35 28 18 / 0.08);
+  --glass: color-mix(in srgb, var(--surface) 82%, transparent);
 }
 
-/* Density */
+/* ---- Density ---- */
 [data-density="compact"] {
   --row-height: 34px;
   --card-pad: 14px;
@@ -99,16 +144,20 @@
   --control-height: 34px;
 }
 
-/* Reduced motion: in-app flag + OS preference. */
+/* ---- Reduced motion: in-app flag + OS preference ---- */
 [data-reduce-motion="true"] {
   --fast: 0ms;
   --med: 0ms;
+  --slow: 0ms;
+  --page-enter: 0ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --fast: 0ms;
     --med: 0ms;
+    --slow: 0ms;
+    --page-enter: 0ms;
   }
 
   *,

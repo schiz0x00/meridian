@@ -4,6 +4,8 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles/tokens.css";
 import "./styles/base.css";
+import "./styles/components.css";
+import "./styles/pages.css";
 import { App } from "./App";
 
 const container = document.getElementById("root");
