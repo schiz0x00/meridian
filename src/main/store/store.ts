@@ -37,12 +37,17 @@ export function deepMerge<T>(base: T, override: unknown): T {
     if (!isPlainObject(override)) return clone(base) as T;
     const result = clone(base) as Record<string, unknown>;
     for (const [key, value] of Object.entries(override)) {
-      result[key] =
-        key in result ? deepMerge(result[key], value) : clone(value);
+      result[key] = key in result ? deepMerge(result[key], value) : clone(value);
     }
     return result as T;
   }
   if (override === undefined) return base;
+  // `null` clears a nullable slot; schema validation at the call site rejects it
+  // for non-nullable fields.
+  if (override === null) return null as T;
+  // `null` carries no type of its own (e.g. nullable string slots); let the
+  // override through and rely on schema validation at the call site.
+  if (base === null) return clone(override) as T;
   if (typeof override === typeof base) return override as T;
   return base;
 }
@@ -96,9 +101,7 @@ export class JsonStore<T extends { version: number }> {
       let migrated: Record<string, unknown> = raw;
       let version = typeof raw.version === "number" ? raw.version : 0;
       if (version > this.defaults.version) {
-        throw new Error(
-          `Store version ${version} is newer than this app supports`,
-        );
+        throw new Error(`Store version ${version} is newer than this app supports`);
       }
       for (const migration of this.migrations) {
         if (migration.version <= version) continue;
@@ -108,10 +111,12 @@ export class JsonStore<T extends { version: number }> {
       migrated.version = this.defaults.version;
 
       const merged = deepMerge(this.defaults, migrated);
-      const settings = settingsSchema.safeParse(merged.settings);
+      const mergedRecord = merged as { settings?: unknown };
+      const defaultSettings = (this.defaults as { settings?: unknown }).settings;
+      const settings = settingsSchema.safeParse(mergedRecord.settings);
       if (!settings.success) {
         this.logger?.warn("Stored settings were invalid; using defaults");
-        merged.settings = clone(this.defaults.settings);
+        mergedRecord.settings = clone(defaultSettings);
       }
 
       this.dataValue = merged;

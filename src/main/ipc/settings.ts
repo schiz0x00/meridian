@@ -1,0 +1,29 @@
+import { settingsPatchSchema, settingsSchema } from "../../shared/schemas";
+import { IPC } from "../../shared/ipc";
+import type { Settings } from "../../shared/types";
+import { deepMerge } from "../store/store";
+import { broadcast, registerHandler, type IpcContext } from "./index";
+
+export function registerSettingsIpc(ctx: IpcContext): void {
+  const logger = ctx.logger;
+
+  registerHandler(
+    IPC.settingsUpdate,
+    settingsPatchSchema,
+    (patch) => {
+      const current: Settings = ctx.store.data.settings;
+      // Deep merge nested objects; validate the final settings before persisting.
+      const merged = deepMerge<Settings>(current, patch);
+      const validated = settingsSchema.parse(merged);
+
+      ctx.store.update((draft) => {
+        draft.settings = validated;
+      });
+      ctx.store.flush();
+
+      broadcast({ type: "settings:changed", settings: validated });
+      return validated;
+    },
+    { logger },
+  );
+}

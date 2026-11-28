@@ -61,8 +61,7 @@ export function createSecretRef(): string {
 }
 
 function isStringMap(value: unknown): value is Record<string, string> {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return false;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   return Object.values(value).every((entry) => typeof entry === "string");
 }
 
@@ -212,10 +211,7 @@ export class SecretStore {
   set(ref: string, value: string): void {
     this.assertUnlocked();
     if (ref.trim().length === 0) {
-      throw new MeridianError(
-        "VALIDATION",
-        "Secret reference must not be empty",
-      );
+      throw new MeridianError("VALIDATION", "Secret reference must not be empty");
     }
     this.values[ref] = value;
     this.persist();
@@ -303,9 +299,7 @@ export class SecretStore {
 
   private readKeyMeta(): KeyMetaFile | null {
     try {
-      const parsed = JSON.parse(
-        readFileSync(this.keyMetaFile, "utf8"),
-      ) as unknown;
+      const parsed = JSON.parse(readFileSync(this.keyMetaFile, "utf8")) as unknown;
       if (typeof parsed !== "object" || parsed === null) return null;
       const candidate = parsed as Record<string, unknown>;
       if (
@@ -340,9 +334,7 @@ export class SecretStore {
     }
 
     try {
-      const parsed = JSON.parse(
-        readFileSync(this.secretsFile, "utf8"),
-      ) as unknown;
+      const parsed = JSON.parse(readFileSync(this.secretsFile, "utf8")) as unknown;
       if (typeof parsed !== "object" || parsed === null)
         throw new Error("Not an object");
       const candidate = parsed as Record<string, unknown>;
@@ -359,18 +351,12 @@ export class SecretStore {
   }
 
   private recoverCorruptSecrets(error: unknown): void {
-    this.logger?.error(
-      "Secret store is unreadable; starting with an empty map",
-      {
-        error: error instanceof Error ? error.message : String(error),
-      },
-    );
+    this.logger?.error("Secret store is unreadable; starting with an empty map", {
+      error: error instanceof Error ? error.message : String(error),
+    });
     try {
       if (existsSync(this.secretsFile)) {
-        renameSync(
-          this.secretsFile,
-          `${this.secretsFile}.corrupt-${Date.now()}`,
-        );
+        renameSync(this.secretsFile, `${this.secretsFile}.corrupt-${Date.now()}`);
       }
     } catch {
       // Keep the original file if it cannot be moved.
@@ -380,10 +366,7 @@ export class SecretStore {
 
   private persist(): void {
     this.assertUnlocked();
-    const payload = encryptString(
-      this.key as Buffer,
-      JSON.stringify(this.values),
-    );
+    const payload = encryptString(this.key as Buffer, JSON.stringify(this.values));
     const file: SecretsFile = {
       version: 1,
       updatedAt: new Date().toISOString(),

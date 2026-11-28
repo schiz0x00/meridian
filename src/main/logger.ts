@@ -11,8 +11,7 @@ import { dirname } from "node:path";
 import { LOG_ROTATE_BYTES, MAX_LOG_ENTRIES } from "../shared/constants";
 import type { LogEntry, LogLevel } from "../shared/types";
 
-const REDACT_KEY_PATTERN =
-  /pass(word)?|secret|token|api.?key|private|passphrase/i;
+const REDACT_KEY_PATTERN = /pass(word)?|secret|token|api.?key|private|passphrase/i;
 const REDACTED = "[REDACTED]";
 const MAX_CONTEXT_DEPTH = 6;
 
@@ -24,11 +23,7 @@ export interface LoggerOptions {
   maxContextDepth?: number;
 }
 
-function redactValue(
-  value: unknown,
-  depth: number,
-  seen: WeakSet<object>,
-): unknown {
+function redactValue(value: unknown, depth: number, seen: WeakSet<object>): unknown {
   if (depth > MAX_CONTEXT_DEPTH) return "[TRUNCATED]";
   if (value === null || value === undefined) return value;
   if (typeof value === "string") {
@@ -136,9 +131,7 @@ export class Logger {
     const timestamp = new Date().toISOString();
     this.sequence += 1;
     const safeContext =
-      context === undefined
-        ? undefined
-        : (redact(context) as Record<string, unknown>);
+      context === undefined ? undefined : (redact(context) as Record<string, unknown>);
 
     const entry: LogEntry = {
       id: `log_${this.sequence}`,
@@ -153,8 +146,7 @@ export class Logger {
       this.ring.splice(0, this.ring.length - this.ringSize);
     }
 
-    const suffix =
-      safeContext === undefined ? "" : ` ${JSON.stringify(safeContext)}`;
+    const suffix = safeContext === undefined ? "" : ` ${JSON.stringify(safeContext)}`;
     const line = `${timestamp} ${level.toUpperCase().padEnd(5)} ${message}${suffix}\n`;
 
     try {

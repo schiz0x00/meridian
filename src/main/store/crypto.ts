@@ -5,7 +5,7 @@ import {
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
-import { MeridianError } from "../shared/ipc";
+import { MeridianError } from "../../shared/ipc";
 
 export const KEY_BYTES = 32;
 export const NONCE_BYTES = 12;
@@ -47,10 +47,7 @@ export function decodeBase64(value: string): Buffer {
 
 function assertKey(key: Buffer): void {
   if (key.length !== KEY_BYTES) {
-    throw new MeridianError(
-      "INTERNAL",
-      `Encryption key must be ${KEY_BYTES} bytes`,
-    );
+    throw new MeridianError("INTERNAL", `Encryption key must be ${KEY_BYTES} bytes`);
   }
 }
 
@@ -64,10 +61,7 @@ export function encryptString(
   const nonce = randomBytes(NONCE_BYTES);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(Buffer.from(aad, "utf8"));
-  const ciphertext = Buffer.concat([
-    cipher.update(plaintext, "utf8"),
-    cipher.final(),
-  ]);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return {
     v: 1,
@@ -85,10 +79,7 @@ export function decryptString(
 ): string {
   assertKey(key);
   if (payload.v !== 1) {
-    throw new MeridianError(
-      "DECRYPT_FAILED",
-      "Unsupported secret payload version",
-    );
+    throw new MeridianError("DECRYPT_FAILED", "Unsupported secret payload version");
   }
   try {
     const nonce = decodeBase64(payload.nonce);

@@ -15,8 +15,7 @@ export type ThemeMode = "system" | "light" | "dark";
 export type Density = "comfortable" | "compact";
 export type HealthState =
   "nominal" | "strained" | "critical" | "offline" | "connecting" | "error";
-export type ServerStatus =
-  "online" | "offline" | "connecting" | "error" | "unknown";
+export type ServerStatus = "online" | "offline" | "connecting" | "error" | "unknown";
 export type Severity = "info" | "warning" | "critical";
 export type AuthType = "password" | "key";
 export type ContainerRuntime = "docker" | "podman";
@@ -24,8 +23,7 @@ export type TerminalType = "ssh" | "mosh";
 export type TunnelType = "local" | "remote" | "dynamic";
 export type TunnelState = "stopped" | "starting" | "running" | "error";
 export type AlertState = "active" | "acknowledged" | "resolved";
-export type AlertMetric =
-  "cpu" | "memory" | "disk" | "load" | "offline" | "container";
+export type AlertMetric = "cpu" | "memory" | "disk" | "load" | "offline" | "container";
 export type AlertOperator = "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
 export type AiProviderKind = "openai" | "anthropic" | "openai-compatible";
 export type IsoTimestamp = string;
@@ -661,4 +659,14 @@ export interface BootstrapSnapshot {
     maximized: boolean;
   };
   monitoring: MonitoringState;
+  secrets: SecretsStatus;
+}
+
+/** Secret store state surfaced to the renderer (never includes key material). */
+export type SecretStoreMode = "test" | "safeStorage" | "passphrase";
+
+export interface SecretsStatus {
+  mode: SecretStoreMode;
+  locked: boolean;
+  backend?: string;
 }

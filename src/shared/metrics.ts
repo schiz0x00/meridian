@@ -90,8 +90,7 @@ export function healthLabel(state: HealthState): string {
 function worstDiskUsage(sample: MetricSample): number {
   let worst = 0;
   for (const disk of sample.disks) {
-    if (Number.isFinite(disk.usagePercent))
-      worst = Math.max(worst, disk.usagePercent);
+    if (Number.isFinite(disk.usagePercent)) worst = Math.max(worst, disk.usagePercent);
   }
   return worst;
 }
@@ -133,9 +132,7 @@ export function assessHealth(input: HealthInput): HealthAssessment {
   const sample = input.sample;
   const cpu = sample.cpu.usagePercent;
   const memory =
-    sample.memory.total > 0
-      ? (sample.memory.used / sample.memory.total) * 100
-      : 0;
+    sample.memory.total > 0 ? (sample.memory.used / sample.memory.total) * 100 : 0;
   const disk = worstDiskUsage(sample);
   const load = loadPerCore(sample);
   const reasons: string[] = [];
@@ -181,9 +178,7 @@ export function assessHealth(input: HealthInput): HealthAssessment {
   }
 
   if (criticalAlerts > 0) {
-    reasons.push(
-      `${criticalAlerts} critical alert${criticalAlerts === 1 ? "" : "s"}`,
-    );
+    reasons.push(`${criticalAlerts} critical alert${criticalAlerts === 1 ? "" : "s"}`);
     score -= criticalAlerts * 18;
   }
   if (warningAlerts > 0) {

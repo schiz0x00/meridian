@@ -19,9 +19,7 @@ export function formatBytes(bytes: number, decimals = 1): string {
     unit += 1;
   }
 
-  const fixed = value
-    .toFixed(Math.max(0, Math.min(4, decimals)))
-    .replace(/\.0+$/, "");
+  const fixed = value.toFixed(Math.max(0, Math.min(4, decimals))).replace(/\.0+$/, "");
   return `${sign}${fixed} ${BYTE_UNITS[unit]}`;
 }
 
@@ -77,8 +75,7 @@ export function relativeTime(
   if (diff < 0) {
     const future = Math.abs(diff);
     if (future < 45_000) return "in a moment";
-    if (future < HOUR)
-      return `in ${Math.max(1, Math.round(future / MINUTE))} min`;
+    if (future < HOUR) return `in ${Math.max(1, Math.round(future / MINUTE))} min`;
     if (future < DAY) return `in ${Math.max(1, Math.round(future / HOUR))} h`;
     return `in ${Math.max(1, Math.round(future / DAY))} d`;
   }

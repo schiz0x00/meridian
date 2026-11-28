@@ -152,10 +152,7 @@ export interface MeridianApi {
   };
   readonly shell: {
     pickFile(purpose: FilePurpose, multiple?: boolean): Promise<string[]>;
-    pickSaveFile(
-      purpose: FilePurpose,
-      defaultName?: string,
-    ): Promise<string | null>;
+    pickSaveFile(purpose: FilePurpose, defaultName?: string): Promise<string | null>;
   };
   readonly test: {
     ping(): Promise<{ pong: true; now: number }>;
@@ -163,12 +160,9 @@ export interface MeridianApi {
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }
 
-export type FilePurpose =
-  "key" | "config" | "backup" | "image" | "script" | "any";
-
 export type {
+  FilePurpose,
   LogEntry,
-  MeridianEvent,
   MonitoringState,
   Settings,
   ToastPayload,
