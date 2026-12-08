@@ -13,8 +13,13 @@ import type {
   TerminalOpenInput,
 } from "../shared/schemas";
 import type { FilePurpose } from "../shared/ipc";
-import type { AlertRuleInput } from "../shared/schemas";
-import type { HostKeyInfo, ProcessSignal } from "../shared/types";
+import type { AlertRuleInput, ContainerTemplateInput } from "../shared/schemas";
+import type {
+  ContainerAction,
+  ContainerRunSpec,
+  HostKeyInfo,
+  ProcessSignal,
+} from "../shared/types";
 
 /**
  * Unwrap an {@link IpcResult}; on `{ok:false}` throw a plain `Error` with a
@@ -218,6 +223,76 @@ const api: MeridianApi = {
     transfers: () => invoke(IPC.sftpTransfers, undefined),
     cancelTransfer: (id: string) => invoke(IPC.sftpCancelTransfer, { id }),
     clearFinishedTransfers: () => invoke(IPC.sftpClearFinishedTransfers, undefined),
+  },
+  /* Containers (T6a) */
+  containers: {
+    overview: (serverId: string) => invoke(IPC.containersOverview, { serverId }),
+    action: (
+      serverId: string,
+      containerId: string,
+      action: ContainerAction,
+      options?: { force?: boolean; removeVolumes?: boolean },
+    ) =>
+      invoke(IPC.containersAction, {
+        serverId,
+        containerId,
+        action,
+        force: options?.force ?? false,
+        removeVolumes: options?.removeVolumes ?? false,
+      }),
+    inspect: (serverId: string, containerId: string) =>
+      invoke(IPC.containersInspect, { serverId, containerId }),
+    logs: (
+      serverId: string,
+      containerId: string,
+      options?: { tail?: number; timestamps?: boolean },
+    ) =>
+      invoke(IPC.containersLogs, {
+        serverId,
+        containerId,
+        ...(options?.tail !== undefined ? { tail: options.tail } : {}),
+        ...(options?.timestamps !== undefined
+          ? { timestamps: options.timestamps }
+          : {}),
+      }),
+    followLogs: (
+      serverId: string,
+      containerId: string,
+      options?: { tail?: number; timestamps?: boolean },
+    ) =>
+      invoke(IPC.containersFollowLogs, {
+        serverId,
+        containerId,
+        ...(options?.tail !== undefined ? { tail: options.tail } : {}),
+        ...(options?.timestamps !== undefined
+          ? { timestamps: options.timestamps }
+          : {}),
+      }),
+    stopLogs: (streamId: string) => invoke(IPC.containersStopLogs, { streamId }),
+    stats: (serverId: string) => invoke(IPC.containersStats, { serverId }),
+    images: (serverId: string) => invoke(IPC.containersImages, { serverId }),
+    pullImage: (serverId: string, reference: string) =>
+      invoke(IPC.containersPullImage, { serverId, reference }),
+    removeImage: (serverId: string, imageId: string, force?: boolean) =>
+      invoke(IPC.containersRemoveImage, { serverId, imageId, force: force ?? false }),
+    volumes: (serverId: string) => invoke(IPC.containersVolumes, { serverId }),
+    networks: (serverId: string) => invoke(IPC.containersNetworks, { serverId }),
+    system: (serverId: string) => invoke(IPC.containersSystem, { serverId }),
+    composeProjects: (serverId: string) =>
+      invoke(IPC.containersComposeProjects, { serverId }),
+    composeAction: (
+      serverId: string,
+      project: string,
+      action: "up" | "down" | "restart" | "stop",
+    ) => invoke(IPC.containersComposeAction, { serverId, project, action }),
+    run: (serverId: string, spec: ContainerRunSpec) =>
+      invoke(IPC.containersRun, { serverId, spec }),
+    listTemplates: () => invoke(IPC.containersListTemplates, undefined),
+    saveTemplate: (input: ContainerTemplateInput, id?: string) =>
+      invoke(IPC.containersSaveTemplate, id === undefined ? { input } : { input, id }),
+    deleteTemplate: (id: string) => invoke(IPC.containersDeleteTemplate, { id }),
+    deployTemplate: (id: string, serverIds: string[]) =>
+      invoke(IPC.containersDeployTemplate, { id, serverIds }),
   },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {

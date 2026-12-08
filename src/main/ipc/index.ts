@@ -24,6 +24,8 @@ import { registerTerminalIpc, shutdownRegisteredTerminals } from "./terminal";
 import { registerTestIpc } from "./test";
 import { ConnectionManager } from "../ssh/connection-manager";
 import { SftpService } from "../sftp/service";
+import { ContainerService } from "../containers/service";
+import { registerContainersIpc } from "./containers";
 import { InventoryService } from "../services/inventory";
 import { KeyService } from "../services/keys";
 import { MetricsService } from "../metrics/service";
@@ -40,6 +42,7 @@ export interface IpcContext {
   connectionManager?: ConnectionManager;
   metricsService?: MetricsService;
   alertEngine?: AlertEngine;
+  containersService?: ContainerService;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -73,6 +76,9 @@ export async function shutdownAllMetricsServices(): Promise<void> {
 /** SFTP services created by registerAllIpc; shut down on app quit. */
 export const registeredSftpServices: SftpService[] = [];
 
+/** Container services created by registerAllIpc; shut down on app quit. */
+export const registeredContainerServices: ContainerService[] = [];
+
 /**
  * Shut down every registered connection manager (app quit path).
  * Managers are de-registered and reject further acquires.
@@ -90,6 +96,10 @@ export async function closeAllConnections(): Promise<void> {
   const sftpServices = [...registeredSftpServices];
   registeredSftpServices.length = 0;
   await Promise.all(sftpServices.map((s) => s.shutdown().catch(() => undefined)));
+  // Then containers: ends followed log streams, releasing their references.
+  const containerServices = [...registeredContainerServices];
+  registeredContainerServices.length = 0;
+  await Promise.all(containerServices.map((s) => s.shutdown().catch(() => undefined)));
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -105,6 +115,10 @@ export async function closeAllPooledConnections(): Promise<void> {
   // released against the still-pooled entries, not a future acquire.
   await Promise.all(
     registeredSftpServices.map((s) => s.closeAllChannels().catch(() => undefined)),
+  );
+  // End followed container log streams against the still-pooled entries.
+  await Promise.all(
+    registeredContainerServices.map((s) => s.endAllStreams().catch(() => undefined)),
   );
   await Promise.all(
     registeredConnectionManagers.map((m) => m.closeAll().catch(() => undefined)),
@@ -283,6 +297,16 @@ export function registerAllIpc(ctx: IpcContext): void {
     connectionManager,
   });
 
+  const containers =
+    ctx.containersService ??
+    new ContainerService({
+      store: ctx.store,
+      logger: ctx.logger,
+      emit: broadcast,
+      connectionManager,
+    });
+  ctx.containersService = containers;
+
   registerServersIpc(ctx, inventory, alerts);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);
@@ -291,10 +315,12 @@ export function registerAllIpc(ctx: IpcContext): void {
   registerTerminalIpc(ctx, connectionManager);
   registerAlertsIpc(ctx, alerts);
   registerSftpIpc(ctx, sftp);
+  registerContainersIpc(ctx, containers);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
   registeredMetricsServices.push(metrics);
   registeredAlertEngines.push(alerts);
   registeredSftpServices.push(sftp);
+  registeredContainerServices.push(containers);
 }

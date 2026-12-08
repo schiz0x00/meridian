@@ -553,3 +553,223 @@ export type SftpWriteTextInput = z.infer<typeof sftpWriteTextSchema>;
 export type SftpUploadInput = z.infer<typeof sftpUploadSchema>;
 export type SftpDownloadInput = z.infer<typeof sftpDownloadSchema>;
 export type SftpCancelTransferInput = z.infer<typeof sftpCancelTransferSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Containers (T6a) IPC payloads                                               */
+/*                                                                             */
+/* Regexes mirror the authoritative validators in                              */
+/* src/main/containers/commands.ts (the service re-validates every value      */
+/* before building a remote command; every argument is shell-quoted).          */
+/* -------------------------------------------------------------------------- */
+
+const noBadChars = (v: string): boolean => !/[\0\r\n]/.test(v);
+
+/** Container id or name. */
+export const containerIdSchema = z
+  .string()
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/, "Invalid container id or name");
+
+export const imageReferenceSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine((v) => !v.startsWith("-") && noBadChars(v), {
+    message: "Invalid image reference",
+  })
+  .refine((v) => /^[A-Za-z0-9][A-Za-z0-9._\-/:@]*$/.test(v), {
+    message: "Invalid image reference",
+  });
+
+export const composeProjectNameSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9_-]{0,62}$/, "Invalid compose project name");
+
+function isValidPortMapping(v: string): boolean {
+  if (!noBadChars(v) || v.startsWith("-")) return false;
+  const m = /^(?:([A-Za-z0-9.-]+):)?(\d+):(\d+)(?:\/(tcp|udp))?$/.exec(v);
+  if (!m) return false;
+  const portOk = (s: string): boolean => {
+    const n = Number(s);
+    return Number.isInteger(n) && n >= 1 && n <= 65535;
+  };
+  if (!portOk(m[2]!) || !portOk(m[3]!)) return false;
+  const ip = m[1];
+  if (ip !== undefined) {
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
+      if (!ip.split(".").every((o) => Number(o) <= 255)) return false;
+    } else if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(ip)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const portMappingSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(isValidPortMapping, { message: "Invalid port mapping" });
+
+export const envEntrySchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((v) => noBadChars(v) && /^[A-Za-z_][A-Za-z0-9_]*=/.test(v), {
+    message: "Invalid environment entry (expected KEY=VALUE)",
+  });
+
+function isValidMount(v: string): boolean {
+  if (!noBadChars(v) || v.startsWith("-")) return false;
+  const parts = v.split(":");
+  if (parts.length !== 2 && parts.length !== 3) return false;
+  const [source, target, mode] = parts as [string, string, string?];
+  if (!target.startsWith("/")) return false;
+  if (mode !== undefined && mode !== "ro" && mode !== "rw") return false;
+  if (source.startsWith("/")) return true;
+  return /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(source);
+}
+
+export const mountSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(isValidMount, { message: "Invalid mount (expected source:target[:ro|rw])" });
+
+export const labelSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((v) => noBadChars(v) && /^[A-Za-z0-9][A-Za-z0-9_.-]*=/.test(v), {
+    message: "Invalid label (expected key=value)",
+  });
+
+export const networkNameSchema = containerIdSchema;
+
+export const restartPolicySchema = z.enum([
+  "no",
+  "always",
+  "unless-stopped",
+  "on-failure",
+]);
+
+export const containerRunSpecSchema = z.object({
+  name: containerIdSchema.optional(),
+  image: imageReferenceSchema,
+  command: z
+    .string()
+    .max(10_000)
+    .refine(noBadChars, { message: "Command must not contain NUL or newlines" })
+    .optional(),
+  ports: z.array(portMappingSchema).max(50),
+  env: z.array(envEntrySchema).max(100),
+  mounts: z.array(mountSchema).max(50),
+  labels: z.array(labelSchema).max(100),
+  restartPolicy: restartPolicySchema.optional(),
+  network: networkNameSchema.optional(),
+});
+
+export const containerTemplateInputSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .refine(noBadChars, { message: "Template name must not contain NUL or newlines" }),
+  image: imageReferenceSchema,
+  command: z
+    .string()
+    .max(10_000)
+    .refine(noBadChars, { message: "Command must not contain NUL or newlines" })
+    .optional(),
+  ports: z.array(portMappingSchema).max(50),
+  env: z.array(envEntrySchema).max(100),
+  mounts: z.array(mountSchema).max(50),
+  labels: z.array(labelSchema).max(100),
+  serverIds: z.array(idSchema).max(500),
+  restartPolicy: restartPolicySchema.optional(),
+  network: networkNameSchema.optional(),
+});
+
+export const containerActionNameSchema = z.enum([
+  "start",
+  "stop",
+  "restart",
+  "pause",
+  "unpause",
+  "kill",
+  "remove",
+]);
+
+export const containersOverviewSchema = z.object({ serverId: idSchema });
+
+export const containersActionSchema = z.object({
+  serverId: idSchema,
+  containerId: containerIdSchema,
+  action: containerActionNameSchema,
+  force: z.boolean().default(false),
+  removeVolumes: z.boolean().default(false),
+});
+
+export const containersInspectSchema = z.object({
+  serverId: idSchema,
+  containerId: containerIdSchema,
+});
+
+const containersLogsOptionsSchema = z.object({
+  tail: z.number().int().min(0).max(5000).optional(),
+  timestamps: z.boolean().optional(),
+});
+
+export const containersLogsSchema = containersLogsOptionsSchema.extend({
+  serverId: idSchema,
+  containerId: containerIdSchema,
+});
+
+export const containersFollowLogsSchema = containersLogsSchema;
+
+export const containersStopLogsSchema = z.object({ streamId: idSchema });
+
+export const containersServerSchema = z.object({ serverId: idSchema });
+
+export const containersPullImageSchema = z.object({
+  serverId: idSchema,
+  reference: imageReferenceSchema,
+});
+
+export const containersRemoveImageSchema = z.object({
+  serverId: idSchema,
+  imageId: imageReferenceSchema,
+  force: z.boolean().default(false),
+});
+
+export const containersComposeActionSchema = z.object({
+  serverId: idSchema,
+  project: composeProjectNameSchema,
+  action: z.enum(["up", "down", "restart", "stop"]),
+});
+
+export const containersRunSchema = z.object({
+  serverId: idSchema,
+  spec: containerRunSpecSchema,
+});
+
+export const containersSaveTemplateSchema = z.object({
+  input: containerTemplateInputSchema,
+  id: idSchema.optional(),
+});
+
+export const containersDeleteTemplateSchema = z.object({ id: idSchema });
+
+export const containersDeployTemplateSchema = z.object({
+  id: idSchema,
+  serverIds: z.array(idSchema).max(500),
+});
+
+export type ContainerRunSpecInput = z.infer<typeof containerRunSpecSchema>;
+export type ContainerTemplateInput = z.infer<typeof containerTemplateInputSchema>;
+export type ContainersActionInput = z.infer<typeof containersActionSchema>;
+export type ContainersLogsInput = z.infer<typeof containersLogsSchema>;
+export type ContainersSaveTemplateInput = z.infer<typeof containersSaveTemplateSchema>;
+export type ContainersDeployTemplateInput = z.infer<
+  typeof containersDeployTemplateSchema
+>;

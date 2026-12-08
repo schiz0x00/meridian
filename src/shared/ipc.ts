@@ -1,5 +1,6 @@
 import type {
   AlertRuleInput,
+  ContainerTemplateInput,
   FilePurpose,
   GroupInput,
   KeyGenerateInput,
@@ -12,6 +13,17 @@ import type {
   AlertEvent,
   AlertRule,
   BootstrapSnapshot,
+  ComposeProject,
+  ContainerAction,
+  ContainerLogs,
+  ContainerOverview,
+  ContainerRunSpec,
+  ContainerStats,
+  ContainerTemplate,
+  DockerImage,
+  DockerNetwork,
+  DockerSystemInfo,
+  DockerVolume,
   Group,
   HostKeyInfo,
   KeyInstallResult,
@@ -29,6 +41,7 @@ import type {
   SftpEntry,
   SftpListing,
   SftpTextFile,
+  TemplateDeployResult,
   ToastPayload,
   TransferSnapshot,
 } from "./types";
@@ -103,6 +116,27 @@ export const IPC = {
   sftpTransfers: "sftp:transfers",
   sftpCancelTransfer: "sftp:cancelTransfer",
   sftpClearFinishedTransfers: "sftp:clearFinishedTransfers",
+  /* Containers (T6a) */
+  containersOverview: "containers:overview",
+  containersAction: "containers:action",
+  containersInspect: "containers:inspect",
+  containersLogs: "containers:logs",
+  containersFollowLogs: "containers:followLogs",
+  containersStopLogs: "containers:stopLogs",
+  containersStats: "containers:stats",
+  containersImages: "containers:images",
+  containersPullImage: "containers:pullImage",
+  containersRemoveImage: "containers:removeImage",
+  containersVolumes: "containers:volumes",
+  containersNetworks: "containers:networks",
+  containersSystem: "containers:system",
+  containersComposeProjects: "containers:composeProjects",
+  containersComposeAction: "containers:composeAction",
+  containersRun: "containers:run",
+  containersListTemplates: "containers:listTemplates",
+  containersSaveTemplate: "containers:saveTemplate",
+  containersDeleteTemplate: "containers:deleteTemplate",
+  containersDeployTemplate: "containers:deployTemplate",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -194,7 +228,16 @@ export type MeridianEvent =
   | { type: "alerts:rules"; rules: AlertRule[] }
   | { type: "alerts:changed"; alerts: AlertEvent[]; activeCount: number }
   /* SFTP (T5a) */
-  | { type: "sftp:transfer"; transfer: TransferSnapshot };
+  | { type: "sftp:transfer"; transfer: TransferSnapshot }
+  /* Containers (T6a) */
+  | { type: "containers:log"; streamId: string; chunk: string }
+  | {
+      type: "containers:logEnd";
+      streamId: string;
+      reason: "stopped" | "exited" | "error";
+      message?: string;
+    }
+  | { type: "containers:templates"; templates: ContainerTemplate[] };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -352,6 +395,49 @@ export interface MeridianApi {
     transfers(): Promise<TransferSnapshot[]>;
     cancelTransfer(id: string): Promise<void>;
     clearFinishedTransfers(): Promise<void>;
+  };
+  /* Containers (T6a) */
+  readonly containers: {
+    overview(serverId: string): Promise<ContainerOverview>;
+    action(
+      serverId: string,
+      containerId: string,
+      action: ContainerAction,
+      options?: { force?: boolean; removeVolumes?: boolean },
+    ): Promise<void>;
+    inspect(serverId: string, containerId: string): Promise<string>;
+    logs(
+      serverId: string,
+      containerId: string,
+      options?: { tail?: number; timestamps?: boolean },
+    ): Promise<ContainerLogs>;
+    followLogs(
+      serverId: string,
+      containerId: string,
+      options?: { tail?: number; timestamps?: boolean },
+    ): Promise<{ streamId: string }>;
+    stopLogs(streamId: string): Promise<void>;
+    stats(serverId: string): Promise<ContainerStats[]>;
+    images(serverId: string): Promise<DockerImage[]>;
+    pullImage(serverId: string, reference: string): Promise<{ output: string }>;
+    removeImage(serverId: string, imageId: string, force?: boolean): Promise<void>;
+    volumes(serverId: string): Promise<DockerVolume[]>;
+    networks(serverId: string): Promise<DockerNetwork[]>;
+    system(serverId: string): Promise<DockerSystemInfo>;
+    composeProjects(serverId: string): Promise<ComposeProject[]>;
+    composeAction(
+      serverId: string,
+      project: string,
+      action: "up" | "down" | "restart" | "stop",
+    ): Promise<{ output: string }>;
+    run(serverId: string, spec: ContainerRunSpec): Promise<{ containerId: string }>;
+    listTemplates(): Promise<ContainerTemplate[]>;
+    saveTemplate(
+      input: ContainerTemplateInput,
+      id?: string,
+    ): Promise<ContainerTemplate>;
+    deleteTemplate(id: string): Promise<void>;
+    deployTemplate(id: string, serverIds: string[]): Promise<TemplateDeployResult[]>;
   };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }

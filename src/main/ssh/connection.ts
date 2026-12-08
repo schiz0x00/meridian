@@ -40,6 +40,160 @@ export interface ExecOptions {
   maxBytes?: number;
 }
 
+/* Containers (T6a): streaming exec ----------------------------------------- */
+
+export interface ExecStreamCloseInfo {
+  code: number | null;
+  error?: MeridianError;
+  stopped?: boolean;
+}
+
+export type ExecStreamDataListener = (
+  chunk: Buffer,
+  stream: "stdout" | "stderr",
+) => void;
+export type ExecStreamCloseListener = (info: ExecStreamCloseInfo) => void;
+
+/**
+ * Handle for a streaming remote command (see {@link SshConnection.execStream}).
+ * Chunks arriving before the first data listener is registered are buffered
+ * and replayed on registration; a close that happens before a close listener
+ * is registered is replayed on registration too.
+ */
+export interface ExecStreamHandle {
+  onData(listener: ExecStreamDataListener): void;
+  onClose(listener: ExecStreamCloseListener): void;
+  /** Terminate the remote process; the close listener fires exactly once. */
+  stop(): void;
+  readonly closed: boolean;
+}
+
+class ExecStreamHandleImpl implements ExecStreamHandle {
+  closed = false;
+  private dataListener: ExecStreamDataListener | null = null;
+  private closeListeners: ExecStreamCloseListener[] = [];
+  private buffered: { chunk: Buffer; stream: "stdout" | "stderr" }[] = [];
+  private closeInfo: ExecStreamCloseInfo | null = null;
+  private streamRef: ClientChannel | null = null;
+  private exitCode: number | null = null;
+  private stoppedFlag = false;
+
+  attach(stream: ClientChannel, onEnded: () => void): void {
+    this.streamRef = stream;
+    stream.on("data", (chunk: Buffer) => this.deliver(chunk, "stdout"));
+    stream.stderr.on("data", (chunk: Buffer) => this.deliver(chunk, "stderr"));
+    stream.on("error", (error: unknown) => {
+      this.emitClose(
+        {
+          code: this.exitCode,
+          error: normalizeSshError(error, { operation: "execStream" }),
+        },
+        onEnded,
+      );
+    });
+    stream.on("exit", (code: number | null) => {
+      this.exitCode = typeof code === "number" ? code : null;
+    });
+    stream.on("close", () => {
+      this.emitClose(
+        this.stoppedFlag
+          ? { code: this.exitCode, stopped: true }
+          : { code: this.exitCode },
+        onEnded,
+      );
+    });
+  }
+
+  /** Called when the owning connection fails while the stream is open. */
+  fail(error: MeridianError, onEnded: () => void): void {
+    try {
+      this.streamRef?.destroy();
+    } catch {
+      // best effort
+    }
+    this.emitClose({ code: this.exitCode, error }, onEnded);
+  }
+
+  onData(listener: ExecStreamDataListener): void {
+    if (this.dataListener) {
+      throw new MeridianError("CONFLICT", "Exec stream already has a data listener");
+    }
+    this.dataListener = listener;
+    const pending = this.buffered;
+    this.buffered = [];
+    for (const item of pending) listener(item.chunk, item.stream);
+  }
+
+  onClose(listener: ExecStreamCloseListener): void {
+    if (this.closeInfo) {
+      listener(this.closeInfo);
+      return;
+    }
+    this.closeListeners.push(listener);
+  }
+
+  stop(): void {
+    if (this.closed) return;
+    this.stoppedFlag = true;
+    const stream = this.streamRef;
+    if (stream) {
+      try {
+        stream.signal("INT");
+      } catch {
+        // best effort
+      }
+      try {
+        stream.close();
+      } catch {
+        // best effort
+      }
+      try {
+        stream.destroy();
+      } catch {
+        // best effort
+      }
+    }
+    // The channel may never emit "close" after destroy(); guarantee the
+    // close notification exactly once from here (the guard in emitClose
+    // makes a later channel "close" a no-op). `onEnded` is invoked directly
+    // by the owner via the stored callback below.
+    if (this.onEndedCallback) {
+      this.emitClose({ code: this.exitCode, stopped: true }, this.onEndedCallback);
+    }
+  }
+
+  private onEndedCallback: (() => void) | null = null;
+
+  setOnEnded(callback: () => void): void {
+    this.onEndedCallback = callback;
+  }
+
+  private deliver(chunk: Buffer, stream: "stdout" | "stderr"): void {
+    if (this.closed) return;
+    if (this.dataListener) {
+      this.dataListener(chunk, stream);
+    } else {
+      this.buffered.push({ chunk, stream });
+    }
+  }
+
+  private emitClose(info: ExecStreamCloseInfo, onEnded: () => void): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.closeInfo = info;
+    onEnded();
+    const listeners = this.closeListeners;
+    this.closeListeners = [];
+    for (const listener of listeners) {
+      try {
+        listener(info);
+      } catch {
+        // A broken listener must not break other listeners.
+      }
+    }
+  }
+}
+
 export interface ShellOptions {
   cols?: number;
   rows?: number;
@@ -353,6 +507,75 @@ export class SshConnection {
         );
       }
     });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Streaming exec (Containers T6a)                                     */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Open a streaming remote command. The returned handle buffers any output
+   * produced before a data listener is attached, fires close exactly once
+   * (natural exit, channel error, connection failure, or stop()), and —
+   * while open — stays registered as a pending operation so a dropped
+   * connection ends the stream with an error instead of hanging.
+   */
+  async execStream(command: string): Promise<ExecStreamHandle> {
+    const client = this.assertReady("execStream");
+    const handle = new ExecStreamHandleImpl();
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const failWhileOpening = (error: MeridianError): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(failWhileOpening);
+        reject(error);
+      };
+      const onEnded = (): void => {
+        this.pending.delete(failHandler);
+      };
+      const failHandler = (error: MeridianError): void => {
+        if (!settled) {
+          failWhileOpening(error);
+          return;
+        }
+        handle.fail(error, onEnded);
+      };
+      handle.setOnEnded(onEnded);
+      this.pending.add(failHandler);
+      try {
+        client.exec(command, (err, stream) => {
+          if (err) {
+            failWhileOpening(
+              normalizeSshError(err, {
+                operation: "execStream",
+                host: this.server.host,
+              }),
+            );
+            return;
+          }
+          if (settled) {
+            // Connection failed while opening: the handler above already
+            // rejected; close the late channel instead of leaking it.
+            try {
+              stream.close();
+            } catch {
+              // best effort
+            }
+            return;
+          }
+          settled = true;
+          this.pending.delete(failWhileOpening);
+          handle.attach(stream, onEnded);
+          resolve();
+        });
+      } catch (error) {
+        failWhileOpening(
+          normalizeSshError(error, { operation: "execStream", host: this.server.host }),
+        );
+      }
+    });
+    return handle;
   }
 
   /* ------------------------------------------------------------------ */

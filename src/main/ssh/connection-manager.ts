@@ -3,7 +3,12 @@ import type { PersistedState, ServerProfile } from "../../shared/types";
 import type { SecretStore } from "../store/secrets";
 import type { JsonStore } from "../store/store";
 import { SshConnection } from "./connection";
-import type { ExecOptions, ExecResult, SshLogger } from "./connection";
+import type {
+  ExecOptions,
+  ExecResult,
+  ExecStreamHandle,
+  SshLogger,
+} from "./connection";
 
 /* -------------------------------------------------------------------------- */
 /* ConnectionManager                                                           */
@@ -137,6 +142,29 @@ export class ConnectionManager {
       return await connection.exec(command, options);
     } finally {
       this.release(serverId);
+    }
+  }
+
+  /**
+   * Open a streaming exec (Containers T6a). Holds one connection reference
+   * while the stream is open; the reference is released exactly once on
+   * stream end, error, or stop().
+   */
+  async execStream(serverId: string, command: string): Promise<ExecStreamHandle> {
+    const connection = await this.acquire(serverId);
+    let released = false;
+    const releaseOnce = (): void => {
+      if (released) return;
+      released = true;
+      this.release(serverId);
+    };
+    try {
+      const handle = await connection.execStream(command);
+      handle.onClose(() => releaseOnce());
+      return handle;
+    } catch (error) {
+      releaseOnce();
+      throw error;
     }
   }
 

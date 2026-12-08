@@ -200,6 +200,9 @@ export interface ContainerTemplate {
   mounts: string[];
   labels: string[];
   serverIds: string[];
+  /** Containers (T6a, additive optional). */
+  restartPolicy?: "no" | "always" | "unless-stopped" | "on-failure";
+  network?: string;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
 }
@@ -634,6 +637,64 @@ export interface ComposeProject {
   name: string;
   status: string;
   configFiles: string[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Containers (T6a)                                                            */
+/* -------------------------------------------------------------------------- */
+
+export type ContainerAction =
+  "start" | "stop" | "restart" | "pause" | "unpause" | "kill" | "remove";
+
+export type ContainerUnavailableReason =
+  "disabled" | "not-installed" | "permission-denied" | "daemon-unavailable";
+
+export interface ContainerOverview {
+  runtime: ContainerRuntime;
+  available: boolean;
+  /** Set when available is false. */
+  unavailableReason?: ContainerUnavailableReason;
+  message?: string;
+  version?: string;
+  containers: DockerContainer[];
+}
+
+export interface ContainerStats {
+  id: string;
+  name: string;
+  cpuPercent: number;
+  memoryUsed: number;
+  memoryLimit: number;
+  memoryPercent: number;
+  netRx: number;
+  netTx: number;
+  blockRead: number;
+  blockWrite: number;
+  pids: number;
+}
+
+export interface ContainerLogs {
+  text: string;
+  truncated: boolean;
+}
+
+export interface ContainerRunSpec {
+  name?: string;
+  image: string;
+  command?: string;
+  ports: string[];
+  env: string[];
+  mounts: string[];
+  labels: string[];
+  restartPolicy?: "no" | "always" | "unless-stopped" | "on-failure";
+  network?: string;
+}
+
+export interface TemplateDeployResult {
+  serverId: string;
+  ok: boolean;
+  containerId?: string;
+  error?: { code: string; message: string };
 }
 
 /* -------------------------------------------------------------------------- */
