@@ -1,20 +1,25 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Cable,
   Container,
-  Cpu,
   FolderOpen,
-  HardDrive,
   KeyRound,
   Lock,
-  Network,
   RefreshCw,
   Terminal,
   Unlock,
   Activity,
 } from "lucide-react";
-import { formatDateTime } from "@shared/format";
+import {
+  formatBytes,
+  formatDateTime,
+  formatPercent,
+  formatRate,
+  formatDuration,
+  relativeTime,
+} from "@shared/format";
+import type { DiskStats, MetricSample, NetworkInterfaceStats } from "@shared/types";
 import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
@@ -25,11 +30,16 @@ import { StatusDot } from "../components/ui/StatusDot";
 import { Tabs, TabPanel, type TabItem } from "../components/ui/Tabs";
 import { EmptyState } from "../components/ui/EmptyState";
 import { CopyButton } from "../components/ui/CopyButton";
-import { StatTile } from "../components/ui/StatTile";
 import { RingGauge } from "../components/ui/RingGauge";
+import { AreaChart } from "../components/ui/AreaChart";
+import { DataTable, type Column } from "../components/ui/DataTable";
+import { Skeleton } from "../components/ui/Skeleton";
+import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
+import { ProcessTable } from "../components/ProcessTable";
 import { NotFound } from "./NotFound";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
+import { useMetricsStore } from "../state/metrics";
 import {
   authLabel,
   groupNames,
@@ -38,57 +48,82 @@ import {
   sshCommand,
   jumpServerName,
 } from "../lib/server";
+import {
+  HISTORY_RANGES,
+  formatCount,
+  formatIops,
+  formatTemperature,
+  isHostKeyOrAuthError,
+  memoryPercent,
+  sliceHistoryByRange,
+  worstDisk,
+  worstDiskPercent,
+  type HistoryRange,
+} from "../lib/fleet";
 
 const TABS: TabItem[] = [
   { id: "overview", label: "Overview" },
   { id: "performance", label: "Performance" },
-  { id: "processes", label: "Processes" },
-  { id: "containers", label: "Containers" },
-  { id: "storage", label: "Storage" },
+  { id: "disks", label: "Disks" },
   { id: "network", label: "Network" },
+  { id: "processes", label: "Processes" },
 ];
-
-const TAB_EMPTY: Record<string, { title: string; body: string }> = {
-  overview: {
-    title: "Connect to collect overview",
-    body: "CPU breakdown, memory, network and disk will appear once a sample arrives.",
-  },
-  performance: {
-    title: "Connect to collect performance",
-    body: "Full charts with range selection appear once monitoring is active.",
-  },
-  processes: {
-    title: "Connect to collect processes",
-    body: "Top-style process table appears once a sample arrives.",
-  },
-  containers: {
-    title: "Connect to collect containers",
-    body: "Container inventory appears once Docker/Podman is reachable.",
-  },
-  storage: {
-    title: "Connect to collect storage",
-    body: "Disk usage and IO appear once a sample arrives.",
-  },
-  network: {
-    title: "Connect to collect network",
-    body: "Interface rates and TCP counters appear once a sample arrives.",
-  },
-};
 
 export function ServerDetail({ id }: { id: string }) {
   const snapshot = useAppStore((s) => s.snapshot);
-  const refresh = useAppStore((s) => s.refresh);
   const navigate = useUiStore((s) => s.navigate);
   const pushRecentServer = useUiStore((s) => s.pushRecentServer);
+  const requestEditServer = useUiStore((s) => s.requestEditServer);
+  const runtime = useMetricsStore((s) => s.runtimeById[id]);
+  const history = useMetricsStore((s) => s.historyById[id]);
+  const ensureHistory = useMetricsStore((s) => s.ensureHistory);
+  const metricsRefresh = useMetricsStore((s) => s.refresh);
+  const refreshing = useMetricsStore((s) => s.refreshingById[id]);
   const [tab, setTab] = useState("overview");
+  const [range, setRange] = useState<HistoryRange>("all");
+
+  useEffect(() => {
+    void ensureHistory(id);
+  }, [id, ensureHistory]);
 
   const server = snapshot?.servers.find((s) => s.id === id);
+  const sliced = useMemo(
+    () => sliceHistoryByRange(history ?? [], range),
+    [history, range],
+  );
+
   if (!snapshot) return null;
   if (!server) return <NotFound />;
 
   const groups = snapshot.groups;
   const keys = snapshot.keys;
   const servers = snapshot.servers;
+  const sample = runtime?.lastSample ?? null;
+  const health = runtime?.health.state;
+  const isError = runtime?.status === "error" || health === "error";
+  const disabled = !server.metricsEnabled;
+  const waiting = !disabled && !sample && !isError;
+
+  const cpu = sample?.cpu.usagePercent ?? null;
+  const mem = sample ? memoryPercent(sample) : null;
+  const disk = sample ? worstDiskPercent(sample) : null;
+
+  const subtitle = (
+    <span className="server-detail__sub">
+      <span className="mono">{hostPort(server)}</span> · @{server.username} ·{" "}
+      {health ? (
+        <HealthBadge state={health} />
+      ) : (
+        <StatusDot status="offline" label="Not connected" />
+      )}
+      {runtime?.latencyMs !== null && runtime?.latencyMs !== undefined && (
+        <span className="muted"> · {Math.round(runtime.latencyMs)} ms</span>
+      )}
+      {runtime && (
+        <span className="muted"> · updated {relativeTime(runtime.updatedAt)}</span>
+      )}
+    </span>
+  );
 
   return (
     <Page transitionKey={`server-${id}`}>
@@ -105,12 +140,7 @@ export function ServerDetail({ id }: { id: string }) {
       <PageHeader
         eyebrow="Server"
         title={server.name}
-        subtitle={
-          <span className="server-detail__sub">
-            <span className="mono">{hostPort(server)}</span> · @{server.username} ·{" "}
-            <StatusDot status="offline" label="Not connected" />
-          </span>
-        }
+        subtitle={subtitle}
         actions={
           <>
             <Button
@@ -139,11 +169,13 @@ export function ServerDetail({ id }: { id: string }) {
               variant="secondary"
             />
             <Button
-              variant="ghost"
+              variant="secondary"
               leftIcon={<RefreshCw size={15} />}
-              onClick={() => void refresh()}
+              disabled={refreshing}
+              data-testid="detail-refresh"
+              onClick={() => void metricsRefresh(server.id)}
             >
-              Refresh
+              {refreshing ? "Refreshing…" : "Refresh"}
             </Button>
           </>
         }
@@ -151,85 +183,138 @@ export function ServerDetail({ id }: { id: string }) {
 
       <div className="page__body server-detail">
         <div className="server-detail__main">
-          {/* Hero metric cards — em dash, awaiting first sample */}
           <section className="hero-metrics" aria-label="Live metrics">
-            <Card className="hero-metric">
-              <RingGauge
-                value={null}
-                size={96}
-                strokeWidth={8}
-                label="CPU usage unknown"
-              />
+            <MetricCard
+              label="CPU"
+              value={cpu}
+              testId="detail-cpu"
+              caption={
+                sample
+                  ? `${sample.cpu.coreCount} cores · load ${sample.load.one.toFixed(2)}`
+                  : disabled
+                    ? "Monitoring disabled"
+                    : "Awaiting first sample"
+              }
+            />
+            <MetricCard
+              label="Memory"
+              value={mem}
+              testId="detail-memory"
+              caption={
+                sample
+                  ? `${formatBytes(sample.memory.used)} of ${formatBytes(sample.memory.total)}`
+                  : disabled
+                    ? "Monitoring disabled"
+                    : "Awaiting first sample"
+              }
+            />
+            <MetricCard
+              label="Disk"
+              value={disk}
+              testId="detail-disk"
+              caption={
+                sample
+                  ? (() => {
+                      const worst = worstDisk(sample);
+                      return worst
+                        ? `${worst.mount} · ${formatBytes(worst.used)} / ${formatBytes(worst.total)}`
+                        : "no disks reported";
+                    })()
+                  : disabled
+                    ? "Monitoring disabled"
+                    : "Awaiting first sample"
+              }
+            />
+            <Card className="hero-metric" data-testid="detail-hostname-card">
               <div className="hero-metric__meta">
-                <span className="micro-label">CPU</span>
-                <span className="hero-metric__value mono">—</span>
-                <span className="muted small">Awaiting first sample</span>
-              </div>
-            </Card>
-            <Card className="hero-metric">
-              <RingGauge
-                value={null}
-                size={96}
-                strokeWidth={8}
-                label="Memory usage unknown"
-              />
-              <div className="hero-metric__meta">
-                <span className="micro-label">Memory</span>
-                <span className="hero-metric__value mono">—</span>
-                <span className="muted small">Awaiting first sample</span>
-              </div>
-            </Card>
-            <Card className="hero-metric">
-              <div className="hero-metric__ring-placeholder" aria-hidden="true">
-                <HardDrive size={28} />
-              </div>
-              <div className="hero-metric__meta">
-                <span className="micro-label">Disk</span>
-                <span className="hero-metric__value mono">—</span>
-                <span className="muted small">Awaiting first sample</span>
-              </div>
-            </Card>
-            <Card className="hero-metric">
-              <div className="hero-metric__ring-placeholder" aria-hidden="true">
-                <Network size={28} />
-              </div>
-              <div className="hero-metric__meta">
-                <span className="micro-label">Network</span>
-                <span className="hero-metric__value mono">—</span>
-                <span className="muted small">Awaiting first sample</span>
+                <span className="micro-label">Hostname</span>
+                <span className="hero-metric__value mono" data-testid="detail-hostname">
+                  {sample?.hostname ?? "—"}
+                </span>
+                <span className="muted small">
+                  {sample ? `${sample.os} · ${sample.kernel}` : "Awaiting first sample"}
+                </span>
               </div>
             </Card>
           </section>
 
-          <Card>
-            <Tabs items={TABS} value={tab} onChange={setTab} label="Server sections" />
-            <div className="server-detail__tabbody">
-              <TabPanel id={`panel-${tab}`}>
-                <EmptyState
-                  icon={TAB_ICON[tab] ?? <Activity size={28} />}
-                  title={TAB_EMPTY[tab]?.title ?? "Connect to collect data"}
-                  body={TAB_EMPTY[tab]?.body ?? "Data appears once a sample arrives."}
-                />
-              </TabPanel>
-            </div>
-          </Card>
-
-          {/* quick stats row (honest) */}
-          <section className="kpi-grid" aria-label="Server facts">
-            <StatTile label="Status" value="Not connected" />
-            <StatTile label="Keepalive" value={`${server.keepaliveSeconds}s`} />
-            <StatTile
-              label="Metrics"
-              value={server.metricsEnabled ? "Enabled" : "Disabled"}
-            />
-            <StatTile
-              label="Containers"
-              value={server.containersEnabled ? server.containerRuntime : "Disabled"}
-            />
-          </section>
+          {disabled ? (
+            <Card>
+              <EmptyState
+                icon={<Activity size={28} />}
+                title="Monitoring disabled"
+                body="Metrics collection is turned off for this server. Enable it in the server settings to see live telemetry."
+                action={
+                  <Button
+                    variant="secondary"
+                    data-testid="detail-edit-server"
+                    onClick={() => requestEditServer(server.id)}
+                  >
+                    Edit server
+                  </Button>
+                }
+              />
+            </Card>
+          ) : isError && runtime ? (
+            <Card>
+              <div
+                className="runtime-error runtime-error--panel"
+                role="alert"
+                data-testid="detail-error"
+              >
+                <HealthBadge state={runtime.health.state} />
+                <p className="runtime-error__code mono">
+                  {runtime.lastError?.code ?? "ERROR"}
+                </p>
+                <p>{runtime.lastError?.message ?? "Connection failed."}</p>
+                {isHostKeyOrAuthError(runtime.lastError?.code) && (
+                  <p className="muted small">
+                    The host key or credentials need attention before monitoring can
+                    continue.
+                  </p>
+                )}
+                <RuntimeErrorActions runtime={runtime} testIdPrefix="detail" />
+              </div>
+            </Card>
+          ) : waiting ? (
+            <Card data-testid="detail-loading">
+              <div aria-label="Loading metrics">
+                <Skeleton lines={4} />
+                <p className="muted small" style={{ marginTop: 8 }}>
+                  {runtime?.status === "connecting"
+                    ? "Connecting…"
+                    : "Waiting for first sample…"}
+                </p>
+              </div>
+            </Card>
+          ) : sample ? (
+            <Card>
+              <Tabs
+                items={TABS}
+                value={tab}
+                onChange={setTab}
+                label="Server sections"
+              />
+              <div className="server-detail__tabbody">
+                <TabPanel id={`panel-${tab}`}>
+                  {tab === "overview" && (
+                    <OverviewTab
+                      sample={sample}
+                      sliced={sliced}
+                      range={range}
+                      setRange={setRange}
+                    />
+                  )}
+                  {tab === "performance" && <PerformanceTab sample={sample} />}
+                  {tab === "disks" && <DisksTab sample={sample} />}
+                  {tab === "network" && <NetworkTab sample={sample} />}
+                  {tab === "processes" && <ProcessTable processes={sample.processes} />}
+                </TabPanel>
+              </div>
+            </Card>
+          ) : null}
         </div>
 
-        {/* Right inspector with real facts */}
         <aside className="inspector" aria-label="Server facts">
           <Card>
             <CardHeader eyebrow="Inspector" title="Connection" />
@@ -237,6 +322,27 @@ export function ServerDetail({ id }: { id: string }) {
               <Fact label="User" value={server.username} />
               <Fact label="Host" value={server.host} mono />
               <Fact label="Port" value={String(server.port)} mono />
+              <Fact
+                label="Status"
+                value={
+                  runtime
+                    ? `${runtime.status} · ${runtime.health.state}`
+                    : "Not connected"
+                }
+              />
+              <Fact
+                label="Latency"
+                value={
+                  runtime?.latencyMs !== null && runtime?.latencyMs !== undefined
+                    ? `${Math.round(runtime.latencyMs)} ms`
+                    : "—"
+                }
+                mono
+              />
+              <Fact
+                label="Last updated"
+                value={runtime ? formatDateTime(runtime.updatedAt) : "—"}
+              />
               <Fact
                 label="Auth"
                 value={authLabel(server)}
@@ -287,6 +393,24 @@ export function ServerDetail({ id }: { id: string }) {
               <Fact label="SFTP default dir" value={server.sftpDefaultDir} mono />
               <Fact label="Created" value={formatDateTime(server.createdAt)} />
               <Fact label="Updated" value={formatDateTime(server.updatedAt)} />
+              {sample && (
+                <>
+                  <Fact label="Hostname" value={sample.hostname} mono />
+                  <Fact label="OS" value={sample.os} />
+                  <Fact label="Kernel" value={sample.kernel} mono />
+                  <Fact label="Arch" value={sample.arch} mono />
+                  <Fact label="Uptime" value={formatDuration(sample.uptimeSeconds)} />
+                  <Fact label="CPU model" value={sample.cpu.model || "—"} />
+                  <Fact label="Cores" value={String(sample.cpu.coreCount)} mono />
+                  {sample.cpu.temperatureC !== undefined && (
+                    <Fact
+                      label="Temperature"
+                      value={formatTemperature(sample.cpu.temperatureC)}
+                      mono
+                    />
+                  )}
+                </>
+              )}
             </dl>
             {server.tags.length > 0 && (
               <div className="facts__tags">
@@ -318,14 +442,531 @@ export function ServerDetail({ id }: { id: string }) {
   );
 }
 
-const TAB_ICON: Record<string, React.ReactNode> = {
-  overview: <Activity size={28} />,
-  performance: <Cpu size={28} />,
-  processes: <Activity size={28} />,
-  containers: <Container size={28} />,
-  storage: <HardDrive size={28} />,
-  network: <Network size={28} />,
-};
+function MetricCard({
+  label,
+  value,
+  caption,
+  testId,
+}: {
+  label: string;
+  value: number | null;
+  caption: string;
+  testId: string;
+}) {
+  return (
+    <Card className="hero-metric" data-testid={testId}>
+      <RingGauge
+        value={value === null ? null : value / 100}
+        size={96}
+        strokeWidth={8}
+        label={`${label} ${value === null ? "unknown" : formatPercent(value, 1)}`}
+        color={
+          value !== null && value >= 80
+            ? "var(--red)"
+            : value !== null && value >= 60
+              ? "var(--amber)"
+              : "var(--accent)"
+        }
+      />
+      <div className="hero-metric__meta">
+        <span className="micro-label">{label}</span>
+        <span className="hero-metric__value mono">
+          {value === null ? "—" : formatPercent(value, 1)}
+        </span>
+        <span className="muted small">{caption}</span>
+      </div>
+    </Card>
+  );
+}
+
+type Sample = MetricSample;
+
+function OverviewTab({
+  sample,
+  sliced,
+  range,
+  setRange,
+}: {
+  sample: Sample;
+  sliced: ReturnType<typeof sliceHistoryByRange>;
+  range: HistoryRange;
+  setRange: (r: HistoryRange) => void;
+}) {
+  const xLabels = sliced.map((p) => new Date(p.t).toLocaleTimeString());
+  const pct = (v: number): string => formatPercent(v, 0);
+  return (
+    <div data-testid="detail-overview-tab">
+      <div className="detail-range" role="group" aria-label="History range">
+        {HISTORY_RANGES.map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            className={range === r.id ? "seg seg--active" : "seg"}
+            aria-pressed={range === r.id}
+            data-testid={`history-range-${r.id}`}
+            onClick={() => setRange(r.id)}
+          >
+            {r.label}
+          </button>
+        ))}
+      </div>
+      <dl className="facts facts--grid" data-testid="detail-system-info">
+        <Fact label="Hostname" value={sample.hostname} mono />
+        <Fact label="OS" value={sample.os} />
+        <Fact label="Kernel" value={sample.kernel} mono />
+        <Fact label="Arch" value={sample.arch} mono />
+        <Fact label="Uptime" value={formatDuration(sample.uptimeSeconds)} />
+        <Fact label="CPU model" value={sample.cpu.model || "—"} />
+        <Fact label="Cores" value={String(sample.cpu.coreCount)} mono />
+        {sample.cpu.temperatureC !== undefined && (
+          <Fact
+            label="Temperature"
+            value={formatTemperature(sample.cpu.temperatureC)}
+            mono
+          />
+        )}
+      </dl>
+      <ChartBlock
+        title="CPU usage"
+        testId="chart-cpu"
+        series={[
+          {
+            id: "cpu",
+            label: "CPU",
+            values: sliced.map((p) => p.cpu),
+            color: "var(--accent)",
+          },
+        ]}
+        xLabels={xLabels}
+        formatValue={pct}
+        domain={[0, 100]}
+      />
+      <ChartBlock
+        title="Memory usage"
+        testId="chart-memory"
+        series={[
+          {
+            id: "mem",
+            label: "Memory",
+            values: sliced.map((p) => p.memory),
+            color: "var(--mint)",
+          },
+        ]}
+        xLabels={xLabels}
+        formatValue={pct}
+        domain={[0, 100]}
+      />
+      <ChartBlock
+        title="Network throughput"
+        testId="chart-network"
+        series={[
+          {
+            id: "rx",
+            label: "Download",
+            values: sliced.map((p) => p.netRx),
+            color: "var(--blue)",
+          },
+          {
+            id: "tx",
+            label: "Upload",
+            values: sliced.map((p) => p.netTx),
+            color: "var(--amber)",
+          },
+        ]}
+        xLabels={xLabels}
+        formatValue={(v) => formatRate(v)}
+      />
+      <ChartBlock
+        title="Disk throughput"
+        testId="chart-disk"
+        series={[
+          {
+            id: "read",
+            label: "Read",
+            values: sliced.map((p) => p.diskRead),
+            color: "var(--violet)",
+          },
+          {
+            id: "write",
+            label: "Write",
+            values: sliced.map((p) => p.diskWrite),
+            color: "var(--accent)",
+          },
+        ]}
+        xLabels={xLabels}
+        formatValue={(v) => formatRate(v)}
+      />
+      {sample.gpus.length > 0 && (
+        <section aria-label="GPUs" data-testid="detail-gpus">
+          <h3>GPUs</h3>
+          {sample.gpus.map((gpu) => (
+            <div key={gpu.index} className="gpu-card">
+              <strong>
+                {gpu.name} <span className="muted small">#{gpu.index}</span>
+              </strong>
+              <span className="mono">
+                {formatPercent(gpu.utilizationPercent, 1)} used
+              </span>
+              <span className="mono">
+                {formatBytes(gpu.memoryUsed)} / {formatBytes(gpu.memoryTotal)}
+              </span>
+              {gpu.temperatureC !== undefined && (
+                <span className="mono">{formatTemperature(gpu.temperatureC)}</span>
+              )}
+              {gpu.processes.length > 0 && (
+                <ul className="muted small">
+                  {gpu.processes.map((p) => (
+                    <li key={p.pid} className="mono">
+                      {p.pid} {p.name} — {formatBytes(p.memoryUsed)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
+function ChartBlock({
+  title,
+  series,
+  xLabels,
+  formatValue,
+  domain,
+  testId,
+}: {
+  title: string;
+  series: { id: string; label: string; values: number[]; color: string }[];
+  xLabels: string[];
+  formatValue: (v: number) => string;
+  domain?: [number, number];
+  testId: string;
+}) {
+  const last = series[0]?.values[series[0].values.length - 1];
+  return (
+    <div className="detail-chart" data-testid={testId}>
+      <h3 className="detail-chart__title">{title}</h3>
+      <AreaChart
+        series={series}
+        xLabels={xLabels}
+        height={150}
+        formatValue={formatValue}
+        domain={domain}
+        summary={`${title}: last ${last !== undefined ? formatValue(last) : "no data"}, ${series[0]?.values.length ?? 0} samples.`}
+        emptyLabel="No history yet"
+      />
+    </div>
+  );
+}
+
+function BreakdownBar({
+  label,
+  value,
+  max,
+  display,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  display: string;
+}) {
+  const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+  return (
+    <div className="breakdown-row">
+      <span className="breakdown-row__label">{label}</span>
+      <div
+        className="breakdown-row__track"
+        role="img"
+        aria-label={`${label}: ${display} (${pct.toFixed(1)}%)`}
+      >
+        <div className="breakdown-row__fill" style={{ width: `${pct}%` }} />
+      </div>
+      <span className="mono breakdown-row__value">{display}</span>
+    </div>
+  );
+}
+
+function PerformanceTab({ sample }: { sample: Sample }) {
+  const b = sample.cpu.breakdown;
+  const mem = sample.memory;
+  return (
+    <div data-testid="detail-performance-tab">
+      <h3>Per-core usage</h3>
+      <div data-testid="core-usage" className="core-grid">
+        {sample.cpu.cores.map((core, i) => (
+          <BreakdownBar
+            key={i}
+            label={`Core ${i}`}
+            value={core}
+            max={100}
+            display={formatPercent(core, 1)}
+          />
+        ))}
+        {sample.cpu.cores.length === 0 && <p className="muted small">No core data.</p>}
+      </div>
+      <h3>CPU breakdown</h3>
+      <div data-testid="cpu-breakdown">
+        {(
+          [
+            ["User", b.user],
+            ["System", b.system],
+            ["IO wait", b.iowait],
+            ["Nice", b.nice],
+            ["IRQ", b.irq],
+            ["SoftIRQ", b.softirq],
+            ["Steal", b.steal],
+            ["Idle", b.idle],
+          ] as const
+        ).map(([label, v]) => (
+          <BreakdownBar
+            key={label}
+            label={label}
+            value={v}
+            max={100}
+            display={formatPercent(v, 1)}
+          />
+        ))}
+      </div>
+      <h3>Memory breakdown</h3>
+      <div data-testid="memory-breakdown">
+        <BreakdownBar
+          label="Used"
+          value={mem.used}
+          max={mem.total}
+          display={formatBytes(mem.used)}
+        />
+        <BreakdownBar
+          label="Buffers"
+          value={mem.buffers}
+          max={mem.total}
+          display={formatBytes(mem.buffers)}
+        />
+        <BreakdownBar
+          label="Cached"
+          value={mem.cached}
+          max={mem.total}
+          display={formatBytes(mem.cached)}
+        />
+        <BreakdownBar
+          label="Free"
+          value={mem.free}
+          max={mem.total}
+          display={formatBytes(mem.free)}
+        />
+        <BreakdownBar
+          label="Swap used"
+          value={mem.swapUsed}
+          max={mem.swapTotal}
+          display={`${formatBytes(mem.swapUsed)} / ${formatBytes(mem.swapTotal)}`}
+        />
+        <p className="muted small">
+          Available {formatBytes(mem.available)} of {formatBytes(mem.total)}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function DisksTab({ sample }: { sample: Sample }) {
+  const columns: Column<DiskStats>[] = [
+    {
+      key: "device",
+      header: "Device",
+      sortable: true,
+      sortValue: (d) => d.device,
+      render: (d) => <span className="mono">{d.device}</span>,
+    },
+    {
+      key: "mount",
+      header: "Mount",
+      sortable: true,
+      sortValue: (d) => d.mount,
+      render: (d) => <span className="mono">{d.mount}</span>,
+    },
+    {
+      key: "filesystem",
+      header: "Filesystem",
+      render: (d) => d.filesystem || "—",
+      secondary: true,
+    },
+    {
+      key: "size",
+      header: "Size",
+      numeric: true,
+      sortable: true,
+      sortValue: (d) => d.total,
+      render: (d) => <span className="mono">{formatBytes(d.total)}</span>,
+    },
+    {
+      key: "used",
+      header: "Used",
+      numeric: true,
+      sortable: true,
+      sortValue: (d) => d.used,
+      render: (d) => <span className="mono">{formatBytes(d.used)}</span>,
+    },
+    {
+      key: "usage",
+      header: "Usage",
+      sortable: true,
+      sortValue: (d) => d.usagePercent,
+      render: (d) => (
+        <span className="disk-usage">
+          <span
+            className="disk-usage__track"
+            role="img"
+            aria-label={`${d.device} ${formatPercent(d.usagePercent, 1)} used`}
+          >
+            <span
+              className="disk-usage__fill"
+              style={{ width: `${Math.max(0, Math.min(100, d.usagePercent))}%` }}
+            />
+          </span>
+          <span className="mono">{formatPercent(d.usagePercent, 1)}</span>
+        </span>
+      ),
+    },
+    {
+      key: "read",
+      header: "Read",
+      numeric: true,
+      sortable: true,
+      sortValue: (d) => d.readBytesPerSecond,
+      render: (d) => <span className="mono">{formatRate(d.readBytesPerSecond)}</span>,
+    },
+    {
+      header: "Write",
+      key: "write",
+      numeric: true,
+      sortable: true,
+      sortValue: (d) => d.writeBytesPerSecond,
+      render: (d) => <span className="mono">{formatRate(d.writeBytesPerSecond)}</span>,
+    },
+    {
+      key: "iops",
+      header: "IOPS",
+      numeric: true,
+      render: (d) => (
+        <span className="mono">
+          {formatIops(d.readIops)} / {formatIops(d.writeIops)}
+        </span>
+      ),
+    },
+  ];
+  return (
+    <div data-testid="detail-disks-tab">
+      <DataTable
+        columns={columns}
+        rows={sample.disks}
+        rowKey={(d) => `${d.device}-${d.mount}`}
+        caption="Disks"
+        initialSort={{ key: "usage", direction: "desc" }}
+        empty="No disks reported."
+      />
+    </div>
+  );
+}
+
+function NetworkTab({ sample }: { sample: Sample }) {
+  const columns: Column<NetworkInterfaceStats>[] = [
+    {
+      key: "name",
+      header: "Interface",
+      sortable: true,
+      sortValue: (i) => i.name,
+      render: (i) => (
+        <span className="mono">
+          {i.name}
+          {sample.network.defaultInterface === i.name && (
+            <Badge tone="blue">default</Badge>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: "addresses",
+      header: "Addresses",
+      render: (i) => <span className="mono">{i.addresses.join(", ") || "—"}</span>,
+    },
+    {
+      key: "state",
+      header: "State",
+      sortable: true,
+      sortValue: (i) => (i.up ? "up" : "down"),
+      render: (i) => (i.up ? "up" : "down"),
+    },
+    {
+      key: "rx",
+      header: "Rx rate",
+      numeric: true,
+      sortable: true,
+      sortValue: (i) => i.rxBytesPerSecond,
+      render: (i) => <span className="mono">{formatRate(i.rxBytesPerSecond)}</span>,
+    },
+    {
+      key: "tx",
+      header: "Tx rate",
+      numeric: true,
+      sortable: true,
+      sortValue: (i) => i.txBytesPerSecond,
+      render: (i) => <span className="mono">{formatRate(i.txBytesPerSecond)}</span>,
+    },
+    {
+      key: "totals",
+      header: "Totals",
+      numeric: true,
+      render: (i) => (
+        <span className="mono">
+          {formatBytes(i.rxBytes)} / {formatBytes(i.txBytes)}
+        </span>
+      ),
+      secondary: true,
+    },
+    {
+      key: "errors",
+      header: "Errors",
+      numeric: true,
+      render: (i) => (
+        <span className="mono">
+          {i.rxErrors} / {i.txErrors}
+        </span>
+      ),
+      secondary: true,
+    },
+  ];
+  const p = sample.protocols;
+  return (
+    <div data-testid="detail-network-tab">
+      <DataTable
+        columns={columns}
+        rows={sample.network.interfaces}
+        rowKey={(i) => i.name}
+        caption="Network interfaces"
+        empty="No interfaces reported."
+      />
+      <h3>Protocol counters</h3>
+      <dl className="facts facts--grid" data-testid="protocol-counters">
+        <Fact label="TCP established" value={formatCount(p.tcp.established)} mono />
+        <Fact label="TCP time-wait" value={formatCount(p.tcp.timeWait)} mono />
+        <Fact label="TCP retransmits" value={formatCount(p.tcp.retransmits)} mono />
+        <Fact
+          label="TCP retransmit %"
+          value={formatPercent(p.tcp.retransmitPercent, 2)}
+          mono
+        />
+        <Fact label="UDP in" value={formatCount(p.udp.inDatagrams)} mono />
+        <Fact label="UDP out" value={formatCount(p.udp.outDatagrams)} mono />
+        <Fact label="IP in" value={formatCount(p.ip.inReceives)} mono />
+        <Fact label="IP out" value={formatCount(p.ip.outRequests)} mono />
+        <Fact label="ICMP in" value={formatCount(p.icmp.inMsgs)} mono />
+        <Fact label="ICMP out" value={formatCount(p.icmp.outMsgs)} mono />
+      </dl>
+    </div>
+  );
+}
 
 function Fact({
   label,

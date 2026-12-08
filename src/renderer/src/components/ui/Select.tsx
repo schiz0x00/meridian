@@ -25,6 +25,8 @@ export interface SelectProps {
   id?: string;
   /** hide label visually */
   hideLabel?: boolean;
+  /** stable test hook on the root element */
+  testId?: string;
 }
 
 export function Select({
@@ -38,6 +40,7 @@ export function Select({
   className,
   id,
   hideLabel,
+  testId,
 }: SelectProps) {
   const autoId = useId();
   const triggerId = id ?? autoId;
@@ -116,7 +119,11 @@ export function Select({
   };
 
   return (
-    <div className={cn("select", open && "select--open", className)} ref={rootRef}>
+    <div
+      className={cn("select", open && "select--open", className)}
+      ref={rootRef}
+      data-testid={testId}
+    >
       <label
         className={cn("select__label", hideLabel && "sr-only")}
         htmlFor={triggerId}

@@ -140,7 +140,7 @@ export function Titlebar() {
         </span>
         <Tooltip content={monitoringLabel} side="bottom">
           <span
-            className={`chip chip--status ${monitoringActive ? "chip--live" : "chip--neutral"}`}
+            className={`chip chip--status ${!monitoringActive ? "chip--neutral" : monitoringPaused ? "chip--paused" : "chip--live"}`}
             data-testid="monitoring-chip"
           >
             <span className="chip__dot" aria-hidden="true" />

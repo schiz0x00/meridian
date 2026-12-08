@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CopyPlus,
   FolderOpen,
@@ -28,7 +28,9 @@ import { CopyButton } from "../components/ui/CopyButton";
 import { GroupsDialog } from "../components/servers/GroupsDialog";
 import { ServerForm } from "../components/servers/ServerForm";
 import { api, toMeridianError } from "../api/client";
+import { HealthBadge } from "../components/HealthBadge";
 import { useAppStore } from "../state/app";
+import { useMetricsStore } from "../state/metrics";
 import { useUiStore } from "../state/ui";
 import { authLabel, groupNames, hostPort, keyName, sshCommand } from "../lib/server";
 
@@ -60,6 +62,31 @@ export function Servers() {
   const [editing, setEditing] = useState<ServerSnapshot | null>(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const pendingEditServerId = useUiStore((s) => s.pendingEditServerId);
+  const clearPendingEditServer = useUiStore((s) => s.clearPendingEditServer);
+  const runtimeById = useMetricsStore((s) => s.runtimeById);
+  const onlineCount = useMemo(
+    () => servers.filter((s) => runtimeById[s.id]?.status === "online").length,
+    [servers, runtimeById],
+  );
+
+  // Open the edit flow when arriving from an overview/detail error action.
+  // Adjust state during render (React's recommended pattern for reacting to
+  // an external value change) instead of synchronously in an effect.
+  const [handledEditId, setHandledEditId] = useState<string | null>(null);
+  if (pendingEditServerId && pendingEditServerId !== handledEditId) {
+    setHandledEditId(pendingEditServerId);
+    const target = servers.find((s) => s.id === pendingEditServerId);
+    if (target) {
+      setEditing(target);
+      setFormOpen(true);
+    }
+  }
+  useEffect(() => {
+    if (pendingEditServerId && pendingEditServerId === handledEditId) {
+      clearPendingEditServer();
+    }
+  }, [pendingEditServerId, handledEditId, clearPendingEditServer]);
 
   const openCreate = (): void => {
     setEditing(null);
@@ -207,7 +234,7 @@ export function Servers() {
       sortValue: (s) => s.name,
       render: (s) => (
         <span className="cell-name">
-          <StatusDot status="offline" showLabel={false} />
+          <ServerStatusDot serverId={s.id} />
           <span>{s.name}</span>
         </span>
       ),
@@ -215,7 +242,7 @@ export function Servers() {
     {
       key: "status",
       header: "Status",
-      render: () => <StatusDot status="offline" label="Not connected" />,
+      render: (s) => <ServerStatusCell server={s} />,
     },
     {
       key: "host",
@@ -269,7 +296,11 @@ export function Servers() {
       <PageHeader
         eyebrow="Fleet"
         title="Servers"
-        subtitle={`${servers.length} configured server${servers.length === 1 ? "" : "s"} · none connected`}
+        subtitle={
+          <span data-testid="servers-subtitle">
+            {`${servers.length} configured server${servers.length === 1 ? "" : "s"} · ${onlineCount} online`}
+          </span>
+        }
         actions={
           <>
             <Button
@@ -424,7 +455,7 @@ export function Servers() {
               >
                 <div className="server-card__head">
                   <span className="server-card__name">
-                    <StatusDot status="offline" showLabel={false} />
+                    <ServerStatusDot serverId={s.id} />
                     <span>{s.name}</span>
                   </span>
                   <CopyButton text={sshCommand(s)} ariaLabel="Copy SSH command" />
@@ -441,7 +472,7 @@ export function Servers() {
                     </Badge>
                   ))}
                 </div>
-                <StatusDot status="offline" label="Not connected" />
+                <ServerStatusCell server={s} />
                 <div
                   className="server-card__actions"
                   onClick={(e) => e.stopPropagation()}
@@ -495,6 +526,37 @@ export function Servers() {
         groups={groups}
       />
     </Page>
+  );
+}
+
+function ServerStatusDot({ serverId }: { serverId: string }) {
+  const runtime = useMetricsStore((s) => s.runtimeById[serverId]);
+  return <StatusDot status={runtime?.health.state ?? "offline"} showLabel={false} />;
+}
+
+function ServerStatusCell({ server }: { server: ServerSnapshot }) {
+  const runtime = useMetricsStore((s) => s.runtimeById[server.id]);
+  if (!server.metricsEnabled) {
+    return (
+      <span data-testid={`server-status-${server.id}`}>
+        <StatusDot status="offline" label="Monitoring disabled" />
+      </span>
+    );
+  }
+  if (!runtime) {
+    return (
+      <span data-testid={`server-status-${server.id}`}>
+        <StatusDot status="connecting" label="Connecting" />
+      </span>
+    );
+  }
+  return (
+    <span data-testid={`server-status-${server.id}`}>
+      <HealthBadge state={runtime.health.state} />
+      {runtime.status === "error" && runtime.lastError && (
+        <span className="muted small"> {runtime.lastError.code}</span>
+      )}
+    </span>
   );
 }
 

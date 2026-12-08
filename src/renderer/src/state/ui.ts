@@ -82,6 +82,8 @@ interface UiState {
   drawer: DrawerState | null;
   modal: ModalState | null;
   monitoring: MonitoringState | null;
+  /** server id whose edit form should open when the Servers page mounts */
+  pendingEditServerId: string | null;
   /** recent server ids for pickers (terminal/files/etc.) */
   recentServers: string[];
 
@@ -105,6 +107,8 @@ interface UiState {
   closeModal: () => void;
 
   setMonitoring: (monitoring: MonitoringState) => void;
+  requestEditServer: (id: string) => void;
+  clearPendingEditServer: () => void;
   pushRecentServer: (id: string) => void;
 }
 
@@ -117,6 +121,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   drawer: null,
   modal: null,
   monitoring: null,
+  pendingEditServerId: null,
   recentServers: [],
 
   navigate(route) {
@@ -202,6 +207,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   setMonitoring(monitoring) {
     set({ monitoring });
+  },
+
+  requestEditServer(id) {
+    set({ pendingEditServerId: id });
+    navigate({ name: "servers" });
+  },
+
+  clearPendingEditServer() {
+    set({ pendingEditServerId: null });
   },
 
   pushRecentServer(id) {

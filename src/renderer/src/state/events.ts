@@ -2,6 +2,7 @@ import type { MeridianEvent, ToastPayload } from "@shared/ipc";
 import { api } from "../api/client";
 import { applyDocumentSettings } from "../lib/theme";
 import { useAppStore } from "./app";
+import { useMetricsStore } from "./metrics";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -39,10 +40,18 @@ export function subscribeEvents(): () => void {
       }
       case "monitoring:state": {
         useUiStore.getState().setMonitoring(event.state);
+        useMetricsStore.getState().applyMonitoring(event.state);
+        break;
+      }
+      case "metrics:update": {
+        useMetricsStore.getState().applyUpdate(event.runtime, event.point);
         break;
       }
       case "servers:changed": {
         useAppStore.getState().applyServers(event.servers);
+        const ids = event.servers.map((s) => s.id);
+        useMetricsStore.getState().prune(ids);
+        void useMetricsStore.getState().loadSnapshot(ids);
         break;
       }
       case "groups:changed": {

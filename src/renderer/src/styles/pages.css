@@ -1521,3 +1521,218 @@ details.form-section > .form-stack {
   background: var(--surface-2);
   cursor: pointer;
 }
+
+/* --- Live metrics (T3b) --- */
+.fleet-monitoring-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.server-card__health {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.server-card__gauges {
+  display: flex;
+  gap: var(--space-4);
+}
+.mini-gauge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.mini-gauge__label {
+  font-size: var(--text-micro);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mini-gauge__value {
+  font-size: var(--text-small);
+}
+.server-card__facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.server-card__facts dt {
+  font-size: var(--text-micro);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.server-card__facts dd {
+  margin: 0;
+  font-size: var(--text-small);
+}
+.runtime-error {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.runtime-error__code {
+  color: var(--red);
+  font-weight: 600;
+  margin: 0;
+}
+.runtime-error__message {
+  margin: 0;
+}
+.runtime-error__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.runtime-error--panel {
+  padding: var(--space-4);
+}
+.server-card__disabled {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.detail-range {
+  display: inline-flex;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  padding: 2px;
+  gap: 2px;
+  margin-bottom: var(--space-4);
+}
+.detail-chart {
+  margin-top: var(--space-5);
+}
+.detail-chart__title {
+  font-size: var(--text-section);
+  margin: 0 0 var(--space-2);
+}
+.facts--grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+.breakdown-row {
+  display: grid;
+  grid-template-columns: 110px 1fr 150px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 3px 0;
+}
+.breakdown-row__label {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.breakdown-row__track {
+  height: 8px;
+  background: var(--ring-track);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.breakdown-row__fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-pill);
+}
+.breakdown-row__value {
+  font-size: var(--text-small);
+  text-align: right;
+}
+.disk-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 130px;
+}
+.disk-usage__track {
+  display: inline-block;
+  width: 80px;
+  height: 8px;
+  background: var(--ring-track);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.disk-usage__fill {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+}
+.process-command {
+  display: inline-block;
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.gpu-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+/* --- Review round 1 fixes --- */
+.runtime-error > .badge {
+  align-self: flex-start;
+}
+.card-network__row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.55;
+}
+.card-network__row svg {
+  flex: none;
+}
+.kpi-grid.fleet-summary-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-bottom: var(--space-4);
+}
+.fleet-summary-grid .stat-tile {
+  padding: 14px;
+  min-width: 0;
+}
+.fleet-summary-grid .stat-tile__value {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.fleet-summary-grid .fleet-monitoring-actions {
+  margin-bottom: 0;
+  flex-wrap: wrap;
+}
+.fleet-summary-grid .fleet-monitoring-actions .btn {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+@media (max-width: 799px) {
+  .kpi-grid.fleet-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fleet-summary-grid > :last-child {
+    grid-column: span 2;
+  }
+}
+.core-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 2px 20px;
+}
+.core-grid .breakdown-row {
+  grid-template-columns: 58px 1fr 56px;
+  gap: 8px;
+  min-width: 0;
+}

@@ -4,6 +4,7 @@ import { OrbitalMark } from "./components/ui/OrbitalMark";
 import { Button } from "./components/ui/Button";
 import { AppShell } from "./components/shell/AppShell";
 import { useAppStore } from "./state/app";
+import { useMetricsStore } from "./state/metrics";
 import { useUiStore } from "./state/ui";
 import { subscribeEvents } from "./state/events";
 import { routeTitle, useRoute, type Route } from "./lib/router";
@@ -33,6 +34,14 @@ export function App() {
 
   // One event subscription.
   useEffect(() => subscribeEvents(), []);
+
+  // Load live metrics at start and whenever the server list changes.
+  const serverIdsKey = snapshot?.servers.map((s) => s.id).join(",") ?? "";
+  useEffect(() => {
+    void useMetricsStore
+      .getState()
+      .loadSnapshot(serverIdsKey ? serverIdsKey.split(",") : []);
+  }, [serverIdsKey]);
 
   // Keep ui store route in sync with the hash router.
   useEffect(() => {

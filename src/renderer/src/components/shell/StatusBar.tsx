@@ -21,11 +21,15 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar" data-testid="status-bar" role="status">
-      <span className="statusbar__item">
+      <span className="statusbar__item" data-testid="statusbar-monitoring">
         <span
           className={cn(
             "status-dot",
-            monitoringActive ? "status-dot--nominal" : "status-dot--offline",
+            !monitoringActive
+              ? "status-dot--offline"
+              : monitoringPaused
+                ? "status-dot--strained"
+                : "status-dot--nominal",
           )}
           aria-hidden="true"
         />

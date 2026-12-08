@@ -7,6 +7,8 @@ import type {
   KnownHostSnapshot,
   LogEntry,
   MonitoringState,
+  MetricHistoryPoint,
+  ServerRuntimeSnapshot,
   ServerSnapshot,
   ServerTestResult,
   Settings,
@@ -243,6 +245,20 @@ export const api = {
   },
   pickSaveFile(purpose: FilePurpose, defaultName?: string): Promise<string | null> {
     return call(() => bridge().shell.pickSaveFile(purpose, defaultName));
+  },
+
+  /* metrics */
+  metricsSnapshot(): Promise<ServerRuntimeSnapshot[]> {
+    return call(() => bridge().metrics.snapshot());
+  },
+  metricsHistory(serverId: string): Promise<MetricHistoryPoint[]> {
+    return call(() => bridge().metrics.history(serverId));
+  },
+  metricsRefresh(serverId?: string): Promise<void> {
+    return call(() => bridge().metrics.refresh(serverId));
+  },
+  metricsSetPaused(paused: boolean): Promise<MonitoringState> {
+    return call(() => bridge().metrics.setPaused(paused));
   },
 
   /* events */

@@ -47,9 +47,15 @@ export function Sidebar({ collapsed: forcedCollapsed }: { collapsed?: boolean })
   const collapsed = forcedCollapsed ?? storedCollapsed;
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const snapshot = useAppStore((s) => s.snapshot);
+  const monitoring = useUiStore((s) => s.monitoring) ?? snapshot?.monitoring ?? null;
 
-  const monitoringActive = snapshot?.monitoring.active ?? false;
-  const monitoringPaused = snapshot?.monitoring.paused ?? false;
+  const monitoringActive = monitoring?.active ?? false;
+  const monitoringPaused = monitoring?.paused ?? false;
+  const monitoringDotClass = !monitoringActive
+    ? "status-dot--offline"
+    : monitoringPaused
+      ? "status-dot--strained"
+      : "status-dot--nominal";
   const secrets = snapshot?.secrets;
   const serverCount = snapshot?.servers.length ?? 0;
 
@@ -96,29 +102,30 @@ export function Sidebar({ collapsed: forcedCollapsed }: { collapsed?: boolean })
 
         <div className="sidebar__status">
           {collapsed ? (
-            <Tooltip
-              content={`${monitoringLabel} · ${serverCount} server${serverCount === 1 ? "" : "s"}`}
-              side="right"
-            >
-              <span
-                className={cn(
-                  "status-dot",
-                  monitoringActive ? "status-dot--nominal" : "status-dot--offline",
-                )}
-                aria-hidden="true"
-              />
-            </Tooltip>
+            <>
+              <Tooltip
+                content={`${monitoringLabel} · ${serverCount} server${serverCount === 1 ? "" : "s"}`}
+                side="right"
+              >
+                <span
+                  className={cn("status-dot", monitoringDotClass)}
+                  aria-hidden="true"
+                />
+              </Tooltip>
+              <span className="sr-only" data-testid="sidebar-monitoring">
+                {monitoringLabel}
+              </span>
+            </>
           ) : (
             <>
               <div className="sidebar__status-row">
                 <span
-                  className={cn(
-                    "status-dot",
-                    monitoringActive ? "status-dot--nominal" : "status-dot--offline",
-                  )}
+                  className={cn("status-dot", monitoringDotClass)}
                   aria-hidden="true"
                 />
-                <span className="sidebar__status-text">{monitoringLabel}</span>
+                <span className="sidebar__status-text" data-testid="sidebar-monitoring">
+                  {monitoringLabel}
+                </span>
               </div>
               <div className="sidebar__status-row muted">
                 <span className="sidebar__status-text">

@@ -281,6 +281,7 @@ function MonitoringSection() {
               {...p}
               label="Interval"
               hideLabel
+              testId="monitoring-interval"
               value={String(m.intervalSeconds)}
               onChange={(v) =>
                 void push({ monitoring: { intervalSeconds: Number(v) } })

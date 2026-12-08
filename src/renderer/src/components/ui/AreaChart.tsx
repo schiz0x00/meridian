@@ -61,12 +61,9 @@ export function AreaChart({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [tip, setTip] = useState<TooltipState | null>(null);
 
-  const padLeft = 44;
   const padRight = 8;
   const padTop = 8;
   const padBottom = 18;
-  const innerW = Math.max(1, width - padLeft - padRight);
-  const innerH = Math.max(1, height - padTop - padBottom);
 
   const hasData = series.some((s) => s.values.length > 0);
 
@@ -77,6 +74,20 @@ export function AreaChart({
     const [, max] = extent(all);
     return [0, niceMax(Math.max(1, max))];
   }, [series, domain]);
+
+  // Reserve enough left padding for the longest y tick label (9px mono is
+  // ~5.4px per char; allow 6.5px + gap so labels never spill past the card).
+  const tickLabels = [
+    formatValue(computedDomain[1]),
+    formatValue(computedDomain[1] / 2),
+    formatValue(computedDomain[0]),
+  ];
+  const padLeft = Math.max(
+    44,
+    Math.ceil(Math.max(...tickLabels.map((l) => l.length)) * 6.5 + 14),
+  );
+  const innerW = Math.max(1, width - padLeft - padRight);
+  const innerH = Math.max(1, height - padTop - padBottom);
 
   const xScale = scaleLinear(
     [0, Math.max(1, (series[0]?.values.length ?? 1) - 1)],

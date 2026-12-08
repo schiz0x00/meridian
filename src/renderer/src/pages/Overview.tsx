@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
+  ArrowDown,
+  ArrowUp,
   Bell,
   Download,
-  FolderOpen,
-  KeyRound,
   LayoutGrid,
   LayoutList,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   ScrollText,
@@ -15,9 +16,8 @@ import {
   Settings as SettingsIcon,
   Terminal,
   Upload,
-  Layers,
 } from "lucide-react";
-import { formatDateTime } from "@shared/format";
+import { formatPercent, formatRate, formatUptime, relativeTime } from "@shared/format";
 import type { Group, ServerSnapshot } from "@shared/types";
 import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -26,17 +26,32 @@ import { StatTile } from "../components/ui/StatTile";
 import { Card, CardHeader } from "../components/ui/Card";
 import { Chip } from "../components/ui/Chip";
 import { Input } from "../components/ui/Input";
+import { Select } from "../components/ui/Select";
 import { EmptyState } from "../components/ui/EmptyState";
-import { StatusDot } from "../components/ui/StatusDot";
 import { Badge } from "../components/ui/Badge";
 import { OrbitalMark } from "../components/ui/OrbitalMark";
 import { CopyButton } from "../components/ui/CopyButton";
-import { SegmentedBar } from "../components/ui/SegmentedBar";
+import { AreaChart } from "../components/ui/AreaChart";
+import { RingGauge } from "../components/ui/RingGauge";
+import { Sparkline } from "../components/ui/Sparkline";
+import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
+import { useMetricsStore } from "../state/metrics";
 import { useMediaQuery } from "../lib/hooks";
 import { runExportConfig, runImportConfig } from "../lib/backup-actions";
 import { groupNames, hostPort, sshCommand } from "../lib/server";
+import {
+  filterServers,
+  fleetPulseSeries,
+  isHostKeyOrAuthError,
+  memoryPercent,
+  networkRates,
+  sortServers,
+  summarizeFleet,
+  worstDiskPercent,
+  type FleetSortKey,
+} from "../lib/fleet";
 import type { Route } from "../lib/router";
 
 const DENSITY_KEY = "meridian.fleetDensity";
@@ -44,62 +59,100 @@ type Density = "comfortable" | "compact";
 
 export function Overview() {
   const snapshot = useAppStore((s) => s.snapshot);
-  const refresh = useAppStore((s) => s.refresh);
+  const refreshApp = useAppStore((s) => s.refresh);
   const navigate = useUiStore((s) => s.navigate);
+  const uiMonitoring = useUiStore((s) => s.monitoring);
+  const runtimeById = useMetricsStore((s) => s.runtimeById);
+  const historyById = useMetricsStore((s) => s.historyById);
+  const ensureHistory = useMetricsStore((s) => s.ensureHistory);
+  const metricsRefresh = useMetricsStore((s) => s.refresh);
+  const setPaused = useMetricsStore((s) => s.setPaused);
+  const pausedBusy = useMetricsStore((s) => s.pausedBusy);
+  const refreshingAll = useMetricsStore((s) => s.refreshingAll);
 
   const [query, setQuery] = useState("");
   const [activeGroups, setActiveGroups] = useState<string[]>([]);
+  const [activeTags, setActiveTags] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sort, setSort] = useState<FleetSortKey>("health");
   const [density, setDensity] = useDensity();
   const wide = useMediaQuery("(min-width: 1400px)");
 
   const servers = useMemo(() => snapshot?.servers ?? [], [snapshot?.servers]);
   const groups = useMemo(() => snapshot?.groups ?? [], [snapshot?.groups]);
-  const keys = snapshot?.keys ?? [];
-  const monitoring = snapshot?.monitoring;
+  const monitoring = uiMonitoring ?? snapshot?.monitoring ?? null;
   const alertRules = snapshot?.alertRules ?? [];
 
-  const allGroupNames = useMemo(() => {
-    const names = new Set<string>();
-    for (const s of servers) for (const g of groupNames(s, groups)) names.add(g);
-    return Array.from(names).sort();
-  }, [servers, groups]);
+  // Lazily load history for every server (kept in sync afterwards by events).
+  useEffect(() => {
+    for (const s of servers) void ensureHistory(s.id);
+  }, [servers, ensureHistory]);
+
+  const summary = useMemo(
+    () =>
+      summarizeFleet(
+        servers
+          .map((s) => runtimeById[s.id])
+          .filter((r): r is NonNullable<typeof r> => Boolean(r)),
+      ),
+    [servers, runtimeById],
+  );
+
+  const pulse = useMemo(() => fleetPulseSeries(historyById), [historyById]);
+
+  const allTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const s of servers) for (const t of s.tags) tags.add(t);
+    return [...tags].sort();
+  }, [servers]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return servers.filter((s) => {
-      if (q) {
-        const hay =
-          `${s.name} ${s.host} ${s.username} ${s.tags.join(" ")}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (activeGroups.length > 0) {
-        const names = groupNames(s, groups);
-        if (!activeGroups.some((g) => names.includes(g))) return false;
-      }
-      return true;
+    const list = filterServers(servers, runtimeById, groups, {
+      query,
+      groupIds: activeGroups,
+      tags: activeTags,
+      status: statusFilter,
     });
-  }, [servers, query, activeGroups, groups]);
+    return sortServers(list, runtimeById, sort);
+  }, [
+    servers,
+    runtimeById,
+    groups,
+    query,
+    activeGroups,
+    activeTags,
+    statusFilter,
+    sort,
+  ]);
 
   const monitoringLabel = !monitoring?.active
     ? "Off"
     : monitoring.paused
       ? "Paused"
       : "On";
+  const clearFilters = (): void => {
+    setQuery("");
+    setActiveGroups([]);
+    setActiveTags([]);
+    setStatusFilter("all");
+  };
 
   return (
     <Page transitionKey="overview">
       <PageHeader
         eyebrow="Fleet"
         title="Fleet overview"
-        subtitle="Inventory of your SSH fleet. No telemetry until servers connect."
+        subtitle="Live telemetry from your SSH fleet."
         actions={
           <>
             <Button
               variant="secondary"
               leftIcon={<RefreshCw size={15} />}
-              onClick={() => void refresh()}
+              disabled={refreshingAll}
+              data-testid="fleet-refresh-all"
+              onClick={() => void metricsRefresh()}
             >
-              Refresh
+              {refreshingAll ? "Refreshing…" : "Refresh all"}
             </Button>
             <Button
               variant="primary"
@@ -117,58 +170,154 @@ export function Overview() {
           className={wide ? "overview-layout overview-layout--rail" : "overview-layout"}
         >
           <div className="overview-main">
-            <section className="kpi-grid" aria-label="Key metrics">
+            <section
+              className="kpi-grid fleet-summary-grid"
+              aria-label="Fleet summary"
+              data-testid="fleet-summary"
+            >
               <StatTile
-                label="Servers"
-                value={servers.length}
+                label="Servers online"
+                value={`${summary.onlineCount}/${servers.length}`}
                 icon={<Server size={16} />}
-                caption={`${servers.length} configured`}
-              />
-              <StatTile
-                label="Groups"
-                value={groups.length}
-                icon={<Layers size={16} />}
-                caption="fleet groups"
-              />
-              <StatTile
-                label="Keys"
-                value={keys.length}
-                icon={<KeyRound size={16} />}
-                caption="SSH keys"
-              />
-              <StatTile
-                label="Monitoring"
-                value={monitoringLabel}
-                tone={monitoring?.active ? "mint" : "default"}
-                icon={<Activity size={16} />}
                 caption={
-                  monitoring?.active
-                    ? `${monitoring.intervalSeconds}s interval`
-                    : "not collecting"
+                  [
+                    summary.byHealth.nominal
+                      ? `${summary.byHealth.nominal} nominal`
+                      : "",
+                    summary.byHealth.strained
+                      ? `${summary.byHealth.strained} strained`
+                      : "",
+                    summary.byHealth.critical
+                      ? `${summary.byHealth.critical} critical`
+                      : "",
+                    summary.byHealth.connecting
+                      ? `${summary.byHealth.connecting} connecting`
+                      : "",
+                    summary.byHealth.offline
+                      ? `${summary.byHealth.offline} offline`
+                      : "",
+                    summary.byHealth.error ? `${summary.byHealth.error} error` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || "no servers yet"
                 }
               />
+              <StatTile
+                label="Avg CPU"
+                value={summary.avgCpu === null ? "—" : formatPercent(summary.avgCpu, 1)}
+                tone={
+                  summary.avgCpu !== null && summary.avgCpu >= 80
+                    ? "red"
+                    : summary.avgCpu !== null && summary.avgCpu >= 60
+                      ? "amber"
+                      : "default"
+                }
+                caption="across online servers"
+              />
+              <StatTile
+                label="Avg memory"
+                value={
+                  summary.avgMemory === null ? "—" : formatPercent(summary.avgMemory, 1)
+                }
+                caption="across online servers"
+              />
+              <StatTile
+                label="Network"
+                value={formatRate(summary.totalRx)}
+                caption={`down · up ${formatRate(summary.totalTx)}`}
+                icon={<ArrowDown size={16} />}
+              />
+              <div
+                className={`stat-tile stat-tile--${monitoring?.active && !monitoring.paused ? "mint" : "default"}`}
+                data-testid="monitoring-controls"
+              >
+                <div className="stat-tile__head">
+                  <span className="micro-label">Monitoring</span>
+                </div>
+                <div className="stat-tile__value mono">{monitoringLabel}</div>
+                <div className="stat-tile__caption">
+                  {monitoring?.active
+                    ? `${monitoring.intervalSeconds}s interval · ${monitoring.serversMonitored} monitored`
+                    : "not collecting"}
+                </div>
+                <div className="fleet-monitoring-actions">
+                  {monitoring?.paused ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Play size={14} />}
+                      disabled={pausedBusy}
+                      data-testid="monitoring-resume"
+                      onClick={() => void setPaused(false)}
+                    >
+                      {pausedBusy ? "Resuming…" : "Resume"}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Pause size={14} />}
+                      disabled={pausedBusy || !monitoring?.active}
+                      data-testid="monitoring-pause"
+                      onClick={() => void setPaused(true)}
+                    >
+                      {pausedBusy ? "Pausing…" : "Pause"}
+                    </Button>
+                  )}
+                  <span className="muted small" data-testid="monitoring-state-text">
+                    {monitoring?.active
+                      ? monitoring.paused
+                        ? "Monitoring paused"
+                        : "Monitoring on"
+                      : "Monitoring off"}
+                  </span>
+                </div>
+              </div>
             </section>
 
             <Card className="fleet-pulse">
               <CardHeader
                 eyebrow="Fleet pulse"
-                title="Telemetry"
-                actions={<Badge tone="neutral">No telemetry yet</Badge>}
+                title="Average CPU over time"
+                actions={
+                  monitoring?.paused ? (
+                    <Badge tone="neutral">Paused</Badge>
+                  ) : (
+                    <Badge tone={pulse.length ? "mint" : "neutral"}>
+                      {pulse.length ? "Live" : "No telemetry yet"}
+                    </Badge>
+                  )
+                }
               />
-              <div className="fleet-pulse__body">
-                <EmptyState
-                  icon={<OrbitalMark size={40} />}
-                  title="No telemetry yet"
-                  body={
-                    servers.length === 0
-                      ? "Add a server to begin. Metrics appear once a server is connected and monitoring is enabled."
-                      : "Connect to a server to begin collecting metrics."
-                  }
-                  compact
-                />
-                <div className="fleet-pulse__bar" aria-hidden="true">
-                  <SegmentedBar value={null} blocks={28} />
-                </div>
+              <div className="fleet-pulse__body" data-testid="fleet-pulse">
+                {pulse.length > 0 ? (
+                  <AreaChart
+                    height={160}
+                    domain={[0, 100]}
+                    formatValue={(v) => formatPercent(v, 0)}
+                    summary={`Average fleet CPU: last ${formatPercent(pulse[pulse.length - 1]!.cpu, 1)}, ${pulse.length} samples.`}
+                    xLabels={pulse.map((p) => new Date(p.t).toLocaleTimeString())}
+                    series={[
+                      {
+                        id: "cpu",
+                        label: "Avg CPU",
+                        values: pulse.map((p) => p.cpu),
+                        color: "var(--accent)",
+                      },
+                    ]}
+                  />
+                ) : (
+                  <EmptyState
+                    icon={<OrbitalMark size={40} />}
+                    title="No telemetry yet"
+                    body={
+                      servers.length === 0
+                        ? "Add a server to begin. Metrics appear once a server is connected and monitoring is enabled."
+                        : "Waiting for the first sample from your servers."
+                    }
+                    compact
+                  />
+                )}
               </div>
             </Card>
 
@@ -181,21 +330,76 @@ export function Overview() {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   aria-label="Search servers"
+                  data-testid="overview-search"
                 />
               </div>
-              {allGroupNames.length > 0 && (
-                <div className="filter-bar__chips">
-                  {allGroupNames.map((g) => (
+              <Select
+                label="Status filter"
+                hideLabel
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={[
+                  { value: "all", label: "All statuses" },
+                  { value: "nominal", label: "Nominal" },
+                  { value: "strained", label: "Strained" },
+                  { value: "critical", label: "Critical" },
+                  { value: "connecting", label: "Connecting" },
+                  { value: "offline", label: "Offline" },
+                  { value: "error", label: "Error" },
+                  { value: "online", label: "Online" },
+                ]}
+                className="toolbar__select"
+              />
+              <span data-testid="overview-status-filter" hidden>
+                {statusFilter}
+              </span>
+              <Select
+                label="Sort servers"
+                hideLabel
+                value={sort}
+                onChange={(v) => setSort(v as FleetSortKey)}
+                options={[
+                  { value: "health", label: "Sort: Health" },
+                  { value: "name", label: "Sort: Name" },
+                  { value: "cpu", label: "Sort: CPU" },
+                  { value: "memory", label: "Sort: Memory" },
+                ]}
+                className="toolbar__select"
+              />
+              {groups.length > 0 && (
+                <div className="filter-bar__chips" aria-label="Group filter">
+                  {groups
+                    .filter((g) => servers.some((s) => s.groupIds.includes(g.id)))
+                    .map((g) => (
+                      <Chip
+                        key={g.id}
+                        active={activeGroups.includes(g.id)}
+                        onClick={() =>
+                          setActiveGroups((prev) =>
+                            prev.includes(g.id)
+                              ? prev.filter((x) => x !== g.id)
+                              : [...prev, g.id],
+                          )
+                        }
+                      >
+                        {g.name}
+                      </Chip>
+                    ))}
+                </div>
+              )}
+              {allTags.length > 0 && (
+                <div className="filter-bar__chips" aria-label="Tag filter">
+                  {allTags.map((t) => (
                     <Chip
-                      key={g}
-                      active={activeGroups.includes(g)}
+                      key={t}
+                      active={activeTags.includes(t)}
                       onClick={() =>
-                        setActiveGroups((prev) =>
-                          prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g],
+                        setActiveTags((prev) =>
+                          prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
                         )
                       }
                     >
-                      {g}
+                      {t}
                     </Chip>
                   ))}
                 </div>
@@ -233,6 +437,7 @@ export function Overview() {
                     <Button
                       variant="primary"
                       leftIcon={<Plus size={15} />}
+                      data-testid="overview-add-server"
                       onClick={() => navigate({ name: "servers" })}
                     >
                       Add your first server
@@ -258,10 +463,8 @@ export function Overview() {
                   action={
                     <Button
                       variant="secondary"
-                      onClick={() => {
-                        setQuery("");
-                        setActiveGroups([]);
-                      }}
+                      data-testid="overview-clear-filters"
+                      onClick={clearFilters}
                     >
                       Clear filters
                     </Button>
@@ -271,6 +474,7 @@ export function Overview() {
             ) : (
               <div
                 className={`server-grid ${density === "compact" ? "server-grid--compact" : ""}`}
+                data-testid="server-card-grid"
               >
                 {filtered.map((server) => (
                   <ServerCard
@@ -317,7 +521,7 @@ export function Overview() {
                     variant="secondary"
                     block
                     leftIcon={<RefreshCw size={15} />}
-                    onClick={() => void refresh()}
+                    onClick={() => void refreshApp()}
                   >
                     Refresh all
                   </Button>
@@ -364,16 +568,28 @@ function ServerCard({
   groups: Group[];
   navigate: (r: Route) => void;
 }) {
+  const runtime = useMetricsStore((s) => s.runtimeById[server.id]);
+  const history = useMetricsStore((s) => s.historyById[server.id]);
   const names = groupNames(server, groups);
+  const sample = runtime?.lastSample ?? null;
+  const cpu = sample?.cpu.usagePercent ?? null;
+  const mem = sample ? memoryPercent(sample) : null;
+  const disk = sample ? worstDiskPercent(sample) : null;
+  const rates = sample ? networkRates(sample) : null;
+  const sparkValues = (history ?? []).map((p) => p.cpu);
+  const health = runtime?.health.state ?? "offline";
+  const isError = runtime?.status === "error" || health === "error";
+  const needsReview = isHostKeyOrAuthError(runtime?.lastError?.code);
+
   return (
-    <Card interactive className="server-card">
+    <Card interactive className="server-card" data-testid={`server-card-${server.id}`}>
       <div className="server-card__head">
         <button
           type="button"
           className="server-card__name"
+          data-testid={`server-card-open-${server.id}`}
           onClick={() => navigate({ name: "server", id: server.id })}
         >
-          <StatusDot status="offline" showLabel={false} />
           <span>{server.name}</span>
         </button>
         <CopyButton text={sshCommand(server)} ariaLabel="Copy SSH command" toast />
@@ -390,9 +606,129 @@ function ServerCard({
           </Badge>
         ))}
       </div>
-      <div className="server-card__status">
-        <StatusDot status="offline" label="Not connected" />
-      </div>
+
+      {!server.metricsEnabled ? (
+        <div
+          className="server-card__disabled"
+          data-testid={`card-disabled-${server.id}`}
+        >
+          <Badge tone="neutral">Monitoring disabled</Badge>
+          <p className="muted small">
+            Enable metrics in this server&apos;s settings to collect telemetry.
+          </p>
+          <RuntimeDisabledAction serverId={server.id} />
+        </div>
+      ) : isError && runtime ? (
+        <div
+          className="runtime-error"
+          data-testid={`card-error-${server.id}`}
+          role="alert"
+        >
+          <HealthBadge state={health} />
+          <p className="runtime-error__code mono">
+            {runtime.lastError?.code ?? "ERROR"}
+          </p>
+          <p className="runtime-error__message small">
+            {runtime.lastError?.message ?? "Connection failed."}
+          </p>
+          {needsReview && (
+            <p className="muted small">
+              Check the host key or credentials for this server.
+            </p>
+          )}
+          <RuntimeErrorActions runtime={runtime} testIdPrefix="card" />
+        </div>
+      ) : (
+        <>
+          <div className="server-card__health">
+            <HealthBadge state={health} />
+            {runtime?.status === "connecting" && (
+              <span className="muted small">Connecting…</span>
+            )}
+            {runtime?.status === "offline" && (
+              <span className="muted small">
+                Last seen {relativeTime(runtime.updatedAt)}
+              </span>
+            )}
+            {!runtime && <span className="muted small">Waiting for first sample</span>}
+          </div>
+
+          {sample ? (
+            <>
+              <div
+                className="server-card__gauges"
+                data-testid={`card-gauges-${server.id}`}
+              >
+                <MiniGauge label="CPU" value={cpu} testId={`card-cpu-${server.id}`} />
+                <MiniGauge
+                  label="Memory"
+                  value={mem}
+                  testId={`card-memory-${server.id}`}
+                />
+                <MiniGauge
+                  label="Disk"
+                  value={disk}
+                  testId={`card-disk-${server.id}`}
+                />
+              </div>
+              <dl className="server-card__facts">
+                <div>
+                  <dt>Load</dt>
+                  <dd className="mono" data-testid={`card-load-${server.id}`}>
+                    {sample.load.one.toFixed(2)} / {sample.load.five.toFixed(2)} /{" "}
+                    {sample.load.fifteen.toFixed(2)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Network</dt>
+                  <dd className="mono card-network">
+                    <span className="card-network__row">
+                      <ArrowDown size={12} aria-hidden="true" />
+                      {rates ? formatRate(rates.rx) : "—"}
+                    </span>
+                    <span className="card-network__row">
+                      <ArrowUp size={12} aria-hidden="true" />
+                      {rates ? formatRate(rates.tx) : "—"}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Uptime</dt>
+                  <dd className="mono">{formatUptime(sample.uptimeSeconds)}</dd>
+                </div>
+                <div>
+                  <dt>OS</dt>
+                  <dd data-testid={`card-os-${server.id}`}>{sample.os || "—"}</dd>
+                </div>
+                <div>
+                  <dt>Hostname</dt>
+                  <dd data-testid={`card-hostname-${server.id}`}>
+                    {sample.hostname || "—"}
+                  </dd>
+                </div>
+              </dl>
+              <Sparkline
+                values={sparkValues}
+                width={240}
+                height={36}
+                filled
+                label={
+                  cpu === null
+                    ? `${server.name} CPU sparkline, no data`
+                    : `${server.name} CPU sparkline, current ${formatPercent(cpu, 1)}`
+                }
+              />
+            </>
+          ) : (
+            <p className="muted small" data-testid={`card-waiting-${server.id}`}>
+              {runtime?.status === "connecting"
+                ? "Connecting to collect metrics…"
+                : "Waiting for first sample…"}
+            </p>
+          )}
+        </>
+      )}
+
       <div className="server-card__actions">
         <Button
           size="sm"
@@ -409,19 +745,63 @@ function ServerCard({
         >
           Terminal
         </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          leftIcon={<FolderOpen size={13} />}
-          onClick={() => navigate({ name: "files", serverId: server.id })}
-        >
-          Files
-        </Button>
       </div>
       <div className="server-card__foot muted small">
-        Created {formatDateTime(server.createdAt)}
+        {runtime
+          ? `Updated ${relativeTime(runtime.updatedAt)}`
+          : `Added ${relativeTime(server.createdAt)}`}
       </div>
     </Card>
+  );
+}
+
+function RuntimeDisabledAction({ serverId }: { serverId: string }) {
+  const requestEditServer = useUiStore((s) => s.requestEditServer);
+  return (
+    <Button
+      size="sm"
+      variant="secondary"
+      data-testid={`card-edit-${serverId}`}
+      onClick={() => requestEditServer(serverId)}
+    >
+      Edit server
+    </Button>
+  );
+}
+
+function MiniGauge({
+  label,
+  value,
+  testId,
+}: {
+  label: string;
+  value: number | null;
+  testId: string;
+}) {
+  return (
+    <div className="mini-gauge" data-testid={testId}>
+      <RingGauge
+        value={value === null ? null : value / 100}
+        size={52}
+        strokeWidth={6}
+        label={`${label} ${value === null ? "unknown" : formatPercent(value, 1)}`}
+        color={
+          value !== null && value >= 80
+            ? "var(--red)"
+            : value !== null && value >= 60
+              ? "var(--amber)"
+              : "var(--accent)"
+        }
+      >
+        <span className="mini-gauge__value mono">
+          {value === null ? "—" : `${Math.round(value)}%`}
+        </span>
+      </RingGauge>
+      <span className="mini-gauge__label">{label}</span>
+      <span className="mini-gauge__text mono" aria-hidden="true">
+        {value === null ? "—" : formatPercent(value, 1)}
+      </span>
+    </div>
   );
 }
 
