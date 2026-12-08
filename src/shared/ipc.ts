@@ -1,4 +1,5 @@
 import type {
+  AlertRuleInput,
   FilePurpose,
   GroupInput,
   KeyGenerateInput,
@@ -8,6 +9,8 @@ import type {
   WindowAction,
 } from "./schemas";
 import type {
+  AlertEvent,
+  AlertRule,
   BootstrapSnapshot,
   Group,
   HostKeyInfo,
@@ -17,6 +20,7 @@ import type {
   LogEntry,
   MetricHistoryPoint,
   MonitoringState,
+  ProcessSignal,
   ServerRuntimeSnapshot,
   ServerSnapshot,
   ServerTestResult,
@@ -72,6 +76,14 @@ export const IPC = {
   terminalClose: "terminal:close",
   terminalList: "terminal:list",
   terminalAck: "terminal:ack",
+  metricsSignalProcess: "metrics:signalProcess",
+  alertsListRules: "alerts:listRules",
+  alertsCreateRule: "alerts:createRule",
+  alertsUpdateRule: "alerts:updateRule",
+  alertsDeleteRule: "alerts:deleteRule",
+  alertsList: "alerts:list",
+  alertsAcknowledge: "alerts:acknowledge",
+  alertsClearResolved: "alerts:clearResolved",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -158,7 +170,10 @@ export type MeridianEvent =
       reason: "closed" | "disconnected" | "error";
       exitCode?: number;
       message?: string;
-    };
+    }
+  /* Alerts */
+  | { type: "alerts:rules"; rules: AlertRule[] }
+  | { type: "alerts:changed"; alerts: AlertEvent[]; activeCount: number };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -255,6 +270,22 @@ export interface MeridianApi {
     history(serverId: string): Promise<MetricHistoryPoint[]>;
     refresh(serverId?: string): Promise<void>;
     setPaused(paused: boolean): Promise<MonitoringState>;
+    /* Process signals */
+    signalProcess(
+      serverId: string,
+      pid: number,
+      signal: ProcessSignal,
+    ): Promise<{ delivered: true }>;
+  };
+  /* Alerts */
+  readonly alerts: {
+    listRules(): Promise<AlertRule[]>;
+    createRule(input: AlertRuleInput): Promise<AlertRule>;
+    updateRule(id: string, input: AlertRuleInput): Promise<AlertRule>;
+    deleteRule(id: string): Promise<{ deleted: true }>;
+    list(): Promise<AlertEvent[]>;
+    acknowledge(id: string): Promise<AlertEvent>;
+    clearResolved(): Promise<{ removed: number }>;
   };
   /* Terminal (T4a) */
   readonly terminal: {

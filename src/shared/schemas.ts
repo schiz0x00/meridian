@@ -432,3 +432,42 @@ export type TerminalWriteInput = z.infer<typeof terminalWriteSchema>;
 export type TerminalResizeInput = z.infer<typeof terminalResizeSchema>;
 export type TerminalSessionIdInput = z.infer<typeof terminalSessionIdSchema>;
 export type TerminalAckInput = z.infer<typeof terminalAckSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Alerts                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export const alertRuleUpdateSchema = z.object({
+  id: idSchema,
+  input: alertRuleSchema,
+});
+
+export const alertEventIdSchema = z.object({ id: idSchema });
+
+export type AlertRuleUpdateInput = z.infer<typeof alertRuleUpdateSchema>;
+export type AlertEventIdInput = z.infer<typeof alertEventIdSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Process signals                                                             */
+/* -------------------------------------------------------------------------- */
+
+export const pidSchema = z.number().int().min(2).max(4_194_304);
+
+export const processSignalNameSchema = z.enum([
+  "TERM",
+  "KILL",
+  "HUP",
+  "INT",
+  "STOP",
+  "CONT",
+]);
+
+export const signalProcessSchema = z.object({
+  serverId: idSchema,
+  pid: pidSchema,
+  signal: processSignalNameSchema,
+});
+
+export type SignalProcessInput = z.infer<typeof signalProcessSchema>;
+/** Alias matching the preload/service method name. */
+export type ProcessSignalInput = SignalProcessInput;

@@ -72,8 +72,9 @@ async function bootstrap(): Promise<void> {
   resolveAppOrigin();
   bindWindowStore(appStore);
 
+  let ctx: IpcContext | null = null;
   if (!ipcRegistered) {
-    const ctx: IpcContext = {
+    ctx = {
       store: appStore,
       secrets: secretStore,
       logger: appLogger,
@@ -84,7 +85,20 @@ async function bootstrap(): Promise<void> {
     ipcRegistered = true;
   }
 
-  createMainWindow();
+  const mainWindow = createMainWindow();
+
+  // Pause-when-hidden: feed window visibility into the metrics service.
+  // The initial (not yet shown) state is seeded from isVisible(); the
+  // tracker's own user-pause reason is independent, so a user pause
+  // survives hide/show.
+  const metricsService = ctx?.metricsService;
+  if (metricsService) {
+    metricsService.setWindowHidden(!mainWindow.isVisible());
+    mainWindow.on("hide", () => metricsService.setWindowHidden(true));
+    mainWindow.on("minimize", () => metricsService.setWindowHidden(true));
+    mainWindow.on("show", () => metricsService.setWindowHidden(false));
+    mainWindow.on("restore", () => metricsService.setWindowHidden(false));
+  }
 }
 
 function flushAndLog(message: string, error?: unknown): void {

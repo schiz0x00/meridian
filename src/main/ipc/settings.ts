@@ -20,6 +20,8 @@ export function registerSettingsIpc(ctx: IpcContext): void {
         draft.settings = validated;
       });
       ctx.store.flush();
+      // Apply monitoring changes (incl. pauseWhenHidden) without a restart.
+      ctx.metricsService?.syncNow();
 
       broadcast({ type: "settings:changed", settings: validated });
       return validated;

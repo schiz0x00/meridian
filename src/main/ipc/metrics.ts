@@ -4,6 +4,7 @@ import {
   metricsHistorySchema,
   metricsRefreshSchema,
   metricsSetPausedSchema,
+  signalProcessSchema,
 } from "../../shared/schemas";
 import type { MetricsService } from "../metrics/service";
 import { registerHandler, type IpcContext } from "./index";
@@ -37,6 +38,13 @@ export function registerMetricsIpc(ctx: IpcContext, metrics: MetricsService): vo
     IPC.metricsSetPaused,
     metricsSetPausedSchema,
     ({ paused }) => metrics.setPaused(paused),
+    { logger },
+  );
+
+  registerHandler(
+    IPC.metricsSignalProcess,
+    signalProcessSchema,
+    ({ serverId, pid, signal }) => metrics.signalProcess(serverId, pid, signal),
     { logger },
   );
 }

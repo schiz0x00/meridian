@@ -479,6 +479,12 @@ export interface ProcessInfo {
   startedAt: IsoTimestamp;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Process signals                                                             */
+/* -------------------------------------------------------------------------- */
+
+export type ProcessSignal = "TERM" | "KILL" | "HUP" | "INT" | "STOP" | "CONT";
+
 export interface MetricSample {
   hostname: string;
   os: string;

@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { BrowserWindow, Notification, ipcMain } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { EVENT_CHANNEL } from "../../shared/constants";
@@ -26,6 +26,8 @@ import { InventoryService } from "../services/inventory";
 import { KeyService } from "../services/keys";
 import { MetricsService } from "../metrics/service";
 import { registerMetricsIpc } from "./metrics";
+import { AlertEngine } from "../alerts/engine";
+import { registerAlertsIpc } from "./alerts";
 
 export interface IpcContext {
   store: JsonStore<PersistedState>;
@@ -35,6 +37,7 @@ export interface IpcContext {
   version: string;
   connectionManager?: ConnectionManager;
   metricsService?: MetricsService;
+  alertEngine?: AlertEngine;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -42,6 +45,21 @@ export const registeredConnectionManagers: ConnectionManager[] = [];
 
 /** Metrics services created by registerAllIpc; shut down on app quit. */
 export const registeredMetricsServices: MetricsService[] = [];
+
+/** Alert engines created by registerAllIpc; disposed on app quit. */
+export const registeredAlertEngines: AlertEngine[] = [];
+
+export function shutdownAllAlertEngines(): void {
+  const engines = [...registeredAlertEngines];
+  registeredAlertEngines.length = 0;
+  for (const engine of engines) {
+    try {
+      engine.dispose();
+    } catch {
+      // Best effort on quit.
+    }
+  }
+}
 
 /** Shut down every registered metrics service (timers cleared, work awaited). */
 export async function shutdownAllMetricsServices(): Promise<void> {
@@ -55,6 +73,7 @@ export async function shutdownAllMetricsServices(): Promise<void> {
  * Managers are de-registered and reject further acquires.
  */
 export async function closeAllConnections(): Promise<void> {
+  shutdownAllAlertEngines();
   // Metrics first: its in-flight collections use pooled connections.
   await shutdownAllMetricsServices();
   // Then terminal sessions: they hold connection references and must
@@ -211,6 +230,28 @@ export function registerAllIpc(ctx: IpcContext): void {
     });
   ctx.metricsService = metrics;
 
+  // Alerts engine subscribes to the metrics service. Real desktop
+  // notifications go through Electron's Notification (guarded, never throws).
+  const alerts =
+    ctx.alertEngine ??
+    new AlertEngine({
+      store: ctx.store,
+      emit: broadcast,
+      logger: ctx.logger,
+      metrics,
+      notify: ({ title, body }) => {
+        try {
+          if (Notification.isSupported()) {
+            const notification = new Notification({ title, body });
+            notification.show();
+          }
+        } catch {
+          // Notifications must never break alert evaluation.
+        }
+      },
+    });
+  ctx.alertEngine = alerts;
+
   registerAppIpc(ctx);
   registerSettingsIpc(ctx);
   registerLogsIpc(ctx);
@@ -218,14 +259,16 @@ export function registerAllIpc(ctx: IpcContext): void {
   registerShellIpc(ctx);
   registerTestIpc(ctx);
 
-  registerServersIpc(ctx, inventory);
+  registerServersIpc(ctx, inventory, alerts);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);
   registerHostKeysIpc(ctx);
   registerMetricsIpc(ctx, metrics);
   registerTerminalIpc(ctx, connectionManager);
+  registerAlertsIpc(ctx, alerts);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
   registeredMetricsServices.push(metrics);
+  registeredAlertEngines.push(alerts);
 }

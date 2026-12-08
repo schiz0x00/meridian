@@ -6,6 +6,7 @@ import type {
   MetricSample,
   MonitoringState,
   PersistedState,
+  ProcessSignal,
   ServerProfile,
   ServerRuntimeSnapshot,
   ServerStatus,
@@ -18,8 +19,13 @@ import { COLLECTOR_COMMAND, STEADY_STATE_COLLECTOR_COMMAND } from "./collector";
 import { MetricsHistory } from "./history";
 import { buildSample, parseCollectorOutput, validateCollectorOutput } from "./parser";
 import type { RawSnapshot } from "./parser";
+import { VisibilityPauseTracker } from "./visibility";
+import type { VisibilityPauseState, WindowVisibilityEvent } from "./visibility";
+import { executeSignalProcess } from "./process-signal";
 
 export type MetricsEventEmitter = (event: MeridianEvent) => void;
+
+export type MetricsUpdateListener = (snapshot: ServerRuntimeSnapshot) => void;
 
 export interface MetricsServiceDeps {
   store: JsonStore<PersistedState>;
@@ -66,7 +72,13 @@ export class MetricsService {
   private readonly history: MetricsHistory;
   private readonly servers = new Map<string, ServerRuntimeInternal>();
 
-  private paused = false;
+  /**
+   * Effective pause = user pause OR (pauseWhenHidden setting AND window
+   * hidden). Tracked separately in {@link VisibilityPauseTracker} so a user
+   * pause survives hide/show.
+   */
+  private readonly visibility: VisibilityPauseTracker;
+  private readonly updateListeners = new Set<MetricsUpdateListener>();
   private shutDown = false;
   private watchTimer: NodeJS.Timeout | null = null;
   private lastWatchFingerprint = "";
@@ -82,6 +94,10 @@ export class MetricsService {
     this.emit = deps.emit;
     this.history = new MetricsHistory(
       this.store.data.settings.monitoring.historyPoints,
+    );
+    this.visibility = new VisibilityPauseTracker(
+      this.store.data.settings.monitoring.pauseWhenHidden,
+      (state) => this.applyVisibilityPause(state),
     );
     this.syncServers();
     this.startWatch();
@@ -106,25 +122,92 @@ export class MetricsService {
     return this.computeMonitoringState();
   }
 
+  /** Subscribe to runtime snapshot updates. Returns an unsubscribe fn. */
+  onUpdate(listener: MetricsUpdateListener): () => void {
+    this.updateListeners.add(listener);
+    return () => {
+      this.updateListeners.delete(listener);
+    };
+  }
+
+  /** Effective paused state (user pause OR hidden pause). */
+  isPaused(): boolean {
+    return this.visibility.effectivelyPaused;
+  }
+
+  getVisibilityState(): VisibilityPauseState {
+    return this.visibility.state;
+  }
+
+  /** Window visibility input (hide/minimize -> true, show/restore -> false). */
+  setWindowHidden(hidden: boolean): MonitoringState {
+    this.visibility.setWindowHidden(hidden);
+    return this.getMonitoringState();
+  }
+
+  /** Feed an Electron window visibility event. */
+  handleWindowEvent(event: WindowVisibilityEvent): MonitoringState {
+    this.visibility.handleWindowEvent(event);
+    return this.getMonitoringState();
+  }
+
+  /**
+   * Apply the tracker's pauseWhenHidden setting from the store. Called from
+   * sync so a settings change takes effect without a restart.
+   */
+  private syncVisibilitySetting(): void {
+    this.visibility.setPauseWhenHidden(
+      this.store.data.settings.monitoring.pauseWhenHidden,
+    );
+  }
+
+  private applyVisibilityPause(state: VisibilityPauseState): void {
+    if (this.shutDown) return;
+    if (state.effectivelyPaused) {
+      for (const entry of this.servers.values()) this.clearTimer(entry);
+    } else {
+      const resumedAt = Date.now();
+      for (const [id, entry] of this.servers.entries()) {
+        entry.resumedAt = resumedAt;
+        this.schedule(id, this.jitteredIntervalMs());
+      }
+    }
+    this.publishMonitoringState();
+  }
+
   pause(): MonitoringState {
-    this.paused = true;
-    for (const entry of this.servers.values()) this.clearTimer(entry);
+    this.visibility.setUserPaused(true);
     return this.publishMonitoringState();
   }
 
   resume(): MonitoringState {
-    this.paused = false;
+    this.visibility.setUserPaused(false);
     this.syncServers();
-    const resumedAt = Date.now();
-    for (const [id, entry] of this.servers.entries()) {
-      entry.resumedAt = resumedAt;
-      this.schedule(id, this.jitteredIntervalMs());
-    }
     return this.publishMonitoringState();
   }
 
   setPaused(paused: boolean): MonitoringState {
     return paused ? this.pause() : this.resume();
+  }
+
+  /**
+   * Send a signal to a remote process (B). The command is built only from
+   * the validated pid integer and signal enum. Triggers a fire-and-forget
+   * metrics refresh for the server after a successful delivery.
+   */
+  async signalProcess(
+    serverId: string,
+    pid: number,
+    signal: ProcessSignal,
+  ): Promise<{ delivered: true }> {
+    const result = await executeSignalProcess(
+      (command, options) => this.connectionManager.exec(serverId, command, options),
+      pid,
+      signal,
+    );
+    // Do not await: the process list will refresh on the next cycle.
+    void this.refresh(serverId).catch(() => undefined);
+    return result;
   }
 
   /**
@@ -195,6 +278,7 @@ export class MetricsService {
     }
     this.servers.clear();
     this.history.clearAll();
+    this.updateListeners.clear();
   }
 
   /* ------------------------------------------------------------------ */
@@ -209,7 +293,7 @@ export class MetricsService {
     const settings = this.store.data.settings.monitoring;
     return {
       active: this.servers.size > 0,
-      paused: this.paused,
+      paused: this.isPaused(),
       intervalSeconds: settings.intervalSeconds,
       serversMonitored: this.servers.size,
     };
@@ -236,7 +320,9 @@ export class MetricsService {
     const parts = [
       `interval=${settings.intervalSeconds}`,
       `history=${settings.historyPoints}`,
-      `paused=${this.paused}`,
+      `paused=${this.isPaused()}`,
+      `pauseWhenHidden=${settings.pauseWhenHidden}`,
+      `windowHidden=${this.visibility.isWindowHidden}`,
     ];
     for (const server of this.store.data.servers) {
       parts.push(
@@ -279,6 +365,9 @@ export class MetricsService {
   /** Sync monitored set, timers and history capacity from the store. */
   private syncServers(): void {
     if (this.shutDown) return;
+    // Settings-driven pauseWhenHidden applies without a restart. This may
+    // flip the effective pause, which pauses/resumes scheduling via callback.
+    this.syncVisibilitySetting();
     const settings = this.store.data.settings.monitoring;
     this.history.setCapacity(settings.historyPoints);
 
@@ -310,7 +399,7 @@ export class MetricsService {
           profileFingerprint: fp,
         };
         this.servers.set(server.id, entry);
-        if (!this.paused) this.schedule(server.id, this.jitteredIntervalMs());
+        if (!this.isPaused()) this.schedule(server.id, this.jitteredIntervalMs());
       } else if (existing.profileFingerprint !== fp) {
         // Profile changed: unblock auth/host-key failures, reset backoff
         // and counters, and collect promptly with the new profile.
@@ -322,7 +411,7 @@ export class MetricsService {
           delete existing.snapshot.lastError;
         }
         this.clearTimer(existing);
-        if (!this.paused && existing.inflight === null) {
+        if (!this.isPaused() && existing.inflight === null) {
           this.schedule(server.id, this.jitteredIntervalMs());
         }
       }
@@ -337,7 +426,7 @@ export class MetricsService {
   }
 
   private checkStale(): void {
-    if (this.paused) return;
+    if (this.isPaused()) return;
     const now = Date.now();
     for (const entry of this.servers.values()) {
       const base = this.staleBase(entry);
@@ -382,7 +471,7 @@ export class MetricsService {
 
   private schedule(serverId: string, delayMs: number): void {
     const entry = this.servers.get(serverId);
-    if (!entry || this.shutDown || this.paused || entry.blocked) return;
+    if (!entry || this.shutDown || this.isPaused() || entry.blocked) return;
     this.clearTimer(entry);
     entry.timer = setTimeout(
       () => {
@@ -494,7 +583,7 @@ export class MetricsService {
     }
 
     if (this.shutDown || !this.servers.has(serverId)) return;
-    if (this.paused || entry.blocked) return;
+    if (this.isPaused() || entry.blocked) return;
     const delay =
       entry.failures > 0
         ? this.backoffDelayMs(entry.failures)
@@ -571,10 +660,21 @@ export class MetricsService {
     point: MetricHistoryPoint | null,
   ): void {
     if (this.shutDown) return;
+    const runtime = { ...entry.snapshot };
     this.emit({
       type: "metrics:update",
-      runtime: { ...entry.snapshot },
+      runtime,
       point,
     });
+    for (const listener of [...this.updateListeners]) {
+      try {
+        listener(runtime);
+      } catch (error) {
+        this.logger.warn("Metrics update listener failed", {
+          serverId: entry.snapshot.serverId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 }

@@ -13,7 +13,8 @@ import type {
   TerminalOpenInput,
 } from "../shared/schemas";
 import type { FilePurpose } from "../shared/ipc";
-import type { HostKeyInfo } from "../shared/types";
+import type { AlertRuleInput } from "../shared/schemas";
+import type { HostKeyInfo, ProcessSignal } from "../shared/types";
 
 /**
  * Unwrap an {@link IpcResult}; on `{ok:false}` throw a plain `Error` with a
@@ -140,6 +141,18 @@ const api: MeridianApi = {
     refresh: (serverId?: string) =>
       invoke(IPC.metricsRefresh, serverId === undefined ? {} : { serverId }),
     setPaused: (paused: boolean) => invoke(IPC.metricsSetPaused, { paused }),
+    signalProcess: (serverId: string, pid: number, signal: ProcessSignal) =>
+      invoke(IPC.metricsSignalProcess, { serverId, pid, signal }),
+  },
+  alerts: {
+    listRules: () => invoke(IPC.alertsListRules, undefined),
+    createRule: (input: AlertRuleInput) => invoke(IPC.alertsCreateRule, input),
+    updateRule: (id: string, input: AlertRuleInput) =>
+      invoke(IPC.alertsUpdateRule, { id, input }),
+    deleteRule: (id: string) => invoke(IPC.alertsDeleteRule, { id }),
+    list: () => invoke(IPC.alertsList, undefined),
+    acknowledge: (id: string) => invoke(IPC.alertsAcknowledge, { id }),
+    clearResolved: () => invoke(IPC.alertsClearResolved, undefined),
   },
   /* Terminal (T4a) */
   terminal: {
