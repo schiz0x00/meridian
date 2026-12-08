@@ -1,7 +1,14 @@
 import type {
   BootstrapSnapshot,
+  Group,
+  HostKeyInfo,
+  KeyInstallResult,
+  KeyMeta,
+  KnownHostSnapshot,
   LogEntry,
   MonitoringState,
+  ServerSnapshot,
+  ServerTestResult,
   Settings,
   ToastPayload,
 } from "@shared/types";
@@ -12,7 +19,14 @@ import type {
   WindowAction,
   WindowActionResult,
 } from "@shared/ipc";
-import type { SettingsPatch, FilePurpose } from "@shared/schemas";
+import type {
+  GroupInput,
+  KeyGenerateInput,
+  KeyImportInput,
+  ServerInput,
+  SettingsPatch,
+  FilePurpose,
+} from "@shared/schemas";
 import type { MeridianEvent } from "@shared/ipc";
 
 /* -------------------------------------------------------------------------- */
@@ -145,6 +159,82 @@ export const api = {
   },
   importConfig(mode?: "merge" | "replace"): Promise<BackupImportResult> {
     return call(() => bridge().backup.importConfig(mode));
+  },
+
+  /* servers */
+  listServers(): Promise<ServerSnapshot[]> {
+    return call(() => bridge().servers.list());
+  },
+  createServer(input: ServerInput): Promise<ServerSnapshot> {
+    return call(() => bridge().servers.create(input));
+  },
+  updateServer(
+    id: string,
+    input: ServerInput,
+    options?: { clearPassword?: boolean; clearPassphrase?: boolean },
+  ): Promise<ServerSnapshot> {
+    return call(() => bridge().servers.update(id, input, options));
+  },
+  removeServer(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().servers.remove(id));
+  },
+  deleteServer(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().servers.remove(id));
+  },
+  duplicateServer(id: string, name?: string): Promise<ServerSnapshot> {
+    return call(() => bridge().servers.duplicate(id, name));
+  },
+  testServer(input: ServerInput & { serverId?: string }): Promise<ServerTestResult> {
+    return call(() => bridge().servers.test(input));
+  },
+
+  /* groups */
+  createGroup(input: GroupInput): Promise<Group> {
+    return call(() => bridge().groups.create(input));
+  },
+  updateGroup(id: string, input: GroupInput): Promise<Group> {
+    return call(() => bridge().groups.update(id, input));
+  },
+  removeGroup(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().groups.remove(id));
+  },
+  deleteGroup(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().groups.remove(id));
+  },
+
+  /* keys */
+  listKeys(): Promise<KeyMeta[]> {
+    return call(() => bridge().keys.list());
+  },
+  generateKey(input: KeyGenerateInput): Promise<KeyMeta> {
+    return call(() => bridge().keys.generate(input));
+  },
+  importKey(input: KeyImportInput): Promise<KeyMeta> {
+    return call(() => bridge().keys.import(input));
+  },
+  removeKey(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().keys.remove(id));
+  },
+  deleteKey(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().keys.remove(id));
+  },
+  installKey(keyId: string, serverId: string): Promise<KeyInstallResult> {
+    return call(() => bridge().keys.install(keyId, serverId));
+  },
+
+  /* host keys */
+  listHostKeys(): Promise<KnownHostSnapshot[]> {
+    return call(() => bridge().hostKeys.list());
+  },
+  acceptHostKey(hostKey: HostKeyInfo, replace?: boolean): Promise<KnownHostSnapshot> {
+    return call(() => bridge().hostKeys.accept(hostKey, replace));
+  },
+  removeHostKey(
+    host: string,
+    port: number,
+    keyType: string,
+  ): Promise<{ removed: boolean }> {
+    return call(() => bridge().hostKeys.remove(host, port, keyType));
   },
 
   /* shell */

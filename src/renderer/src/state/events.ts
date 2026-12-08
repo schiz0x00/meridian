@@ -14,6 +14,8 @@ function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
  * - settings:changed -> update app store + document theme
  * - toast -> push a toast
  * - monitoring:state -> update monitoring store
+ * - servers/groups/keys/hostkeys:changed -> replace the matching array
+ *   in the bootstrap snapshot so every page updates live.
  *
  * Returns a cleanup that unsubscribes.
  */
@@ -37,6 +39,22 @@ export function subscribeEvents(): () => void {
       }
       case "monitoring:state": {
         useUiStore.getState().setMonitoring(event.state);
+        break;
+      }
+      case "servers:changed": {
+        useAppStore.getState().applyServers(event.servers);
+        break;
+      }
+      case "groups:changed": {
+        useAppStore.getState().applyGroups(event.groups);
+        break;
+      }
+      case "keys:changed": {
+        useAppStore.getState().applyKeys(event.keys);
+        break;
+      }
+      case "hostkeys:changed": {
+        useAppStore.getState().applyKnownHosts(event.knownHosts);
         break;
       }
     }

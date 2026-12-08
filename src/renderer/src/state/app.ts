@@ -1,5 +1,12 @@
 import { create } from "zustand";
-import type { BootstrapSnapshot, Settings } from "@shared/types";
+import type {
+  BootstrapSnapshot,
+  Group,
+  KeyMeta,
+  KnownHostSnapshot,
+  ServerSnapshot,
+  Settings,
+} from "@shared/types";
 import type { SettingsPatch } from "@shared/schemas";
 import { api, toMeridianError } from "../api/client";
 import { applyDocumentSettings } from "../lib/theme";
@@ -14,6 +21,10 @@ interface AppState {
   refresh: () => Promise<void>;
   updateSettings: (patch: SettingsPatch) => Promise<boolean>;
   applySettings: (settings: Settings) => void;
+  applyServers: (servers: ServerSnapshot[]) => void;
+  applyGroups: (groups: Group[]) => void;
+  applyKeys: (keys: KeyMeta[]) => void;
+  applyKnownHosts: (knownHosts: KnownHostSnapshot[]) => void;
   setSnapshot: (snapshot: BootstrapSnapshot) => void;
 }
 
@@ -91,6 +102,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     const current = get().snapshot;
     if (current) set({ snapshot: { ...current, settings } });
     applyDocumentSettings(settings);
+  },
+
+  applyServers(servers: ServerSnapshot[]) {
+    const current = get().snapshot;
+    if (current) set({ snapshot: { ...current, servers } });
+  },
+
+  applyGroups(groups: Group[]) {
+    const current = get().snapshot;
+    if (current) set({ snapshot: { ...current, groups } });
+  },
+
+  applyKeys(keys: KeyMeta[]) {
+    const current = get().snapshot;
+    if (current) set({ snapshot: { ...current, keys } });
+  },
+
+  applyKnownHosts(knownHosts: KnownHostSnapshot[]) {
+    const current = get().snapshot;
+    if (current) set({ snapshot: { ...current, knownHosts } });
   },
 
   setSnapshot(snapshot: BootstrapSnapshot) {

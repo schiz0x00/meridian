@@ -1,12 +1,16 @@
 import { useMemo, useState } from "react";
 import {
+  CopyPlus,
   FolderOpen,
   LayoutGrid,
   LayoutList,
+  Pencil,
   Plus,
   Search,
   Server,
+  Tags,
   Terminal,
+  Trash2,
 } from "lucide-react";
 import type { ServerSnapshot } from "@shared/types";
 import { Page } from "../components/shell/Page";
@@ -21,7 +25,9 @@ import { Badge } from "../components/ui/Badge";
 import { Chip } from "../components/ui/Chip";
 import { DataTable, type Column } from "../components/ui/DataTable";
 import { CopyButton } from "../components/ui/CopyButton";
-import { Tooltip } from "../components/ui/Tooltip";
+import { GroupsDialog } from "../components/servers/GroupsDialog";
+import { ServerForm } from "../components/servers/ServerForm";
+import { api, toMeridianError } from "../api/client";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
 import { authLabel, groupNames, hostPort, keyName, sshCommand } from "../lib/server";
@@ -34,6 +40,8 @@ const DENSITY_KEY = "meridian.serversDensity";
 export function Servers() {
   const snapshot = useAppStore((s) => s.snapshot);
   const navigate = useUiStore((s) => s.navigate);
+  const pushToast = useUiStore((s) => s.pushToast);
+  const requestConfirm = useUiStore((s) => s.requestConfirm);
 
   const servers = useMemo(() => snapshot?.servers ?? [], [snapshot?.servers]);
   const groups = useMemo(() => snapshot?.groups ?? [], [snapshot?.groups]);
@@ -47,6 +55,112 @@ export function Servers() {
   );
   const [density, setDensity] = useState<"comfortable" | "compact">(() =>
     readLS(DENSITY_KEY, "comfortable") === "compact" ? "compact" : "comfortable",
+  );
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<ServerSnapshot | null>(null);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const openCreate = (): void => {
+    setEditing(null);
+    setFormOpen(true);
+  };
+  const openEdit = (server: ServerSnapshot): void => {
+    setEditing(server);
+    setFormOpen(true);
+  };
+
+  const handleDuplicate = async (server: ServerSnapshot): Promise<void> => {
+    setBusyId(server.id);
+    try {
+      const copy = await api.duplicateServer(server.id);
+      pushToast({ kind: "success", title: "Server duplicated", message: copy.name });
+    } catch (error) {
+      const e = toMeridianError(error);
+      pushToast({
+        kind: "error",
+        title: "Couldn't duplicate server",
+        message: e.message,
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (server: ServerSnapshot): Promise<void> => {
+    const ok = await requestConfirm({
+      title: `Delete server “${server.name}”?`,
+      message: `This removes ${server.username}@${hostPort(server)} from Meridian. Stored credentials for it are deleted too.`,
+      confirmLabel: "Delete server",
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusyId(server.id);
+    try {
+      await api.removeServer(server.id);
+      pushToast({ kind: "success", title: "Server deleted", message: server.name });
+    } catch (error) {
+      const e = toMeridianError(error);
+      pushToast({ kind: "error", title: "Couldn't delete server", message: e.message });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const rowActions = (s: ServerSnapshot) => (
+    <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+      <CopyButton text={sshCommand(s)} ariaLabel="Copy SSH command" />
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={`Edit ${s.name}`}
+        title="Edit"
+        data-testid={`server-edit-${s.id}`}
+        onClick={() => openEdit(s)}
+      >
+        <Pencil size={14} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={`Duplicate ${s.name}`}
+        title="Duplicate"
+        data-testid={`server-duplicate-${s.id}`}
+        disabled={busyId === s.id}
+        onClick={() => void handleDuplicate(s)}
+      >
+        <CopyPlus size={14} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={`Delete ${s.name}`}
+        title="Delete"
+        data-testid={`server-delete-${s.id}`}
+        disabled={busyId === s.id}
+        onClick={() => void handleDelete(s)}
+      >
+        <Trash2 size={14} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Open terminal"
+        title="Terminal"
+        onClick={() => navigate({ name: "terminal", serverId: s.id })}
+      >
+        <Terminal size={14} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Open files"
+        title="Files"
+        onClick={() => navigate({ name: "files", serverId: s.id })}
+      >
+        <FolderOpen size={14} />
+      </button>
+    </div>
   );
 
   const groupOptions = useMemo(
@@ -145,30 +259,8 @@ export function Servers() {
     {
       key: "actions",
       header: "",
-      width: "150px",
-      render: (s) => (
-        <div className="row-actions" onClick={(e) => e.stopPropagation()}>
-          <CopyButton text={sshCommand(s)} ariaLabel="Copy SSH command" />
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Open terminal"
-            title="Terminal"
-            onClick={() => navigate({ name: "terminal", serverId: s.id })}
-          >
-            <Terminal size={14} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Open files"
-            title="Files"
-            onClick={() => navigate({ name: "files", serverId: s.id })}
-          >
-            <FolderOpen size={14} />
-          </button>
-        </div>
-      ),
+      width: "210px",
+      render: rowActions,
     },
   ];
 
@@ -179,13 +271,24 @@ export function Servers() {
         title="Servers"
         subtitle={`${servers.length} configured server${servers.length === 1 ? "" : "s"} · none connected`}
         actions={
-          <Tooltip content="Server onboarding is wired in the next slice" side="bottom">
-            <span>
-              <Button variant="primary" leftIcon={<Plus size={15} />} disabled>
-                Add server
-              </Button>
-            </span>
-          </Tooltip>
+          <>
+            <Button
+              variant="secondary"
+              leftIcon={<Tags size={15} />}
+              onClick={() => setGroupsOpen(true)}
+              data-testid="manage-groups-button"
+            >
+              Manage groups
+            </Button>
+            <Button
+              variant="primary"
+              leftIcon={<Plus size={15} />}
+              onClick={openCreate}
+              data-testid="add-server-button"
+            >
+              Add server
+            </Button>
+          </>
         }
       />
 
@@ -280,18 +383,16 @@ export function Servers() {
             <EmptyState
               icon={<Server size={32} />}
               title="No servers yet"
-              body="Add an SSH server to start. Server onboarding is wired in the next slice."
+              body="Add an SSH server to start managing it from Meridian."
               action={
-                <Tooltip
-                  content="Server onboarding is wired in the next slice"
-                  side="bottom"
+                <Button
+                  variant="primary"
+                  leftIcon={<Plus size={15} />}
+                  onClick={openCreate}
+                  data-testid="add-server-button-empty"
                 >
-                  <span>
-                    <Button variant="primary" leftIcon={<Plus size={15} />} disabled>
-                      Add server
-                    </Button>
-                  </span>
-                </Tooltip>
+                  Add server
+                </Button>
               }
             />
           </Card>
@@ -341,11 +442,58 @@ export function Servers() {
                   ))}
                 </div>
                 <StatusDot status="offline" label="Not connected" />
+                <div
+                  className="server-card__actions"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => openEdit(s)}
+                    data-testid={`server-edit-${s.id}`}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busyId === s.id}
+                    onClick={() => void handleDuplicate(s)}
+                    data-testid={`server-duplicate-${s.id}`}
+                  >
+                    Duplicate
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busyId === s.id}
+                    onClick={() => void handleDelete(s)}
+                    data-testid={`server-delete-${s.id}`}
+                  >
+                    Delete
+                  </Button>
+                </div>
               </Card>
             ))}
           </div>
         )}
       </div>
+
+      {formOpen && (
+        <ServerForm
+          open={formOpen}
+          onClose={() => setFormOpen(false)}
+          server={editing}
+          servers={servers}
+          groups={groups}
+          keys={keys}
+        />
+      )}
+      <GroupsDialog
+        open={groupsOpen}
+        onClose={() => setGroupsOpen(false)}
+        groups={groups}
+      />
     </Page>
   );
 }
