@@ -503,6 +503,36 @@ export interface HealthAssessment {
   reasons: string[];
 }
 
+export interface MetricHistoryPoint {
+  /** Epoch milliseconds. */
+  t: number;
+  /** CPU usage percent (0–100). */
+  cpu: number;
+  /** Memory used percent (0–100). */
+  memory: number;
+  /** Highest used percent across disks (0–100). */
+  disk: number;
+  load1: number;
+  /** Bytes/s, summed over all non-loopback interfaces. */
+  netRx: number;
+  /** Bytes/s, summed over all non-loopback interfaces. */
+  netTx: number;
+  /** Bytes/s, summed over reported disks. */
+  diskRead: number;
+  /** Bytes/s, summed over reported disks. */
+  diskWrite: number;
+}
+
+export interface ServerRuntimeSnapshot {
+  serverId: string;
+  status: ServerStatus;
+  health: HealthAssessment;
+  latencyMs: number | null;
+  lastSample: MetricSample | null;
+  lastError?: { code: string; message: string };
+  updatedAt: IsoTimestamp;
+}
+
 export interface ServerRuntimeState {
   serverId: string;
   status: ServerStatus;

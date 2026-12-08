@@ -70,12 +70,14 @@ function buildBootstrap(ctx: IpcContext): BootstrapSnapshot {
   const keys: KeyMeta[] = state.keys;
   const knownHosts: KnownHostSnapshot[] = Object.values(state.knownHosts);
 
-  const monitoring: MonitoringState = {
-    active: false,
-    paused: false,
-    intervalSeconds: state.settings.monitoring.intervalSeconds,
-    serversMonitored: 0,
-  };
+  const monitoring: MonitoringState = ctx.metricsService
+    ? ctx.metricsService.getMonitoringState()
+    : {
+        active: false,
+        paused: false,
+        intervalSeconds: state.settings.monitoring.intervalSeconds,
+        serversMonitored: 0,
+      };
 
   return {
     version: ctx.version,

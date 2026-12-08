@@ -371,3 +371,19 @@ export type GroupUpdateInput = z.infer<typeof groupUpdateSchema>;
 export type KeyInstallInput = z.infer<typeof keyInstallSchema>;
 export type HostKeyAcceptInput = z.infer<typeof hostKeyAcceptSchema>;
 export type HostKeyRemoveInput = z.infer<typeof hostKeyRemoveSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Metrics IPC payloads                                                        */
+/* -------------------------------------------------------------------------- */
+
+export const metricsHistorySchema = z.object({ serverId: idSchema });
+
+export const metricsRefreshSchema = z.object({
+  serverId: idSchema.optional(),
+});
+
+export const metricsSetPausedSchema = z.object({ paused: z.boolean() });
+
+export type MetricsHistoryInput = z.infer<typeof metricsHistorySchema>;
+export type MetricsRefreshInput = z.infer<typeof metricsRefreshSchema>;
+export type MetricsSetPausedInput = z.infer<typeof metricsSetPausedSchema>;

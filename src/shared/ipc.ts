@@ -15,7 +15,9 @@ import type {
   KeyMeta,
   KnownHostSnapshot,
   LogEntry,
+  MetricHistoryPoint,
   MonitoringState,
+  ServerRuntimeSnapshot,
   ServerSnapshot,
   ServerTestResult,
   Settings,
@@ -58,6 +60,10 @@ export const IPC = {
   hostKeysList: "hostKeys:list",
   hostKeysAccept: "hostKeys:accept",
   hostKeysRemove: "hostKeys:remove",
+  metricsSnapshot: "metrics:snapshot",
+  metricsHistory: "metrics:history",
+  metricsRefresh: "metrics:refresh",
+  metricsSetPaused: "metrics:setPaused",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -130,7 +136,12 @@ export type MeridianEvent =
   | { type: "servers:changed"; servers: ServerSnapshot[] }
   | { type: "groups:changed"; groups: Group[] }
   | { type: "keys:changed"; keys: KeyMeta[] }
-  | { type: "hostkeys:changed"; knownHosts: KnownHostSnapshot[] };
+  | { type: "hostkeys:changed"; knownHosts: KnownHostSnapshot[] }
+  | {
+      type: "metrics:update";
+      runtime: ServerRuntimeSnapshot;
+      point: MetricHistoryPoint | null;
+    };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -222,13 +233,21 @@ export interface MeridianApi {
     accept(hostKey: HostKeyInfo, replace?: boolean): Promise<KnownHostSnapshot>;
     remove(host: string, port: number, keyType: string): Promise<{ removed: boolean }>;
   };
+  readonly metrics: {
+    snapshot(): Promise<ServerRuntimeSnapshot[]>;
+    history(serverId: string): Promise<MetricHistoryPoint[]>;
+    refresh(serverId?: string): Promise<void>;
+    setPaused(paused: boolean): Promise<MonitoringState>;
+  };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }
 
 export type {
   FilePurpose,
   LogEntry,
+  MetricHistoryPoint,
   MonitoringState,
+  ServerRuntimeSnapshot,
   Settings,
   ToastPayload,
   WindowAction,

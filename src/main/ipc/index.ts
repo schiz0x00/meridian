@@ -23,6 +23,8 @@ import { registerTestIpc } from "./test";
 import { ConnectionManager } from "../ssh/connection-manager";
 import { InventoryService } from "../services/inventory";
 import { KeyService } from "../services/keys";
+import { MetricsService } from "../metrics/service";
+import { registerMetricsIpc } from "./metrics";
 
 export interface IpcContext {
   store: JsonStore<PersistedState>;
@@ -31,16 +33,29 @@ export interface IpcContext {
   paths: AppPaths;
   version: string;
   connectionManager?: ConnectionManager;
+  metricsService?: MetricsService;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
 export const registeredConnectionManagers: ConnectionManager[] = [];
+
+/** Metrics services created by registerAllIpc; shut down on app quit. */
+export const registeredMetricsServices: MetricsService[] = [];
+
+/** Shut down every registered metrics service (timers cleared, work awaited). */
+export async function shutdownAllMetricsServices(): Promise<void> {
+  const services = [...registeredMetricsServices];
+  registeredMetricsServices.length = 0;
+  await Promise.all(services.map((s) => s.shutdown().catch(() => undefined)));
+}
 
 /**
  * Shut down every registered connection manager (app quit path).
  * Managers are de-registered and reject further acquires.
  */
 export async function closeAllConnections(): Promise<void> {
+  // Metrics first: its in-flight collections use pooled connections.
+  await shutdownAllMetricsServices();
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -158,14 +173,9 @@ export function broadcast(event: MeridianEvent): void {
 }
 
 export function registerAllIpc(ctx: IpcContext): void {
-  registerAppIpc(ctx);
-  registerSettingsIpc(ctx);
-  registerLogsIpc(ctx);
-  registerBackupIpc(ctx);
-  registerShellIpc(ctx);
-  registerTestIpc(ctx);
-
-  // One shared connection pool + inventory/key services for the whole app.
+  // One shared connection pool + inventory/key/metrics services for the
+  // whole app. Created before the app handlers so bootstrap can read the
+  // live monitoring state from the metrics service.
   const connectionManager =
     ctx.connectionManager ??
     new ConnectionManager({
@@ -187,12 +197,30 @@ export function registerAllIpc(ctx: IpcContext): void {
     emit: broadcast,
     connectionManager,
   });
+  const metrics =
+    ctx.metricsService ??
+    new MetricsService({
+      store: ctx.store,
+      connectionManager,
+      logger: ctx.logger,
+      emit: broadcast,
+    });
+  ctx.metricsService = metrics;
+
+  registerAppIpc(ctx);
+  registerSettingsIpc(ctx);
+  registerLogsIpc(ctx);
+  registerBackupIpc(ctx);
+  registerShellIpc(ctx);
+  registerTestIpc(ctx);
 
   registerServersIpc(ctx, inventory);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);
   registerHostKeysIpc(ctx);
+  registerMetricsIpc(ctx, metrics);
 
-  // Register connection manager shutdown on app quit handled by caller.
+  // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
+  registeredMetricsServices.push(metrics);
 }

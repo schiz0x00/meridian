@@ -118,6 +118,13 @@ const api: MeridianApi = {
     remove: (host: string, port: number, keyType: string) =>
       invoke(IPC.hostKeysRemove, { host, port, keyType }),
   },
+  metrics: {
+    snapshot: () => invoke(IPC.metricsSnapshot, undefined),
+    history: (serverId: string) => invoke(IPC.metricsHistory, { serverId }),
+    refresh: (serverId?: string) =>
+      invoke(IPC.metricsRefresh, serverId === undefined ? {} : { serverId }),
+    setPaused: (paused: boolean) => invoke(IPC.metricsSetPaused, { paused }),
+  },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {
       if (isMeridianEvent(payload)) listener(payload);
