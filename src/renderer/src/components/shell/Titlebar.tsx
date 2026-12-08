@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { relativeTime } from "@shared/format";
 import {
   Bell,
   Command,
@@ -12,10 +13,19 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../../api/client";
+import {
+  isActiveAlert,
+  severityLabel,
+  severityTone,
+  sortAlerts,
+} from "../../lib/alerts";
+import { useAlertsStore } from "../../state/alerts";
 import { useAppStore } from "../../state/app";
 import { useUiStore } from "../../state/ui";
 import { nextThemeMode } from "../../lib/theme";
 import { routeTitle } from "../../lib/router";
+import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Kbd } from "../ui/Kbd";
 import { Tooltip } from "../ui/Tooltip";
@@ -103,6 +113,7 @@ const THEME_LABEL: Record<ThemeMode, string> = {
 
 export function Titlebar() {
   const route = useUiStore((s) => s.route);
+  const navigate = useUiStore((s) => s.navigate);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const openPalette = useUiStore((s) => s.openPalette);
@@ -124,6 +135,62 @@ export function Titlebar() {
     : monitoringPaused
       ? "Monitoring paused"
       : "Monitoring on";
+
+  const activeAlertCount = useAlertsStore((s) => s.activeCount);
+  const alerts = useAlertsStore((s) => s.alerts);
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement | null>(null);
+  const bellButtonRef = useRef<HTMLButtonElement | null>(null);
+  const newestActiveAlerts = useMemo(
+    () => sortAlerts(alerts.filter(isActiveAlert)).slice(0, 5),
+    [alerts],
+  );
+
+  useEffect(() => {
+    if (!bellOpen) return;
+    const onDown = (event: MouseEvent): void => {
+      if (!bellRef.current?.contains(event.target as Node)) setBellOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        setBellOpen(false);
+        // Deferred: closing swaps the Tooltip wrapper back in, remounting
+        // the button, so focus after the re-render.
+        window.setTimeout(() => bellButtonRef.current?.focus(), 0);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [bellOpen]);
+
+  const bellLabel =
+    activeAlertCount > 0
+      ? `Notifications: ${activeAlertCount} active alert${activeAlertCount === 1 ? "" : "s"}`
+      : "Notifications: no active alerts";
+
+  const bellButton = (
+    <button
+      type="button"
+      ref={bellButtonRef}
+      className="icon-btn"
+      aria-label={bellLabel}
+      aria-haspopup="dialog"
+      aria-expanded={bellOpen}
+      data-testid="notifications-bell"
+      onClick={() => setBellOpen((o) => !o)}
+    >
+      <Bell size={15} aria-hidden="true" />
+      {activeAlertCount > 0 && (
+        <span className="bell-badge mono" data-testid="alerts-bell-badge">
+          {activeAlertCount > 99 ? "99+" : activeAlertCount}
+        </span>
+      )}
+    </button>
+  );
 
   return (
     <header className="titlebar app-drag" data-testid="titlebar">
@@ -179,18 +246,69 @@ export function Titlebar() {
           tooltipSide="bottom"
         />
 
-        <Tooltip content="No alerts yet" side="bottom">
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Notifications: no alerts yet"
-            disabled
-            data-testid="notifications-bell"
-          >
-            <Bell size={15} aria-hidden="true" />
-            <span className="icon-btn__badge mono">0</span>
-          </button>
-        </Tooltip>
+        <div className="bell-wrap" ref={bellRef}>
+          {/* No tooltip while the popover is open — it would overlap it. */}
+          {bellOpen ? (
+            bellButton
+          ) : (
+            <Tooltip
+              content={
+                activeAlertCount > 0
+                  ? `${activeAlertCount} active alert${activeAlertCount === 1 ? "" : "s"}`
+                  : "No active alerts"
+              }
+              side="bottom"
+            >
+              {bellButton}
+            </Tooltip>
+          )}
+          {bellOpen && (
+            <div
+              className="bell-popover"
+              role="dialog"
+              aria-label="Active alerts"
+              data-testid="alerts-popover"
+            >
+              <span className="bell-popover__title">
+                {activeAlertCount > 0
+                  ? `${activeAlertCount} active alert${activeAlertCount === 1 ? "" : "s"}`
+                  : "Active alerts"}
+              </span>
+              {newestActiveAlerts.length === 0 ? (
+                <p className="bell-popover__empty">No active alerts.</p>
+              ) : (
+                <ul className="bell-popover__list">
+                  {newestActiveAlerts.map((alert) => (
+                    <li
+                      key={alert.id}
+                      className="bell-popover__item"
+                      data-testid={`bell-alert-${alert.id}`}
+                    >
+                      <span>{alert.message}</span>
+                      <span className="bell-popover__meta">
+                        <Badge tone={severityTone(alert.severity)}>
+                          {severityLabel(alert.severity)}
+                        </Badge>
+                        <span>{relativeTime(alert.startedAt)}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="alerts-popover-view-all"
+                onClick={() => {
+                  setBellOpen(false);
+                  navigate({ name: "alerts" });
+                }}
+              >
+                View all alerts
+              </Button>
+            </div>
+          )}
+        </div>
 
         <IconButton
           label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}

@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, Lock, Unlock } from "lucide-react";
+import { useAlertsStore } from "../../state/alerts";
 import { useAppStore } from "../../state/app";
 import { useUiStore } from "../../state/ui";
 import { APP_NAME, APP_TAGLINE } from "@shared/constants";
@@ -11,6 +12,8 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   const route = useUiStore((s) => s.route);
   const navigate = useUiStore((s) => s.navigate);
   const active = item.match(route);
+  const activeAlertCount = useAlertsStore((s) => s.activeCount);
+  const showAlertBadge = item.id === "alerts" && activeAlertCount > 0;
 
   const link = (
     <button
@@ -25,6 +28,12 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
         {item.icon}
       </span>
       {!collapsed && <span className="nav-item__label">{item.label}</span>}
+      {showAlertBadge && (
+        <span className="nav-alert-badge mono" data-testid="nav-alerts-badge">
+          {activeAlertCount > 99 ? "99+" : activeAlertCount}
+          <span className="sr-only"> active alerts</span>
+        </span>
+      )}
       {!collapsed && item.shortcut && (
         <span className="nav-item__hint">{item.shortcut}</span>
       )}

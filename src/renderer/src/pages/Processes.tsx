@@ -87,7 +87,7 @@ export function Processes({ serverId }: { serverId?: string }) {
                 <RuntimeErrorActions runtime={runtime} testIdPrefix="processes" />
               </div>
             ) : sample ? (
-              <ProcessTable processes={sample.processes} />
+              <ProcessTable processes={sample.processes} serverId={selected} />
             ) : (
               <div data-testid="processes-waiting">
                 <Skeleton lines={5} />

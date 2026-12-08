@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AlertRule,
   BootstrapSnapshot,
   Group,
   KeyMeta,
@@ -25,6 +26,7 @@ interface AppState {
   applyGroups: (groups: Group[]) => void;
   applyKeys: (keys: KeyMeta[]) => void;
   applyKnownHosts: (knownHosts: KnownHostSnapshot[]) => void;
+  applyAlertRules: (rules: AlertRule[]) => void;
   setSnapshot: (snapshot: BootstrapSnapshot) => void;
 }
 
@@ -122,6 +124,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyKnownHosts(knownHosts: KnownHostSnapshot[]) {
     const current = get().snapshot;
     if (current) set({ snapshot: { ...current, knownHosts } });
+  },
+
+  applyAlertRules(rules: AlertRule[]) {
+    const current = get().snapshot;
+    if (current) set({ snapshot: { ...current, alertRules: rules } });
   },
 
   setSnapshot(snapshot: BootstrapSnapshot) {

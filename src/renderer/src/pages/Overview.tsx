@@ -35,6 +35,8 @@ import { AreaChart } from "../components/ui/AreaChart";
 import { RingGauge } from "../components/ui/RingGauge";
 import { Sparkline } from "../components/ui/Sparkline";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
+import { isActiveAlert, severityLabel, severityTone, sortAlerts } from "../lib/alerts";
+import { useAlertsStore } from "../state/alerts";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
 import { useMetricsStore } from "../state/metrics";
@@ -82,6 +84,11 @@ export function Overview() {
   const groups = useMemo(() => snapshot?.groups ?? [], [snapshot?.groups]);
   const monitoring = uiMonitoring ?? snapshot?.monitoring ?? null;
   const alertRules = snapshot?.alertRules ?? [];
+  const alerts = useAlertsStore((s) => s.alerts);
+  const topActiveAlerts = useMemo(
+    () => sortAlerts(alerts.filter(isActiveAlert)).slice(0, 5),
+    [alerts],
+  );
 
   // Lazily load history for every server (kept in sync afterwards by events).
   useEffect(() => {
@@ -492,18 +499,52 @@ export function Overview() {
             <aside className="right-rail" aria-label="Fleet insights">
               <Card>
                 <CardHeader eyebrow="Alerts" title="Active alerts" />
-                <EmptyState
-                  compact
-                  icon={<Bell size={20} />}
-                  title="No active alerts"
-                  body="Alerts appear here when a rule fires."
-                />
-                {alertRules.length > 0 && (
-                  <p className="muted small">
-                    {alertRules.length} rule{alertRules.length === 1 ? "" : "s"}{" "}
-                    configured · none firing
-                  </p>
-                )}
+                <div data-testid="overview-alerts-card">
+                  {topActiveAlerts.length > 0 ? (
+                    <>
+                      <ul className="overview-alerts-list">
+                        {topActiveAlerts.map((alert) => (
+                          <li
+                            key={alert.id}
+                            className="overview-alert-row"
+                            data-testid={`overview-alert-row-${alert.id}`}
+                          >
+                            <span>{alert.message}</span>
+                            <span className="overview-alert-row__meta">
+                              <Badge tone={severityTone(alert.severity)}>
+                                {severityLabel(alert.severity)}
+                              </Badge>
+                              <span>{relativeTime(alert.startedAt)}</span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="overview-alerts-link"
+                        onClick={() => navigate({ name: "alerts" })}
+                      >
+                        View all alerts
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <EmptyState
+                        compact
+                        icon={<Bell size={20} />}
+                        title="No active alerts"
+                        body="Alerts appear here when a rule fires."
+                      />
+                      {alertRules.length > 0 && (
+                        <p className="muted small">
+                          {alertRules.length} rule{alertRules.length === 1 ? "" : "s"}{" "}
+                          configured · none firing
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
               </Card>
               <Card>
                 <CardHeader eyebrow="Automation" title="Recent script runs" />
@@ -580,6 +621,9 @@ function ServerCard({
   const health = runtime?.health.state ?? "offline";
   const isError = runtime?.status === "error" || health === "error";
   const needsReview = isHostKeyOrAuthError(runtime?.lastError?.code);
+  const serverAlertCount = useAlertsStore(
+    (s) => s.alerts.filter((a) => a.serverId === server.id && isActiveAlert(a)).length,
+  );
 
   return (
     <Card interactive className="server-card" data-testid={`server-card-${server.id}`}>
@@ -595,6 +639,15 @@ function ServerCard({
         <CopyButton text={sshCommand(server)} ariaLabel="Copy SSH command" toast />
       </div>
       <div className="server-card__host mono muted">{hostPort(server)}</div>
+      {serverAlertCount > 0 && (
+        <span
+          className="server-alert-indicator"
+          data-testid={`card-alerts-${server.id}`}
+        >
+          <Bell size={12} aria-hidden="true" />
+          {serverAlertCount} active alert{serverAlertCount === 1 ? "" : "s"}
+        </span>
+      )}
       <div className="server-card__meta">
         <span className="muted small">@{server.username}</span>
         {names.map((n) => (

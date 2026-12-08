@@ -3,6 +3,7 @@ import { APP_NAME } from "@shared/constants";
 import { OrbitalMark } from "./components/ui/OrbitalMark";
 import { Button } from "./components/ui/Button";
 import { AppShell } from "./components/shell/AppShell";
+import { useAlertsStore } from "./state/alerts";
 import { useAppStore } from "./state/app";
 import { useMetricsStore } from "./state/metrics";
 import { useUiStore } from "./state/ui";
@@ -35,6 +36,11 @@ export function App() {
 
   // One event subscription.
   useEffect(() => subscribeEvents(), []);
+
+  // Load alert rules/history at start; kept live by events afterwards.
+  useEffect(() => {
+    void useAlertsStore.getState().load();
+  }, []);
 
   // Load live metrics at start and whenever the server list changes.
   const serverIdsKey = snapshot?.servers.map((s) => s.id).join(",") ?? "";

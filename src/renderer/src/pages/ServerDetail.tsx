@@ -37,6 +37,8 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
 import { ProcessTable } from "../components/ProcessTable";
 import { NotFound } from "./NotFound";
+import { isActiveAlert } from "../lib/alerts";
+import { useAlertsStore } from "../state/alerts";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
 import { useMetricsStore } from "../state/metrics";
@@ -81,6 +83,9 @@ export function ServerDetail({ id }: { id: string }) {
   const refreshing = useMetricsStore((s) => s.refreshingById[id]);
   const [tab, setTab] = useState("overview");
   const [range, setRange] = useState<HistoryRange>("all");
+  const serverAlertCount = useAlertsStore(
+    (s) => s.alerts.filter((a) => a.serverId === id && isActiveAlert(a)).length,
+  );
 
   useEffect(() => {
     void ensureHistory(id);
@@ -121,6 +126,14 @@ export function ServerDetail({ id }: { id: string }) {
       )}
       {runtime && (
         <span className="muted"> · updated {relativeTime(runtime.updatedAt)}</span>
+      )}
+      {serverAlertCount > 0 && (
+        <span className="detail-alert-indicator" data-testid="detail-server-alerts">
+          {" · "}
+          <Badge tone="red">
+            {serverAlertCount} active alert{serverAlertCount === 1 ? "" : "s"}
+          </Badge>
+        </span>
       )}
     </span>
   );
@@ -308,7 +321,9 @@ export function ServerDetail({ id }: { id: string }) {
                   {tab === "performance" && <PerformanceTab sample={sample} />}
                   {tab === "disks" && <DisksTab sample={sample} />}
                   {tab === "network" && <NetworkTab sample={sample} />}
-                  {tab === "processes" && <ProcessTable processes={sample.processes} />}
+                  {tab === "processes" && (
+                    <ProcessTable processes={sample.processes} serverId={server.id} />
+                  )}
                 </TabPanel>
               </div>
             </Card>

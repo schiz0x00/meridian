@@ -1,0 +1,390 @@
+/* Alerts page, bell popover, sidebar/per-server indicators, process menu.
+   Page/component-specific styles for the T3d alerts UI. Uses design tokens
+   only; no hard-coded colours. */
+
+.alerts-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.alerts-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.alerts-toolbar__spacer {
+  flex: 1;
+}
+
+.alerts-rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.alerts-empty-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.alert-cell {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.alert-cell__message {
+  color: var(--text);
+}
+
+.alert-cell__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.alert-cell__server-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.alert-cell__server-link:hover {
+  text-decoration: underline;
+}
+
+.alert-cell__server-link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.alert-row--active td:first-child {
+  box-shadow: inset 2px 0 0 var(--red);
+}
+
+.alert-rule-actions {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.alert-rule-note {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  padding: var(--space-3);
+  font-size: var(--text-small);
+}
+
+/* ---- Titlebar bell ---- */
+
+.bell-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.bell-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 15px;
+  padding: 1px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--red);
+  color: var(--bg);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+}
+
+.bell-popover {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 120;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.bell-popover__title {
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bell-popover__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.bell-popover__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-small);
+}
+
+.bell-popover__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+
+.bell-popover__empty {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+/* ---- Sidebar alerts count ---- */
+
+.nav-alert-badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--red);
+  color: var(--bg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.sidebar--collapsed .nav-alert-badge {
+  margin-left: 0;
+}
+
+/* ---- Overview / server indicators ---- */
+
+.overview-alerts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.overview-alert-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--red);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-small);
+}
+
+.overview-alert-row__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+
+.server-alert-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--red);
+  padding: 2px var(--space-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.detail-alert-indicator {
+  display: inline-flex;
+}
+
+/* ---- Process row action menu ---- */
+
+.process-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.process-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-1));
+  z-index: 110;
+  min-width: 180px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+}
+
+.process-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-small);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.process-menu__item:hover,
+.process-menu__item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.process-menu__item--danger {
+  color: var(--red);
+}
+
+.process-menu__signal {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.process-row-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+/* ---- Alert value: keep "91% ≥ 90%" on one line at narrow widths ---- */
+
+.alert-value {
+  white-space: nowrap;
+}
+
+.alert-cell {
+  min-width: 0;
+}
+
+/* ---- Process table fit ----
+   The table must fit its card at every width: fixed layout with explicit
+   column widths, Command takes the remainder (ellipsis, full text in the
+   span's title), numeric cells never wrap, Actions is a narrow fixed
+   column that stays visible. The root block must also be allowed to
+   shrink inside the flex-centred feature-panel card, otherwise its
+   max-content width blows the card out over the server panel. */
+
+.process-table-block {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.feature-panel > .process-table-block {
+  flex: 1 1 auto;
+}
+
+.process-table-block .toolbar__search {
+  max-width: 100%;
+}
+
+.process-table.data-table-wrap {
+  overflow-x: visible;
+  max-width: 100%;
+}
+
+.process-table .data-table {
+  table-layout: fixed;
+}
+
+.process-table .data-table thead th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Cells stay overflow:visible so the row action menu is never clipped;
+   long text truncates inside its own span instead. */
+.process-table .data-table td {
+  white-space: nowrap;
+}
+
+.process-cell-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.process-table .data-table__num {
+  white-space: nowrap;
+}
+
+.process-table .process-command {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.process-table .process-menu-wrap {
+  overflow: visible;
+}
+
+/* At 1200px the sidebar is still expanded, making the processes card
+   narrower than at 1000px (collapsed rail): drop the secondary
+   Threads/State columns from the process table below 1440px so the
+   fixed columns plus Command always fit. */
+@media (max-width: 1439px) {
+  .process-table .data-table__secondary {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bell-popover,
+  .process-menu {
+    transition: none;
+  }
+}

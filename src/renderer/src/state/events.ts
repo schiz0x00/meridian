@@ -1,6 +1,8 @@
 import type { MeridianEvent, ToastPayload } from "@shared/ipc";
 import { api } from "../api/client";
+import { severityRank } from "../lib/alerts";
 import { applyDocumentSettings } from "../lib/theme";
+import { useAlertsStore } from "./alerts";
 import { useAppStore } from "./app";
 import { useMetricsStore } from "./metrics";
 import { useFilesStore } from "./files";
@@ -9,6 +11,23 @@ import { useUiStore } from "./ui";
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
   return kind;
 }
+
+type AlertToastKind = "info" | "warning" | "error";
+
+/** Toast style per alert severity: critical → error, warning → warning, info → info. */
+function severityToastKind(severity: string): AlertToastKind {
+  switch (severity) {
+    case "critical":
+      return "error";
+    case "warning":
+      return "warning";
+    default:
+      return "info";
+  }
+}
+
+/** Above this many simultaneous new alerts, show one summary toast instead. */
+const ALERT_TOAST_BURST_LIMIT = 3;
 
 /**
  * Subscribe once to the main-process event stream.
@@ -69,6 +88,36 @@ export function subscribeEvents(): () => void {
       }
       case "sftp:transfer": {
         useFilesStore.getState().applyTransfer(event.transfer);
+        break;
+      }
+      case "alerts:rules": {
+        useAlertsStore.getState().applyRules(event.rules);
+        useAppStore.getState().applyAlertRules(event.rules);
+        break;
+      }
+      case "alerts:changed": {
+        const fresh = useAlertsStore
+          .getState()
+          .applyAlertsChanged(event.alerts, event.activeCount);
+        if (fresh.length > ALERT_TOAST_BURST_LIMIT) {
+          // Burst: one summary toast styled by the worst severity in it.
+          const worst = fresh.reduce((a, b) =>
+            severityRank(b.severity) > severityRank(a.severity) ? b : a,
+          );
+          useUiStore.getState().pushToast({
+            kind: severityToastKind(worst.severity),
+            title: `${fresh.length} alerts fired`,
+            message: worst.message,
+          });
+          break;
+        }
+        for (const alert of fresh) {
+          useUiStore.getState().pushToast({
+            kind: severityToastKind(alert.severity),
+            title: "Alert fired",
+            message: alert.message,
+          });
+        }
         break;
       }
     }

@@ -1,4 +1,6 @@
 import type {
+  AlertEvent,
+  AlertRule,
   BootstrapSnapshot,
   SftpEntry,
   SftpListing,
@@ -13,6 +15,7 @@ import type {
   MonitoringState,
   MetricHistoryPoint,
   ServerRuntimeSnapshot,
+  ProcessSignal,
   ServerSnapshot,
   ServerTestResult,
   Settings,
@@ -27,6 +30,7 @@ import type {
   WindowActionResult,
 } from "@shared/ipc";
 import type {
+  AlertRuleInput,
   GroupInput,
   KeyGenerateInput,
   KeyImportInput,
@@ -340,6 +344,36 @@ export const api = {
     clearFinishedTransfers(): Promise<void> {
       return call(() => bridge().sftp.clearFinishedTransfers());
     },
+  },
+  signalProcess(
+    serverId: string,
+    pid: number,
+    signal: ProcessSignal,
+  ): Promise<{ delivered: true }> {
+    return call(() => bridge().metrics.signalProcess(serverId, pid, signal));
+  },
+
+  /* alerts */
+  listAlertRules(): Promise<AlertRule[]> {
+    return call(() => bridge().alerts.listRules());
+  },
+  createAlertRule(input: AlertRuleInput): Promise<AlertRule> {
+    return call(() => bridge().alerts.createRule(input));
+  },
+  updateAlertRule(id: string, input: AlertRuleInput): Promise<AlertRule> {
+    return call(() => bridge().alerts.updateRule(id, input));
+  },
+  deleteAlertRule(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().alerts.deleteRule(id));
+  },
+  listAlerts(): Promise<AlertEvent[]> {
+    return call(() => bridge().alerts.list());
+  },
+  acknowledgeAlert(id: string): Promise<AlertEvent> {
+    return call(() => bridge().alerts.acknowledge(id));
+  },
+  clearResolvedAlerts(): Promise<{ removed: number }> {
+    return call(() => bridge().alerts.clearResolved());
   },
 
   /* events */
