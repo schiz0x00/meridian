@@ -227,6 +227,29 @@ export interface GeneratedKeyPair {
 const KEYGEN_CIPHER = "aes256-ctr";
 const KEYGEN_ROUNDS = 16;
 
+export const KEYGEN_MAX_ATTEMPTS = 5;
+
+/**
+ * Generate a key pair and re-parse it, retrying when the output does not
+ * parse. ssh2's generator occasionally (measured: about 1 in 150 for
+ * passphrase-protected aes256-ctr keys) emits an encrypted key that its own
+ * parser rejects as malformed; a fresh generation succeeds.
+ */
+export function generateValidatedPair<P extends { private: string }, R>(
+  generate: () => P,
+  parse: (privateKey: string) => R,
+  maxAttempts = KEYGEN_MAX_ATTEMPTS,
+): { pair: P; reparsed: R } {
+  for (let attempt = 1; ; attempt += 1) {
+    const pair = generate();
+    try {
+      return { pair, reparsed: parse(pair.private) };
+    } catch (error) {
+      if (attempt >= maxAttempts) throw error;
+    }
+  }
+}
+
 /** Generate an SSH key pair in-process (no external `ssh-keygen`). */
 export function generateKeyPair(
   algorithm: KeyAlgorithm,
@@ -251,15 +274,20 @@ export function generateKeyPair(
     opts.rounds = KEYGEN_ROUNDS;
   }
 
-  let pair: { private: string; public: string };
-  try {
-    pair = utils.generateKeyPairSync(type as "ed25519" | "rsa", opts as never);
-  } catch (error) {
-    throw new MeridianError("INTERNAL", `Key generation failed: ${safeMessage(error)}`);
-  }
-
   // Re-parse to obtain normalized public material + fingerprint; validates output.
-  const reparsed = parsePrivateKey(pair.private, passphrase);
+  const { pair, reparsed } = generateValidatedPair(
+    () => {
+      try {
+        return utils.generateKeyPairSync(type as "ed25519" | "rsa", opts as never);
+      } catch (error) {
+        throw new MeridianError(
+          "INTERNAL",
+          `Key generation failed: ${safeMessage(error)}`,
+        );
+      }
+    },
+    (privateKey) => parsePrivateKey(privateKey, passphrase),
+  );
   const publicLine = cleanComment
     ? `${reparsed.publicKey} ${cleanComment}`.trimEnd()
     : reparsed.publicKey;

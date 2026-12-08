@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { utils } from "ssh2";
 import {
+  KEYGEN_MAX_ATTEMPTS,
+  generateValidatedPair,
   fingerprintOfBlob,
   generateKeyPair,
   keyTypeOfBlob,
@@ -181,5 +183,47 @@ describe("generateKeyPair", () => {
     const pair = generateKeyPair("ed25519", "x", "pw");
     const parsed = parsePrivateKey(pair.privateKey, "pw");
     expect(parsed.fingerprint).toBe(pair.fingerprint);
+  });
+});
+
+describe("generateValidatedPair", () => {
+  it("retries when the generated key does not parse", () => {
+    let generated = 0;
+    const result = generateValidatedPair(
+      () => ({ private: `key-${++generated}` }),
+      (privateKey) => {
+        if (privateKey !== "key-3") throw new MeridianError("VALIDATION", "Malformed");
+        return privateKey.toUpperCase();
+      },
+    );
+    expect(generated).toBe(3);
+    expect(result).toEqual({ pair: { private: "key-3" }, reparsed: "KEY-3" });
+  });
+
+  it("gives up after the attempt limit with the parse error", () => {
+    let generated = 0;
+    expect(() =>
+      generateValidatedPair(
+        () => ({ private: `key-${++generated}` }),
+        () => {
+          throw new MeridianError("VALIDATION", "Malformed");
+        },
+      ),
+    ).toThrow("Malformed");
+    expect(generated).toBe(KEYGEN_MAX_ATTEMPTS);
+  });
+
+  it("does not retry generator failures", () => {
+    let generated = 0;
+    expect(() =>
+      generateValidatedPair(
+        () => {
+          generated += 1;
+          throw new MeridianError("INTERNAL", "Key generation failed");
+        },
+        () => "unused",
+      ),
+    ).toThrow("Key generation failed");
+    expect(generated).toBe(1);
   });
 });
