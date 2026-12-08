@@ -3,6 +3,10 @@ export const APP_TAGLINE = "Server operations console";
 
 export const EVENT_CHANNEL = "meridian:event";
 
+/* Terminal (T4a): raw output bytes travel on a dedicated channel, not the
+ * JSON event channel. Payload is `(sessionId: string, data: Uint8Array)`. */
+export const TERMINAL_DATA_CHANNEL = "meridian:terminal-data";
+
 export const MAX_LOG_ENTRIES = 500;
 export const LOG_ROTATE_BYTES = 2 * 1024 * 1024;
 export const LOG_FILE_NAME = "app.log";

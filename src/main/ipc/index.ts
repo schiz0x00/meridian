@@ -19,6 +19,7 @@ import { registerLogsIpc } from "./logs";
 import { registerServersIpc } from "./servers";
 import { registerSettingsIpc } from "./settings";
 import { registerShellIpc } from "./shell";
+import { registerTerminalIpc, shutdownRegisteredTerminals } from "./terminal";
 import { registerTestIpc } from "./test";
 import { ConnectionManager } from "../ssh/connection-manager";
 import { InventoryService } from "../services/inventory";
@@ -56,6 +57,9 @@ export async function shutdownAllMetricsServices(): Promise<void> {
 export async function closeAllConnections(): Promise<void> {
   // Metrics first: its in-flight collections use pooled connections.
   await shutdownAllMetricsServices();
+  // Then terminal sessions: they hold connection references and must
+  // release them (and stop their timers) before connections close.
+  await shutdownRegisteredTerminals();
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -219,6 +223,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   registerKeysIpc(ctx, keys);
   registerHostKeysIpc(ctx);
   registerMetricsIpc(ctx, metrics);
+  registerTerminalIpc(ctx, connectionManager);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);

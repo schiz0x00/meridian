@@ -21,6 +21,7 @@ import type {
   ServerSnapshot,
   ServerTestResult,
   Settings,
+  TerminalSession,
   ToastPayload,
 } from "./types";
 
@@ -64,6 +65,13 @@ export const IPC = {
   metricsHistory: "metrics:history",
   metricsRefresh: "metrics:refresh",
   metricsSetPaused: "metrics:setPaused",
+  /* Terminal (T4a) */
+  terminalOpen: "terminal:open",
+  terminalWrite: "terminal:write",
+  terminalResize: "terminal:resize",
+  terminalClose: "terminal:close",
+  terminalList: "terminal:list",
+  terminalAck: "terminal:ack",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -141,6 +149,15 @@ export type MeridianEvent =
       type: "metrics:update";
       runtime: ServerRuntimeSnapshot;
       point: MetricHistoryPoint | null;
+    }
+  /* Terminal (T4a) */
+  | { type: "terminal:sessions"; sessions: TerminalSession[] }
+  | {
+      type: "terminal:exit";
+      sessionId: string;
+      reason: "closed" | "disconnected" | "error";
+      exitCode?: number;
+      message?: string;
     };
 
 /* -------------------------------------------------------------------------- */
@@ -239,6 +256,26 @@ export interface MeridianApi {
     refresh(serverId?: string): Promise<void>;
     setPaused(paused: boolean): Promise<MonitoringState>;
   };
+  /* Terminal (T4a) */
+  readonly terminal: {
+    open(input: {
+      serverId: string;
+      cols: number;
+      rows: number;
+    }): Promise<TerminalSession>;
+    write(sessionId: string, data: string): Promise<void>;
+    resize(sessionId: string, cols: number, rows: number): Promise<void>;
+    close(sessionId: string): Promise<void>;
+    list(): Promise<TerminalSession[]>;
+    /**
+     * Flow control: report `bytes` of output the renderer has processed.
+     * Acks for unknown/ended sessions resolve silently; over-acking clamps
+     * to zero outstanding. A UI that never acks stalls after ~2 MiB.
+     */
+    ack(sessionId: string, bytes: number): Promise<void>;
+    /** Raw output bytes for every session owned by this window. */
+    onData(listener: (sessionId: string, data: Uint8Array) => void): () => void;
+  };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }
 
@@ -249,6 +286,7 @@ export type {
   MonitoringState,
   ServerRuntimeSnapshot,
   Settings,
+  TerminalSession,
   ToastPayload,
   WindowAction,
 };

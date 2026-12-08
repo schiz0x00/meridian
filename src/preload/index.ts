@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { IpcRendererEvent } from "electron";
-import { EVENT_CHANNEL } from "../shared/constants";
+import { EVENT_CHANNEL, TERMINAL_DATA_CHANNEL } from "../shared/constants";
 import { IPC, MeridianError } from "../shared/ipc";
 import type { IpcResult, MeridianApi, MeridianEvent } from "../shared/ipc";
 import type { WindowAction } from "../shared/ipc";
@@ -10,6 +10,7 @@ import type {
   KeyGenerateInput,
   KeyImportInput,
   ServerInput,
+  TerminalOpenInput,
 } from "../shared/schemas";
 import type { FilePurpose } from "../shared/ipc";
 import type { HostKeyInfo } from "../shared/types";
@@ -37,6 +38,21 @@ async function invoke<T>(channel: string, payload: unknown): Promise<T> {
     serialized.details,
   );
   throw new Error(`${typed.code}: ${typed.message}`);
+}
+
+/** Convert an IPC terminal-data payload to a fresh Uint8Array, or null. */
+function toUint8Array(payload: unknown): Uint8Array | null {
+  if (payload instanceof Uint8Array) return Uint8Array.from(payload);
+  if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
+  if (ArrayBuffer.isView(payload)) {
+    return Uint8Array.from(
+      new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength),
+    );
+  }
+  if (Array.isArray(payload) && payload.every((v) => typeof v === "number")) {
+    return Uint8Array.from(payload as number[]);
+  }
+  return null;
 }
 
 function isMeridianEvent(payload: unknown): payload is MeridianEvent {
@@ -124,6 +140,33 @@ const api: MeridianApi = {
     refresh: (serverId?: string) =>
       invoke(IPC.metricsRefresh, serverId === undefined ? {} : { serverId }),
     setPaused: (paused: boolean) => invoke(IPC.metricsSetPaused, { paused }),
+  },
+  /* Terminal (T4a) */
+  terminal: {
+    open: (input: TerminalOpenInput) => invoke(IPC.terminalOpen, input),
+    write: (sessionId: string, data: string) =>
+      invoke(IPC.terminalWrite, { sessionId, data }),
+    resize: (sessionId: string, cols: number, rows: number) =>
+      invoke(IPC.terminalResize, { sessionId, cols, rows }),
+    close: (sessionId: string) => invoke(IPC.terminalClose, { sessionId }),
+    list: () => invoke(IPC.terminalList, undefined),
+    ack: (sessionId: string, bytes: number) =>
+      invoke(IPC.terminalAck, { sessionId, bytes }),
+    onData: (listener: (sessionId: string, data: Uint8Array) => void): (() => void) => {
+      const handler = (
+        _event: IpcRendererEvent,
+        sessionId: unknown,
+        data: unknown,
+      ): void => {
+        if (typeof sessionId !== "string") return;
+        const bytes = toUint8Array(data);
+        if (bytes) listener(sessionId, bytes);
+      };
+      ipcRenderer.on(TERMINAL_DATA_CHANNEL, handler);
+      return () => {
+        ipcRenderer.removeListener(TERMINAL_DATA_CHANNEL, handler);
+      };
+    },
   },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {

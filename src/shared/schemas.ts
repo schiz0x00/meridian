@@ -387,3 +387,48 @@ export const metricsSetPausedSchema = z.object({ paused: z.boolean() });
 export type MetricsHistoryInput = z.infer<typeof metricsHistorySchema>;
 export type MetricsRefreshInput = z.infer<typeof metricsRefreshSchema>;
 export type MetricsSetPausedInput = z.infer<typeof metricsSetPausedSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Terminal (T4a)                                                              */
+/* -------------------------------------------------------------------------- */
+
+export const terminalColsSchema = z.number().int().min(1).max(500);
+export const terminalRowsSchema = z.number().int().min(1).max(300);
+
+/** Write payload cap in characters (service also enforces the byte cap). */
+export const TERMINAL_MAX_WRITE_CHARS = 1_000_000;
+
+export const terminalOpenSchema = z.object({
+  serverId: idSchema,
+  cols: terminalColsSchema,
+  rows: terminalRowsSchema,
+});
+
+export const terminalWriteSchema = z.object({
+  sessionId: idSchema,
+  data: z.string().max(TERMINAL_MAX_WRITE_CHARS),
+});
+
+export const terminalResizeSchema = z.object({
+  sessionId: idSchema,
+  cols: terminalColsSchema,
+  rows: terminalRowsSchema,
+});
+
+export const terminalSessionIdSchema = z.object({
+  sessionId: idSchema,
+});
+
+/** Alias kept short for the close handler. */
+export const terminalCloseSchema = terminalSessionIdSchema;
+
+export const terminalAckSchema = z.object({
+  sessionId: idSchema,
+  bytes: z.number().int().min(1).max(16_000_000),
+});
+
+export type TerminalOpenInput = z.infer<typeof terminalOpenSchema>;
+export type TerminalWriteInput = z.infer<typeof terminalWriteSchema>;
+export type TerminalResizeInput = z.infer<typeof terminalResizeSchema>;
+export type TerminalSessionIdInput = z.infer<typeof terminalSessionIdSchema>;
+export type TerminalAckInput = z.infer<typeof terminalAckSchema>;
