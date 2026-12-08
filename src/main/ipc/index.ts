@@ -26,6 +26,8 @@ import { ConnectionManager } from "../ssh/connection-manager";
 import { SftpService } from "../sftp/service";
 import { ContainerService } from "../containers/service";
 import { registerContainersIpc } from "./containers";
+import { ScriptsService } from "../scripts/service";
+import { registerScriptsIpc } from "./scripts";
 import { InventoryService } from "../services/inventory";
 import { KeyService } from "../services/keys";
 import { MetricsService } from "../metrics/service";
@@ -50,6 +52,7 @@ export interface IpcContext {
   tunnelService?: TunnelService;
   wolService?: WolService;
   discoveryService?: DiscoveryService;
+  scriptsService?: ScriptsService;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -91,6 +94,9 @@ export const registeredTunnelServices: TunnelService[] = [];
 export const registeredWolServices: WolService[] = [];
 export const registeredDiscoveryServices: DiscoveryService[] = [];
 
+/** Scripts services created by registerAllIpc; shut down on app quit. */
+export const registeredScriptsServices: ScriptsService[] = [];
+
 /**
  * Shut down every registered connection manager (app quit path).
  * Managers are de-registered and reject further acquires.
@@ -121,6 +127,11 @@ export async function closeAllConnections(): Promise<void> {
   registeredDiscoveryServices.length = 0;
   await Promise.all(discoveryServices.map((s) => s.shutdown().catch(() => undefined)));
   registeredWolServices.length = 0;
+  // Then scripts: cancels running batches (killing remote process groups
+  // over second execs) and releases their references, before connections close.
+  const scriptsServices = [...registeredScriptsServices];
+  registeredScriptsServices.length = 0;
+  await Promise.all(scriptsServices.map((s) => s.shutdown().catch(() => undefined)));
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -145,6 +156,9 @@ export async function closeAllPooledConnections(): Promise<void> {
   await Promise.all(
     registeredTunnelServices.map((s) => s.stopAll().catch(() => undefined)),
   );
+  // Scripts batches keep running across a pooled close by design here:
+  // their streams end with an error when the connection drops. (Full
+  // shutdown via closeAllConnections cancels them properly.)
   await Promise.all(
     registeredConnectionManagers.map((m) => m.closeAll().catch(() => undefined)),
   );
@@ -348,6 +362,16 @@ export function registerAllIpc(ctx: IpcContext): void {
     new DiscoveryService({ store: ctx.store, logger: ctx.logger, emit: broadcast });
   ctx.discoveryService = discovery;
 
+  const scripts =
+    ctx.scriptsService ??
+    new ScriptsService({
+      store: ctx.store,
+      logger: ctx.logger,
+      emit: broadcast,
+      connectionManager,
+    });
+  ctx.scriptsService = scripts;
+
   registerServersIpc(ctx, inventory, alerts, tunnels);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);
@@ -361,6 +385,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   // autoStart tunnels come up after registration; failures become `error`
   // state in the service and never block app startup.
   void tunnels.startAutoStart().catch(() => undefined);
+  registerScriptsIpc(ctx, scripts);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
@@ -371,4 +396,5 @@ export function registerAllIpc(ctx: IpcContext): void {
   registeredTunnelServices.push(tunnels);
   registeredWolServices.push(wol);
   registeredDiscoveryServices.push(discovery);
+  registeredScriptsServices.push(scripts);
 }

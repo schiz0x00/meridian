@@ -225,6 +225,8 @@ export const backupDataSchema = z.object({
   keys: z.array(backupRecordSchema).max(5000).optional(),
   snippets: z.array(backupRecordSchema).max(5000).optional(),
   containerTemplates: z.array(backupRecordSchema).max(5000).optional(),
+  /* Scripts (T7a): additive optional history in backups. */
+  scriptBatches: z.array(backupRecordSchema).max(5000).optional(),
   tunnels: z.array(backupRecordSchema).max(5000).optional(),
   alertRules: z.array(backupRecordSchema).max(5000).optional(),
   proxyProfiles: z.array(backupRecordSchema).max(5000).optional(),
@@ -829,3 +831,50 @@ export type WolWakeInputPayload = z.infer<typeof wolWakeSchema>;
 export type WolWakeServerInput = z.infer<typeof wolWakeServerSchema>;
 export type DiscoveryScanInput = z.infer<typeof discoveryScanSchema>;
 export type DiscoveryCancelInput = z.infer<typeof discoveryCancelSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Scripts (T7a) IPC payloads                                                  */
+/* -------------------------------------------------------------------------- */
+
+export const SCRIPT_COMMAND_MAX_CHARS = 100_000;
+
+export const scriptCommandSchema = z
+  .string()
+  .min(1)
+  .max(SCRIPT_COMMAND_MAX_CHARS)
+  .refine((v) => !v.includes("\0"), {
+    message: "Command must not contain NUL",
+  });
+
+export const scriptsSaveSnippetSchema = z.object({
+  input: snippetSchema,
+  id: idSchema.optional(),
+});
+
+export const scriptsDeleteSnippetSchema = z.object({ id: idSchema });
+
+export const scriptsRunSchema = z
+  .object({
+    command: scriptCommandSchema.optional(),
+    snippetId: idSchema.optional(),
+    serverIds: z.array(idSchema).max(500),
+    groupIds: z.array(idSchema).max(500).optional(),
+    concurrency: z.number().int().min(1).max(16).optional(),
+    timeoutSeconds: z.number().int().min(1).max(86_400).optional(),
+  })
+  .refine((v) => (v.command === undefined) !== (v.snippetId === undefined), {
+    message: "Exactly one of command or snippetId must be provided",
+  });
+
+export const scriptsCancelSchema = z.object({
+  batchId: idSchema,
+  serverId: idSchema.optional(),
+});
+
+export const scriptsOutputSchema = z.object({ runId: idSchema });
+
+export const scriptsDeleteBatchSchema = z.object({ batchId: idSchema });
+
+export type ScriptsSaveSnippetInput = z.infer<typeof scriptsSaveSnippetSchema>;
+export type ScriptsRunInput = z.infer<typeof scriptsRunSchema>;
+export type ScriptsCancelInput = z.infer<typeof scriptsCancelSchema>;

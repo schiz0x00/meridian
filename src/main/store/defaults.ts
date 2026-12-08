@@ -60,6 +60,7 @@ export function createDefaultState(): PersistedState {
     knownHosts: {},
     settings: structuredClone(DEFAULT_SETTINGS),
     scriptRuns: [],
+    scriptBatches: [],
     assistant: {
       providers: [],
       conversations: [],

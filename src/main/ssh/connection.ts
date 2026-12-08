@@ -73,6 +73,12 @@ export interface ExecStreamHandle {
   /** Terminate the remote process; the close listener fires exactly once. */
   stop(): void;
   readonly closed: boolean;
+  /* Scripts (T7a, additive optional): stdin feeding for `sh -s` style runs.
+   * Optional so existing handle implementations/fakes remain compatible. */
+  /** Write to the remote process's stdin. Returns false when closed. */
+  write?(chunk: string | Buffer): boolean;
+  /** Half-close stdin (EOF) without closing the channel. */
+  end?(): void;
 }
 
 class ExecStreamHandleImpl implements ExecStreamHandle {
@@ -137,6 +143,25 @@ class ExecStreamHandleImpl implements ExecStreamHandle {
       return;
     }
     this.closeListeners.push(listener);
+  }
+
+  /* Scripts (T7a): stdin feeding. */
+  write(chunk: string | Buffer): boolean {
+    if (this.closed || !this.streamRef) return false;
+    try {
+      return this.streamRef.write(chunk);
+    } catch {
+      return false;
+    }
+  }
+
+  end(): void {
+    if (this.closed || !this.streamRef) return;
+    try {
+      this.streamRef.end();
+    } catch {
+      // best effort
+    }
   }
 
   stop(): void {

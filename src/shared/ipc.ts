@@ -9,6 +9,7 @@ import type {
   ServerInput,
   SettingsPatch,
   TunnelInput,
+  SnippetInput,
   WindowAction,
   WolWakeInputPayload,
 } from "./schemas";
@@ -38,7 +39,11 @@ import type {
   ProcessSignal,
   ServerRuntimeSnapshot,
   ServerSnapshot,
+  ScriptBatch,
+  ScriptOutputResult,
+  ScriptRunInput,
   ServerTestResult,
+  Snippet,
   Settings,
   DiscoveredHost,
   DiscoveryInterface,
@@ -156,6 +161,16 @@ export const IPC = {
   discoveryInterfaces: "discovery:interfaces",
   discoveryScan: "discovery:scan",
   discoveryCancel: "discovery:cancel",
+  /* Scripts (T7a) */
+  scriptsListSnippets: "scripts:listSnippets",
+  scriptsSaveSnippet: "scripts:saveSnippet",
+  scriptsDeleteSnippet: "scripts:deleteSnippet",
+  scriptsRun: "scripts:run",
+  scriptsCancel: "scripts:cancel",
+  scriptsBatches: "scripts:batches",
+  scriptsOutput: "scripts:output",
+  scriptsDeleteBatch: "scripts:deleteBatch",
+  scriptsClearHistory: "scripts:clearHistory",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -271,7 +286,11 @@ export type MeridianEvent =
       scanId: string;
       found: DiscoveredHost[];
       cancelled: boolean;
-    };
+    }
+  /* Scripts (T7a) */
+  | { type: "scripts:snippets"; snippets: Snippet[] }
+  | { type: "scripts:batch"; batch: ScriptBatch }
+  | { type: "scripts:output"; runId: string; batchId: string; chunk: string };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -490,6 +509,18 @@ export interface MeridianApi {
     interfaces(): Promise<DiscoveryInterface[]>;
     scan(input: DiscoveryScanInput): Promise<{ scanId: string }>;
     cancel(scanId: string): Promise<void>;
+  };
+  /* Scripts (T7a) */
+  readonly scripts: {
+    listSnippets(): Promise<Snippet[]>;
+    saveSnippet(input: SnippetInput, id?: string): Promise<Snippet>;
+    deleteSnippet(id: string): Promise<void>;
+    run(input: ScriptRunInput): Promise<ScriptBatch>;
+    cancel(batchId: string, serverId?: string): Promise<void>;
+    batches(): Promise<ScriptBatch[]>;
+    output(runId: string): Promise<ScriptOutputResult>;
+    deleteBatch(batchId: string): Promise<void>;
+    clearHistory(): Promise<{ removed: number }>;
   };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }

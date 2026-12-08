@@ -317,11 +317,83 @@ export interface ScriptRun {
   snippetId?: string;
   serverId: string;
   command: string;
-  status: "running" | "succeeded" | "failed" | "cancelled";
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   exitCode: number | null;
   startedAt: IsoTimestamp;
   finishedAt?: IsoTimestamp;
   output: string;
+  /* Scripts (T7a, additive optional fields). */
+  /** Owning batch id for runs created by the batch runner. */
+  batchId?: string;
+  /** Wall-clock duration once the run reached a terminal state. */
+  durationMs?: number;
+  /** Total bytes produced (before any capping), when known. */
+  outputBytes?: number;
+  /** True when the retained/stored output was capped (see service). */
+  truncated?: boolean;
+  /** Connection/auth/timeout failure detail (absent for plain non-zero exits). */
+  error?: { code: string; message: string };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Scripts (T7a)                                                               */
+/* -------------------------------------------------------------------------- */
+
+export type ScriptRunStatus =
+  "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+export type ScriptBatchStatus = "running" | "completed" | "cancelled";
+
+/**
+ * One server's run inside a batch, without retained output (use
+ * `scripts.output(runId)` for that). This is `ScriptRun` minus `output`
+ * plus batch bookkeeping; `status` additionally allows `"queued"`.
+ */
+export interface ScriptRunSummary {
+  id: string;
+  batchId: string;
+  snippetId?: string;
+  serverId: string;
+  command: string;
+  status: ScriptRunStatus;
+  exitCode: number | null;
+  startedAt: IsoTimestamp;
+  finishedAt?: IsoTimestamp;
+  durationMs?: number;
+  /** Total bytes produced by the run (before capping). */
+  outputBytes: number;
+  /** True when retained output was capped (head/tail kept with a marker). */
+  truncated: boolean;
+  error?: { code: string; message: string };
+}
+
+export interface ScriptBatch {
+  id: string;
+  snippetId?: string;
+  /** Snippet name, or `"Ad-hoc command"`. */
+  name: string;
+  command: string;
+  serverIds: string[];
+  status: ScriptBatchStatus;
+  startedAt: IsoTimestamp;
+  finishedAt?: IsoTimestamp;
+  /** One summary per server, in `serverIds` order. */
+  runs: ScriptRunSummary[];
+}
+
+/** Input for `scripts.run` (validated by zod at the IPC boundary). */
+export interface ScriptRunInput {
+  command?: string;
+  snippetId?: string;
+  serverIds: string[];
+  groupIds?: string[];
+  concurrency?: number;
+  timeoutSeconds?: number;
+}
+
+export interface ScriptOutputResult {
+  output: string;
+  truncated: boolean;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -732,6 +804,8 @@ export interface PersistedState {
   knownHosts: Record<string, KnownHost>;
   settings: Settings;
   scriptRuns: ScriptRun[];
+  /** Scripts (T7a): finished/running batch history (newest first). */
+  scriptBatches?: ScriptBatch[];
   assistant: AssistantState;
   window: WindowState;
 }

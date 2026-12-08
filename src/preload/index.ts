@@ -16,12 +16,17 @@ import type {
   WolWakeInputPayload,
 } from "../shared/schemas";
 import type { FilePurpose } from "../shared/ipc";
-import type { AlertRuleInput, ContainerTemplateInput } from "../shared/schemas";
+import type {
+  AlertRuleInput,
+  ContainerTemplateInput,
+  SnippetInput,
+} from "../shared/schemas";
 import type {
   ContainerAction,
   ContainerRunSpec,
   HostKeyInfo,
   ProcessSignal,
+  ScriptRunInput,
 } from "../shared/types";
 
 /**
@@ -315,6 +320,23 @@ const api: MeridianApi = {
     interfaces: () => invoke(IPC.discoveryInterfaces, undefined),
     scan: (input: DiscoveryScanInput) => invoke(IPC.discoveryScan, input),
     cancel: (scanId: string) => invoke(IPC.discoveryCancel, { scanId }),
+  },
+  /* Scripts (T7a) */
+  scripts: {
+    listSnippets: () => invoke(IPC.scriptsListSnippets, undefined),
+    saveSnippet: (input: SnippetInput, id?: string) =>
+      invoke(IPC.scriptsSaveSnippet, id === undefined ? { input } : { input, id }),
+    deleteSnippet: (id: string) => invoke(IPC.scriptsDeleteSnippet, { id }),
+    run: (input: ScriptRunInput) => invoke(IPC.scriptsRun, input),
+    cancel: (batchId: string, serverId?: string) =>
+      invoke(
+        IPC.scriptsCancel,
+        serverId === undefined ? { batchId } : { batchId, serverId },
+      ),
+    batches: () => invoke(IPC.scriptsBatches, undefined),
+    output: (runId: string) => invoke(IPC.scriptsOutput, { runId }),
+    deleteBatch: (batchId: string) => invoke(IPC.scriptsDeleteBatch, { batchId }),
+    clearHistory: () => invoke(IPC.scriptsClearHistory, undefined),
   },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {
