@@ -1,0 +1,1590 @@
+import {
+  open as openLocalFile,
+  rename as renameLocalFile,
+  rm,
+  stat,
+} from "node:fs/promises";
+import { basename } from "node:path";
+import { posix } from "node:path";
+import { randomUUID } from "node:crypto";
+import type { OpenMode, SFTPWrapper, Stats } from "ssh2";
+import { MeridianError } from "../../shared/ipc";
+import type { ErrorCode, MeridianEvent } from "../../shared/ipc";
+import type {
+  PersistedState,
+  SftpEntry,
+  SftpEntryType,
+  SftpListing,
+  SftpTextFile,
+  TransferSnapshot,
+} from "../../shared/types";
+import type { SecretStore } from "../store/secrets";
+import type { JsonStore } from "../store/store";
+import type { SshLogger } from "../ssh/connection";
+import { ConnectionManager } from "../ssh/connection-manager";
+import { normalizeSshError } from "../ssh/errors";
+
+/* -------------------------------------------------------------------------- */
+/* SFTP (T5a) — constants + pure helpers (unit-tested)                         */
+/* -------------------------------------------------------------------------- */
+
+export const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
+export const SFTP_CHANNEL_IDLE_MS = 60_000;
+export const TRANSFER_CONCURRENCY = 2;
+export const MAX_FINISHED_TRANSFERS = 200;
+/** Pipelining window for transfers: requests in flight × chunk size. */
+export const TRANSFER_CHUNK_BYTES = 32 * 1024;
+export const TRANSFER_WINDOW = 32;
+const PROGRESS_EMIT_INTERVAL_MS = 100;
+const BINARY_SAMPLE_BYTES = 8192;
+
+/** Validate + normalise a remote POSIX path. Throws VALIDATION. */
+export function validateRemotePath(path: string): string {
+  if (typeof path !== "string" || path.length === 0) {
+    throw new MeridianError("VALIDATION", "Remote path must not be empty");
+  }
+  if (path.includes("\0")) {
+    throw new MeridianError("VALIDATION", "Remote path must not contain NUL");
+  }
+  if (path.length > 4096) {
+    throw new MeridianError("VALIDATION", "Remote path exceeds 4096 characters");
+  }
+  if (!path.startsWith("/")) {
+    throw new MeridianError("VALIDATION", "Remote path must be absolute");
+  }
+  const normalized = posix.normalize(path);
+  return normalized.length > 1 && normalized.endsWith("/")
+    ? normalized.slice(0, -1)
+    : normalized;
+}
+
+/** Alias kept for readability at call sites. */
+export const normalizeRemotePath = validateRemotePath;
+
+/** Map an SFTP v3 status code to a Meridian error code (null = no mapping). */
+export function mapSftpStatusCode(code: number): ErrorCode | null {
+  switch (code) {
+    case 2: // NO_SUCH_FILE
+      return "SFTP_NOT_FOUND";
+    case 3: // PERMISSION_DENIED
+      return "PERMISSION_DENIED";
+    case 8: // OP_UNSUPPORTED
+      return "UNSUPPORTED";
+    case 6: // NO_CONNECTION
+    case 7: // CONNECTION_LOST
+      return "NETWORK";
+    case 4: // FAILURE — message-dependent, handled by caller
+      return "INTERNAL";
+    default:
+      return null;
+  }
+}
+
+interface ErrorShape {
+  message?: unknown;
+  code?: unknown;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error !== null) {
+    const msg = (error as ErrorShape).message;
+    if (typeof msg === "string") return msg;
+  }
+  return String(error ?? "unknown error");
+}
+
+/**
+ * Map an ssh2/SFTP error to a MeridianError. SFTP status codes arrive as a
+ * numeric `code` (2=NO_SUCH_FILE, 3=PERMISSION_DENIED, ...); OpenSSH also
+ * puts specifics ("File exists", "No such file") in FAILURE messages.
+ */
+export function normalizeSftpError(error: unknown, context?: string): MeridianError {
+  if (error instanceof MeridianError) return error;
+  const where = context ? ` (${context})` : "";
+  const message = errorMessage(error).trim();
+  const shape =
+    typeof error === "object" && error !== null ? (error as ErrorShape) : null;
+  const rawCode = shape?.code;
+
+  if (typeof rawCode === "number") {
+    const mapped = mapSftpStatusCode(rawCode);
+    if (mapped === "SFTP_NOT_FOUND") {
+      return new MeridianError("SFTP_NOT_FOUND", `No such file or directory${where}`);
+    }
+    if (mapped === "PERMISSION_DENIED") {
+      return new MeridianError("PERMISSION_DENIED", `Permission denied${where}`);
+    }
+    if (mapped === "UNSUPPORTED") {
+      return new MeridianError("UNSUPPORTED", `Operation not supported${where}`);
+    }
+    if (mapped === "NETWORK") {
+      return new MeridianError("NETWORK", `Connection lost${where}`);
+    }
+    // FAILURE (4): fall through to message checks below.
+  } else if (typeof rawCode === "string") {
+    if (rawCode === "ENOENT" || rawCode === "ENOTDIR") {
+      return new MeridianError("SFTP_NOT_FOUND", `No such file or directory${where}`);
+    }
+    if (rawCode === "EACCES" || rawCode === "EPERM") {
+      return new MeridianError("PERMISSION_DENIED", `Permission denied${where}`);
+    }
+    if (rawCode === "EEXIST") {
+      return new MeridianError("CONFLICT", `Already exists${where}`);
+    }
+  }
+
+  if (/already exists|file exists|\bexists\b/i.test(message)) {
+    return new MeridianError(
+      "CONFLICT",
+      message ? `${message}${where}` : `Already exists${where}`,
+    );
+  }
+  if (/no such file|not found|enoent/i.test(message)) {
+    return new MeridianError("SFTP_NOT_FOUND", `No such file or directory${where}`);
+  }
+  if (/permission denied|eperm|eacces/i.test(message)) {
+    return new MeridianError("PERMISSION_DENIED", `Permission denied${where}`);
+  }
+  if (/directory not empty|not a directory|is a directory/i.test(message)) {
+    return new MeridianError("CONFLICT", `${message}${where}`);
+  }
+  if (/not supported|unsupported|operation unsupported/i.test(message)) {
+    return new MeridianError("UNSUPPORTED", `${message}${where}`);
+  }
+  if (/no response from server|connection lost|connection closed/i.test(message)) {
+    return new MeridianError("NETWORK", `${message}${where}`);
+  }
+  // Transport-level failures (socket closed etc.) via the SSH normaliser,
+  // but keep SFTP context: only reuse its code when it isn't INTERNAL.
+  const ssh = normalizeSshError(error, {});
+  if (ssh.code !== "INTERNAL") return ssh;
+  return new MeridianError(
+    "INTERNAL",
+    message
+      ? `SFTP operation failed: ${message}${where}`
+      : `SFTP operation failed${where}`,
+  );
+}
+
+/** Binary heuristic for the text editor: NUL or invalid UTF-8 in first 8 KB. */
+export function isBinaryContent(data: Buffer): boolean {
+  const sample = data.subarray(0, Math.min(data.length, BINARY_SAMPLE_BYTES));
+  if (sample.includes(0)) return true;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  try {
+    decoder.decode(sample);
+    return false;
+  } catch {
+    // A multi-byte character may straddle the 8 KB sample boundary; retry
+    // with up to 3 trailing bytes dropped before declaring binary.
+    for (let trim = 1; trim <= 3 && trim < sample.length; trim += 1) {
+      try {
+        decoder.decode(sample.subarray(0, sample.length - trim));
+        return false;
+      } catch {
+        // keep trimming
+      }
+    }
+    return true;
+  }
+}
+
+/** Directories first, then case-insensitive name order. Returns a new array. */
+export function sortSftpEntries(entries: SftpEntry[]): SftpEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.type !== b.type) {
+      if (a.type === "directory") return -1;
+      if (b.type === "directory") return 1;
+    }
+    const an = a.name.toLowerCase();
+    const bn = b.name.toLowerCase();
+    if (an < bn) return -1;
+    if (an > bn) return 1;
+    if (a.name < b.name) return -1;
+    if (a.name > b.name) return 1;
+    return 0;
+  });
+}
+
+function entryType(stats: Stats): SftpEntryType {
+  if (stats.isSymbolicLink()) return "symlink";
+  if (stats.isDirectory()) return "directory";
+  if (stats.isFile()) return "file";
+  return "other";
+}
+
+function statsToEntry(
+  path: string,
+  stats: Stats,
+  extra: { linkTarget?: string } = {},
+): SftpEntry {
+  return {
+    name: path === "/" ? "/" : posix.basename(path),
+    path,
+    type: entryType(stats),
+    size: stats.size,
+    mode: stats.mode & 0o7777,
+    uid: stats.uid,
+    gid: stats.gid,
+    modifiedAt: new Date(stats.mtime * 1000).toISOString(),
+    ...(extra.linkTarget !== undefined ? { linkTarget: extra.linkTarget } : {}),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* SFTP (T5a) — pipelined transfer engine                                      */
+/*                                                                             */
+/* Streams from ssh2 issue one request and wait for its reply, which bounds    */
+/* throughput by round-trip latency. These helpers instead keep a window of    */
+/* TRANSFER_WINDOW positioned reads/writes (32 KB each) in flight against a    */
+/* single open handle, tolerating out-of-order completion and short reads/     */
+/* writes. Cancellation is polled before issuing any new request, so it takes  */
+/* effect once the current window drains (bounded by one round trip).         */
+/* -------------------------------------------------------------------------- */
+
+/** Minimal SFTP surface the transfer engine needs (SFTPWrapper satisfies it). */
+export interface PipelinedSftp {
+  open(
+    path: string,
+    mode: string,
+    callback: (err: Error | undefined, handle: Buffer) => void,
+  ): void;
+  read(
+    handle: Buffer,
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+    callback: (err: Error | undefined, bytesRead: number) => void,
+  ): void;
+  write(
+    handle: Buffer,
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+    callback: (err?: Error | null) => void,
+  ): void;
+  close(handle: Buffer, callback: (err?: Error | null) => void): void;
+}
+
+/** Adapt a full ssh2 SFTPWrapper to the minimal engine surface. */
+export function asPipelinedSftp(sftp: SFTPWrapper): PipelinedSftp {
+  return {
+    open: (path, mode, callback) => sftp.open(path, mode as OpenMode, callback),
+    read: (handle, buffer, offset, length, position, callback) =>
+      sftp.read(handle, buffer, offset, length, position, callback),
+    write: (handle, buffer, offset, length, position, callback) =>
+      sftp.write(handle, buffer, offset, length, position, callback),
+    close: (handle, callback) => sftp.close(handle, callback),
+  };
+}
+
+export interface PipelinedTransferOptions {
+  total: number;
+  isCancelled: () => boolean;
+  onProgress: (bytesDelta: number) => void;
+}
+
+function cancelledError(): MeridianError {
+  return new MeridianError("CANCELLED", "Transfer cancelled");
+}
+
+async function runChunkWindow(
+  totalBytes: number,
+  isCancelled: () => boolean,
+  worker: (chunkIndex: number) => Promise<void>,
+): Promise<void> {
+  const totalChunks = Math.ceil(totalBytes / TRANSFER_CHUNK_BYTES);
+  let next = 0;
+  let failure: unknown = null;
+  let hasFailure = false;
+  const inFlight = new Set<Promise<void>>();
+
+  const launch = (index: number): void => {
+    const entry: { promise: Promise<void> | null } = { promise: null };
+    entry.promise = (async (): Promise<void> => {
+      try {
+        await worker(index);
+      } catch (error) {
+        if (!hasFailure) {
+          hasFailure = true;
+          failure = error;
+        }
+      } finally {
+        const current = entry.promise;
+        if (current) inFlight.delete(current);
+      }
+    })();
+    inFlight.add(entry.promise);
+  };
+
+  while (next < totalChunks || inFlight.size > 0) {
+    while (
+      !hasFailure &&
+      !isCancelled() &&
+      next < totalChunks &&
+      inFlight.size < TRANSFER_WINDOW
+    ) {
+      launch(next);
+      next += 1;
+    }
+    if (inFlight.size === 0) break;
+    await Promise.race(inFlight);
+  }
+  if (isCancelled()) throw cancelledError();
+  if (hasFailure) throw failure;
+}
+
+function sftpOpen(sftp: PipelinedSftp, path: string, mode: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    try {
+      sftp.open(path, mode, (err, handle) => (err ? reject(err) : resolve(handle)));
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function sftpRead(
+  sftp: PipelinedSftp,
+  handle: Buffer,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    try {
+      sftp.read(handle, buffer, offset, length, position, (err, bytesRead) =>
+        err ? reject(err) : resolve(bytesRead),
+      );
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+function sftpWrite(
+  sftp: PipelinedSftp,
+  handle: Buffer,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    try {
+      sftp.write(handle, buffer, offset, length, position, (err) =>
+        err ? reject(err) : resolve(),
+      );
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+async function sftpCloseQuiet(sftp: PipelinedSftp, handle: Buffer): Promise<void> {
+  await new Promise<void>((resolve) => {
+    try {
+      sftp.close(handle, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
+/**
+ * Download `remotePath` (whose size is `options.total`) into the local part
+ * file `localPartPath` with `TRANSFER_WINDOW` reads in flight. The caller
+ * owns renaming/removing the part file.
+ */
+export async function pipelinedDownload(
+  sftp: PipelinedSftp,
+  remotePath: string,
+  localPartPath: string,
+  options: PipelinedTransferOptions,
+): Promise<void> {
+  const { total, isCancelled, onProgress } = options;
+  const remote = await sftpOpen(sftp, remotePath, "r");
+  let local;
+  try {
+    local = await openLocalFile(localPartPath, "w");
+  } catch (error) {
+    await sftpCloseQuiet(sftp, remote);
+    throw error;
+  }
+  try {
+    await runChunkWindow(total, isCancelled, async (index) => {
+      const start = index * TRANSFER_CHUNK_BYTES;
+      const length = Math.min(TRANSFER_CHUNK_BYTES, total - start);
+      const buffer = Buffer.alloc(length);
+      let filled = 0;
+      while (filled < length) {
+        if (isCancelled()) throw cancelledError();
+        const bytesRead = await sftpRead(
+          sftp,
+          remote,
+          buffer,
+          filled,
+          length - filled,
+          start + filled,
+        );
+        if (bytesRead === 0) {
+          throw new MeridianError(
+            "INTERNAL",
+            `Remote file ended unexpectedly at byte ${start + filled} of ${total}`,
+          );
+        }
+        filled += bytesRead;
+        onProgress(bytesRead);
+      }
+      let written = 0;
+      while (written < length) {
+        const { bytesWritten } = await local.write(
+          buffer,
+          written,
+          length - written,
+          start + written,
+        );
+        if (bytesWritten === 0) {
+          throw new MeridianError("INTERNAL", "Local write made no progress");
+        }
+        written += bytesWritten;
+      }
+    });
+  } finally {
+    await local.close().catch(() => undefined);
+    await sftpCloseQuiet(sftp, remote);
+  }
+}
+
+/**
+ * Upload the local file at `localPath` (size `options.total`) to the remote
+ * part path `remotePartPath` with `TRANSFER_WINDOW` writes in flight. The
+ * caller owns renaming/removing the part file.
+ */
+export async function pipelinedUpload(
+  sftp: PipelinedSftp,
+  localPath: string,
+  remotePartPath: string,
+  options: PipelinedTransferOptions,
+): Promise<void> {
+  const { total, isCancelled, onProgress } = options;
+  const local = await openLocalFile(localPath, "r");
+  let remote: Buffer;
+  try {
+    remote = await sftpOpen(sftp, remotePartPath, "w");
+  } catch (error) {
+    await local.close().catch(() => undefined);
+    throw error;
+  }
+  try {
+    await runChunkWindow(total, isCancelled, async (index) => {
+      const start = index * TRANSFER_CHUNK_BYTES;
+      const length = Math.min(TRANSFER_CHUNK_BYTES, total - start);
+      const buffer = Buffer.alloc(length);
+      let filled = 0;
+      while (filled < length) {
+        if (isCancelled()) throw cancelledError();
+        const { bytesRead } = await local.read(
+          buffer,
+          filled,
+          length - filled,
+          start + filled,
+        );
+        if (bytesRead === 0) {
+          throw new MeridianError(
+            "INTERNAL",
+            `Local file ended unexpectedly at byte ${start + filled} of ${total}`,
+          );
+        }
+        filled += bytesRead;
+      }
+      if (isCancelled()) throw cancelledError();
+      await sftpWrite(sftp, remote, buffer, 0, length, start);
+      onProgress(length);
+    });
+  } finally {
+    await local.close().catch(() => undefined);
+    await sftpCloseQuiet(sftp, remote);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* SFTP (T5a) — SftpService                                                    */
+/* -------------------------------------------------------------------------- */
+
+export type SftpEventEmitter = (event: MeridianEvent) => void;
+
+export interface SftpServiceDeps {
+  store: JsonStore<PersistedState>;
+  secrets?: SecretStore;
+  connectionManager?: ConnectionManager;
+  logger: SshLogger;
+  emit: SftpEventEmitter;
+}
+
+interface ChannelEntry {
+  serverId: string;
+  sftp: SFTPWrapper | null;
+  connection: { status: string } | null;
+  opening: Promise<SFTPWrapper> | null;
+  idleTimer: NodeJS.Timeout | null;
+  refHeld: boolean;
+}
+
+interface TransferRecord {
+  snapshot: TransferSnapshot;
+  localPath: string;
+  remoteDir?: string;
+  cancelled: boolean;
+  lastProgressEmit: number;
+  promise: Promise<void> | null;
+}
+
+export class SftpService {
+  readonly store: JsonStore<PersistedState>;
+  readonly logger: SshLogger;
+  readonly emit: SftpEventEmitter;
+  readonly connectionManager: ConnectionManager;
+
+  private readonly channels = new Map<string, ChannelEntry>();
+  private readonly transferMap = new Map<string, TransferRecord>();
+  private readonly queue: string[] = [];
+  private runningCount = 0;
+  private closed = false;
+
+  constructor(deps: SftpServiceDeps) {
+    this.store = deps.store;
+    this.logger = deps.logger;
+    this.emit = deps.emit;
+    if (deps.connectionManager) {
+      this.connectionManager = deps.connectionManager;
+    } else if (deps.secrets) {
+      this.connectionManager = new ConnectionManager({
+        store: deps.store,
+        secrets: deps.secrets,
+        logger: deps.logger,
+      });
+    } else {
+      throw new MeridianError(
+        "VALIDATION",
+        "SftpService requires a connectionManager (or secrets to build one)",
+      );
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Channel management                                                      */
+  /* ---------------------------------------------------------------------- */
+
+  private assertOpen(): void {
+    if (this.closed) throw new MeridianError("CANCELLED", "SFTP service is closed");
+  }
+
+  private async getSftp(serverId: string): Promise<SFTPWrapper> {
+    this.assertOpen();
+    let entry = this.channels.get(serverId);
+    if (entry?.sftp && entry.connection?.status !== "closed") {
+      this.touch(serverId);
+      return entry.sftp;
+    }
+    if (entry?.sftp) {
+      // Connection died under the channel: drop and reopen below.
+      this.dropChannel(entry, false);
+      entry = undefined;
+    }
+    if (!entry) {
+      entry = {
+        serverId,
+        sftp: null,
+        connection: null,
+        opening: null,
+        idleTimer: null,
+        refHeld: false,
+      };
+      this.channels.set(serverId, entry);
+    }
+    if (!entry.opening) {
+      const current = entry;
+      current.opening = (async (): Promise<SFTPWrapper> => {
+        const connection = await this.connectionManager.acquire(serverId);
+        current.connection = connection;
+        current.refHeld = true;
+        if (this.closed) {
+          throw new MeridianError("CANCELLED", "SFTP service is closed");
+        }
+        const sftp = await connection.openSftp();
+        current.sftp = sftp;
+        const onGone = (): void => {
+          if (this.channels.get(serverId) === current) {
+            this.dropChannel(current, false);
+          }
+        };
+        sftp.on("close", onGone);
+        sftp.on("error", onGone);
+        return sftp;
+      })();
+    }
+    const opening = entry.opening;
+    if (!opening) {
+      throw new MeridianError("NETWORK", "Failed to open SFTP channel");
+    }
+    try {
+      const sftp = await opening;
+      this.touch(serverId);
+      return sftp;
+    } catch (error) {
+      if (entry && this.channels.get(serverId) === entry && !entry.sftp) {
+        this.dropChannel(entry, false);
+      }
+      if (this.closed && error instanceof MeridianError) throw error;
+      throw error instanceof MeridianError
+        ? error
+        : normalizeSftpError(error, `opening SFTP channel for ${serverId}`);
+    } finally {
+      if (entry.opening === opening) entry.opening = null;
+    }
+  }
+
+  private touch(serverId: string): void {
+    const entry = this.channels.get(serverId);
+    if (!entry?.sftp) return;
+    if (entry.idleTimer) clearTimeout(entry.idleTimer);
+    entry.idleTimer = setTimeout(() => {
+      entry.idleTimer = null;
+      if (this.closed) return;
+      if (this.hasActiveTransfer(serverId)) {
+        this.touch(serverId);
+        return;
+      }
+      if (this.channels.get(serverId) === entry) {
+        this.dropChannel(entry, true);
+      }
+    }, SFTP_CHANNEL_IDLE_MS);
+    entry.idleTimer.unref?.();
+  }
+
+  private hasActiveTransfer(serverId: string): boolean {
+    for (const rec of this.transferMap.values()) {
+      if (
+        rec.snapshot.serverId === serverId &&
+        (rec.snapshot.state === "queued" || rec.snapshot.state === "running")
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Drop a channel entry: clear timer, optionally end SFTP, release ref once. */
+  private dropChannel(entry: ChannelEntry, endSftp: boolean): void {
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+    if (this.channels.get(entry.serverId) === entry) {
+      this.channels.delete(entry.serverId);
+    }
+    const sftp = entry.sftp;
+    entry.sftp = null;
+    entry.connection = null;
+    if (entry.refHeld) {
+      entry.refHeld = false;
+      this.connectionManager.release(entry.serverId);
+    }
+    if (endSftp && sftp) {
+      try {
+        sftp.end();
+      } catch {
+        // best effort
+      }
+    }
+  }
+
+  /** Close all cached channels (service remains usable). Used after pooled
+   *  connections are closed wholesale (backup import). */
+  async closeAllChannels(): Promise<void> {
+    const entries = [...this.channels.values()];
+    this.channels.clear();
+    for (const entry of entries) {
+      if (entry.idleTimer) {
+        clearTimeout(entry.idleTimer);
+        entry.idleTimer = null;
+      }
+      const sftp = entry.sftp;
+      entry.sftp = null;
+      entry.connection = null;
+      if (entry.refHeld) {
+        entry.refHeld = false;
+        this.connectionManager.release(entry.serverId);
+      }
+      if (sftp) {
+        try {
+          sftp.end();
+        } catch {
+          // best effort
+        }
+      }
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Callback helpers                                                        */
+  /* ---------------------------------------------------------------------- */
+
+  private readdirEntries(
+    sftp: SFTPWrapper,
+    path: string,
+  ): Promise<{ filename: string; attrs: Stats }[]> {
+    return new Promise((resolve, reject) => {
+      sftp.readdir(path, (err, list) => {
+        if (err) reject(normalizeSftpError(err, path));
+        else resolve(list.map((f) => ({ filename: f.filename, attrs: f.attrs })));
+      });
+    });
+  }
+
+  private lstat(sftp: SFTPWrapper, path: string): Promise<Stats> {
+    return new Promise((resolve, reject) => {
+      sftp.lstat(path, (err, stats) =>
+        err ? reject(normalizeSftpError(err, path)) : resolve(stats),
+      );
+    });
+  }
+
+  private statFollow(sftp: SFTPWrapper, path: string): Promise<Stats> {
+    return new Promise((resolve, reject) => {
+      sftp.stat(path, (err, stats) =>
+        err ? reject(normalizeSftpError(err, path)) : resolve(stats),
+      );
+    });
+  }
+
+  private tryLstat(sftp: SFTPWrapper, path: string): Promise<Stats | null> {
+    return this.lstat(sftp, path).catch((error: unknown) => {
+      if (error instanceof MeridianError && error.code === "SFTP_NOT_FOUND") {
+        return null;
+      }
+      throw error;
+    });
+  }
+
+  private readlink(sftp: SFTPWrapper, path: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      sftp.readlink(path, (err, target) =>
+        err ? reject(normalizeSftpError(err, path)) : resolve(target),
+      );
+    });
+  }
+
+  private realpath(sftp: SFTPWrapper, path: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      try {
+        sftp.realpath(path, (err, abs) =>
+          err ? reject(normalizeSftpError(err, path)) : resolve(abs),
+        );
+      } catch (error) {
+        reject(normalizeSftpError(error, path));
+      }
+    });
+  }
+
+  /** Raw POSIX rename (`posix-rename@openssh.com`); rejects with the raw error. */
+  private extRename(sftp: SFTPWrapper, src: string, dst: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      try {
+        sftp.ext_openssh_rename(src, dst, (err) => (err ? reject(err) : resolve()));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  private plainRename(sftp: SFTPWrapper, src: string, dst: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      try {
+        sftp.rename(src, dst, (err) => (err ? reject(err) : resolve()));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  private isUnsupportedRenameError(error: unknown): boolean {
+    if (error instanceof MeridianError && error.code === "UNSUPPORTED") return true;
+    const shape =
+      typeof error === "object" && error !== null ? (error as ErrorShape) : null;
+    if (shape?.code === 8) return true;
+    return /does not support|not supported|unsupported/i.test(errorMessage(error));
+  }
+
+  /**
+   * Rename `src` over `dst`, replacing it. Tries the OpenSSH POSIX rename
+   * first; on servers without it, falls back to plain rename, and if that
+   * still cannot replace, unlinks the destination and retries once.
+   */
+  private async renameReplace(
+    sftp: SFTPWrapper,
+    src: string,
+    dst: string,
+  ): Promise<void> {
+    try {
+      await this.extRename(sftp, src, dst);
+      return;
+    } catch {
+      // Fall through to legacy rename attempts.
+    }
+    try {
+      await this.plainRename(sftp, src, dst);
+      return;
+    } catch {
+      // Destination may exist on a server whose rename cannot replace it.
+    }
+    try {
+      await this.voidOp((cb) => sftp.unlink(dst, cb), dst);
+    } catch {
+      // Destination may not exist; the retry below surfaces the real error.
+    }
+    try {
+      await this.plainRename(sftp, src, dst);
+    } catch (error) {
+      throw normalizeSftpError(error, dst);
+    }
+  }
+
+  private voidOp(
+    operate: (cb: (err?: Error | null) => void) => void,
+    context: string,
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      try {
+        operate((err) => (err ? reject(normalizeSftpError(err, context)) : resolve()));
+      } catch (error) {
+        reject(normalizeSftpError(error, context));
+      }
+    });
+  }
+
+  private async entryFor(sftp: SFTPWrapper, path: string): Promise<SftpEntry> {
+    const stats = await this.lstat(sftp, path);
+    if (stats.isSymbolicLink()) {
+      let linkTarget: string | undefined;
+      try {
+        linkTarget = await this.readlink(sftp, path);
+      } catch {
+        // Broken/unreadable link: still report the symlink entry.
+      }
+      return statsToEntry(path, stats, linkTarget !== undefined ? { linkTarget } : {});
+    }
+    return statsToEntry(path, stats);
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Remote operations                                                       */
+  /* ---------------------------------------------------------------------- */
+
+  async home(serverId: string): Promise<string> {
+    const sftp = await this.getSftp(serverId);
+    try {
+      const resolved = await new Promise<string>((resolve, reject) => {
+        sftp.realpath(".", (err, abs) =>
+          err ? reject(normalizeSftpError(err, "home")) : resolve(abs),
+        );
+      });
+      return validateRemotePath(resolved);
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  async list(serverId: string, path: string): Promise<SftpListing> {
+    const dir = validateRemotePath(path);
+    const sftp = await this.getSftp(serverId);
+    try {
+      const raw = await this.readdirEntries(sftp, dir);
+      const entries = await Promise.all(
+        raw
+          .filter((e) => e.filename !== "." && e.filename !== ".." && e.filename !== "")
+          .map(async (e): Promise<SftpEntry> => {
+            const childPath = posix.join(dir, e.filename);
+            const type = entryType(e.attrs);
+            if (type === "symlink") {
+              let linkTarget: string | undefined;
+              try {
+                linkTarget = await this.readlink(sftp, childPath);
+              } catch {
+                // best effort
+              }
+              return statsToEntry(
+                childPath,
+                e.attrs,
+                linkTarget !== undefined ? { linkTarget } : {},
+              );
+            }
+            return statsToEntry(childPath, e.attrs);
+          }),
+      );
+      return { path: dir, entries: sortSftpEntries(entries) };
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  async stat(serverId: string, path: string): Promise<SftpEntry> {
+    const target = validateRemotePath(path);
+    const sftp = await this.getSftp(serverId);
+    try {
+      return await this.entryFor(sftp, target);
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  async mkdir(serverId: string, path: string): Promise<void> {
+    const target = validateRemotePath(path);
+    const sftp = await this.getSftp(serverId);
+    try {
+      // Deterministic CONFLICT (some servers report a bare FAILURE here).
+      if (await this.tryLstat(sftp, target)) {
+        throw new MeridianError("CONFLICT", `Already exists: ${target}`);
+      }
+      await this.voidOp((cb) => sftp.mkdir(target, cb), target);
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  async rename(serverId: string, from: string, to: string): Promise<void> {
+    const src = validateRemotePath(from);
+    const dst = validateRemotePath(to);
+    const sftp = await this.getSftp(serverId);
+    try {
+      // Surface a missing source as SFTP_NOT_FOUND, and never overwrite:
+      // plain SFTP rename reports a bare FAILURE when the destination exists.
+      await this.lstat(sftp, src);
+      if (await this.tryLstat(sftp, dst)) {
+        throw new MeridianError("CONFLICT", `Destination already exists: ${dst}`);
+      }
+      try {
+        await this.plainRename(sftp, src, dst);
+      } catch (error) {
+        // Race: destination appeared between the check and the rename.
+        if (await this.tryLstat(sftp, dst).catch(() => null)) {
+          throw new MeridianError("CONFLICT", `Destination already exists: ${dst}`);
+        }
+        throw normalizeSftpError(error, src);
+      }
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  async remove(serverId: string, path: string, recursive = false): Promise<void> {
+    const target = validateRemotePath(path);
+    if (target === "/") {
+      throw new MeridianError("VALIDATION", "Refusing to remove '/'");
+    }
+    const sftp = await this.getSftp(serverId);
+    try {
+      if (recursive) {
+        await this.removeRecursive(sftp, target);
+        return;
+      }
+      const stats = await this.lstat(sftp, target);
+      if (stats.isDirectory()) {
+        // Explicit emptiness check: servers report a bare FAILURE otherwise.
+        const children = await this.readdirEntries(sftp, target);
+        const hasEntries = children.some(
+          (c) => c.filename !== "." && c.filename !== ".." && c.filename !== "",
+        );
+        if (hasEntries) {
+          throw new MeridianError("CONFLICT", `Directory is not empty: ${target}`);
+        }
+        await this.voidOp((cb) => sftp.rmdir(target, cb), target);
+      } else {
+        await this.voidOp((cb) => sftp.unlink(target, cb), target);
+      }
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  /** Recursive delete using lstat only — symlinks are unlinked, never followed. */
+  private async removeRecursive(sftp: SFTPWrapper, path: string): Promise<void> {
+    const stats = await this.lstat(sftp, path);
+    if (!stats.isDirectory()) {
+      // Files, symlinks (incl. links to directories) and specials: unlink.
+      await this.voidOp((cb) => sftp.unlink(path, cb), path);
+      return;
+    }
+    const children = await this.readdirEntries(sftp, path);
+    for (const child of children) {
+      if (child.filename === "." || child.filename === ".." || child.filename === "") {
+        continue;
+      }
+      await this.removeRecursive(sftp, posix.join(path, child.filename));
+    }
+    await this.voidOp((cb) => sftp.rmdir(path, cb), path);
+  }
+
+  async chmod(serverId: string, path: string, mode: number): Promise<void> {
+    const target = validateRemotePath(path);
+    if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777) {
+      throw new MeridianError(
+        "VALIDATION",
+        "Mode must be an integer between 0 and 0o7777",
+      );
+    }
+    const sftp = await this.getSftp(serverId);
+    try {
+      await this.voidOp((cb) => sftp.chmod(target, mode, cb), target);
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  async readText(serverId: string, path: string): Promise<SftpTextFile> {
+    const target = validateRemotePath(path);
+    const sftp = await this.getSftp(serverId);
+    try {
+      const stats = await this.statFollow(sftp, target);
+      if (!stats.isFile()) {
+        throw new MeridianError("UNSUPPORTED", `Not a regular file: ${target}`);
+      }
+      if (stats.size > MAX_TEXT_FILE_BYTES) {
+        throw new MeridianError(
+          "QUOTA",
+          `File exceeds the ${MAX_TEXT_FILE_BYTES} byte limit for the text editor`,
+        );
+      }
+      const buffer = await new Promise<Buffer>((resolve, reject) => {
+        sftp.readFile(target, (err, data) =>
+          err ? reject(normalizeSftpError(err, target)) : resolve(data),
+        );
+      });
+      if (buffer.length > MAX_TEXT_FILE_BYTES) {
+        throw new MeridianError(
+          "QUOTA",
+          `File exceeds the ${MAX_TEXT_FILE_BYTES} byte limit for the text editor`,
+        );
+      }
+      if (isBinaryContent(buffer)) {
+        throw new MeridianError(
+          "UNSUPPORTED",
+          "File appears to be binary and cannot be opened as text",
+        );
+      }
+      return {
+        path: target,
+        content: buffer.toString("utf8"),
+        size: buffer.length,
+        modifiedAt: new Date(stats.mtime * 1000).toISOString(),
+      };
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  async writeText(
+    serverId: string,
+    path: string,
+    content: string,
+    options: { expectedModifiedAt?: string; create?: boolean } = {},
+  ): Promise<SftpEntry> {
+    const target = validateRemotePath(path);
+    if (typeof content !== "string") {
+      throw new MeridianError("VALIDATION", "Content must be a string");
+    }
+    const buffer = Buffer.from(content, "utf8");
+    if (buffer.length > MAX_TEXT_FILE_BYTES) {
+      throw new MeridianError(
+        "QUOTA",
+        `Content exceeds the ${MAX_TEXT_FILE_BYTES} byte limit for the text editor`,
+      );
+    }
+    const sftp = await this.getSftp(serverId);
+    try {
+      // Resolve symlinks up front: saving writes to the resolved target so
+      // the link stays a link (and its target's mode/ownership are preserved).
+      const linkStats = await this.tryLstat(sftp, target);
+      let effectiveTarget = target;
+      let existing: Stats | null = linkStats;
+      let forceInPlace = false;
+      if (linkStats?.isSymbolicLink()) {
+        try {
+          effectiveTarget = validateRemotePath(await this.realpath(sftp, target));
+          existing = await this.tryLstat(sftp, effectiveTarget);
+        } catch {
+          // Unresolvable link: write in place (the server follows the link).
+          forceInPlace = true;
+          existing = linkStats;
+        }
+      }
+
+      if (options.create === true && (linkStats || existing)) {
+        throw new MeridianError("CONFLICT", `File already exists: ${target}`);
+      }
+      if (options.expectedModifiedAt !== undefined) {
+        const expectedMs = Date.parse(options.expectedModifiedAt);
+        if (Number.isNaN(expectedMs)) {
+          throw new MeridianError(
+            "VALIDATION",
+            "expectedModifiedAt is not a valid timestamp",
+          );
+        }
+        if (!existing) {
+          throw new MeridianError(
+            "CONFLICT",
+            "File has been modified since it was read",
+          );
+        }
+        // SFTP stores mtime at second granularity.
+        const actualMs = existing.mtime * 1000;
+        if (Math.floor(expectedMs / 1000) !== Math.floor(actualMs / 1000)) {
+          throw new MeridianError(
+            "CONFLICT",
+            "File has been modified since it was read",
+          );
+        }
+      }
+      const preserveMode =
+        existing && !existing.isSymbolicLink() ? existing.mode & 0o7777 : undefined;
+      const mode = preserveMode ?? 0o644;
+
+      const writeInPlace = async (): Promise<void> => {
+        await new Promise<void>((resolve, reject) => {
+          sftp.writeFile(effectiveTarget, buffer, { mode }, (err) =>
+            err ? reject(normalizeSftpError(err, effectiveTarget)) : resolve(),
+          );
+        });
+        if (preserveMode !== undefined) {
+          await this.voidOp(
+            (cb) => sftp.chmod(effectiveTarget, preserveMode, cb),
+            effectiveTarget,
+          );
+        }
+      };
+
+      // Preferred path: write a temp file in the same directory and rename
+      // it over the target with the OpenSSH POSIX rename (plain SFTP rename
+      // refuses to replace). Fall back to writing in place only when the
+      // temp file cannot be created, its ownership would change, or the
+      // server lacks posix-rename. The temp is removed on every path.
+      let savedAtomically = false;
+      if (!forceInPlace) {
+        const dir = posix.dirname(effectiveTarget);
+        const tempPath = posix.join(dir, `.meridian-tmp-${randomUUID()}`);
+        let tempWritten = false;
+        try {
+          try {
+            await new Promise<void>((resolve, reject) => {
+              sftp.writeFile(tempPath, buffer, { mode }, (err) =>
+                err ? reject(err) : resolve(),
+              );
+            });
+            tempWritten = true;
+          } catch {
+            // Temp cannot be created here (e.g. directory not writable):
+            // fall back to writing in place below.
+            tempWritten = false;
+          }
+          if (tempWritten) {
+            await this.voidOp((cb) => sftp.chmod(tempPath, mode, cb), tempPath);
+            const ownershipMatches =
+              !existing || existing.isSymbolicLink()
+                ? true
+                : await this.lstat(sftp, tempPath).then(
+                    (tempStats) =>
+                      tempStats.uid === existing.uid && tempStats.gid === existing.gid,
+                    () => false,
+                  );
+            if (ownershipMatches) {
+              try {
+                await this.extRename(sftp, tempPath, effectiveTarget);
+                tempWritten = false;
+                savedAtomically = true;
+              } catch (error) {
+                if (!this.isUnsupportedRenameError(error)) {
+                  throw normalizeSftpError(error, effectiveTarget);
+                }
+                // Server lacks posix-rename: fall back to in-place write.
+              }
+            }
+            // Ownership would change: fall back to in-place write.
+          }
+        } finally {
+          if (tempWritten) {
+            try {
+              await this.voidOp((cb) => sftp.unlink(tempPath, cb), tempPath);
+            } catch {
+              // best effort cleanup
+            }
+          }
+        }
+      }
+      if (!savedAtomically) {
+        await writeInPlace();
+      }
+      return await this.entryFor(sftp, effectiveTarget);
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Transfers                                                               */
+  /* ---------------------------------------------------------------------- */
+
+  enqueueUpload(
+    serverId: string,
+    localPath: string,
+    remoteDir: string,
+  ): TransferSnapshot {
+    this.assertOpen();
+    const dir = validateRemotePath(remoteDir);
+    if (typeof localPath !== "string" || localPath.length === 0) {
+      throw new MeridianError("VALIDATION", "Local path must not be empty");
+    }
+    const localName = basename(localPath);
+    const rec: TransferRecord = {
+      snapshot: {
+        id: randomUUID(),
+        serverId,
+        direction: "upload",
+        remotePath: posix.join(dir, localName),
+        localName,
+        bytesTotal: 0,
+        bytesDone: 0,
+        state: "queued",
+      },
+      localPath,
+      remoteDir: dir,
+      cancelled: false,
+      lastProgressEmit: 0,
+      promise: null,
+    };
+    this.transferMap.set(rec.snapshot.id, rec);
+    this.queue.push(rec.snapshot.id);
+    this.emitTransfer(rec);
+    const queued = { ...rec.snapshot };
+    this.pump();
+    return queued;
+  }
+
+  enqueueDownload(
+    serverId: string,
+    remotePath: string,
+    localPath: string,
+  ): TransferSnapshot {
+    this.assertOpen();
+    const remote = validateRemotePath(remotePath);
+    if (typeof localPath !== "string" || localPath.length === 0) {
+      throw new MeridianError("VALIDATION", "Local path must not be empty");
+    }
+    const rec: TransferRecord = {
+      snapshot: {
+        id: randomUUID(),
+        serverId,
+        direction: "download",
+        remotePath: remote,
+        localName: basename(localPath),
+        bytesTotal: 0,
+        bytesDone: 0,
+        state: "queued",
+      },
+      localPath,
+      cancelled: false,
+      lastProgressEmit: 0,
+      promise: null,
+    };
+    this.transferMap.set(rec.snapshot.id, rec);
+    this.queue.push(rec.snapshot.id);
+    this.emitTransfer(rec);
+    const queued = { ...rec.snapshot };
+    this.pump();
+    return queued;
+  }
+
+  transfers(): TransferSnapshot[] {
+    return [...this.transferMap.values()].map((r) => ({ ...r.snapshot }));
+  }
+
+  cancelTransfer(id: string): void {
+    const rec = this.transferMap.get(id);
+    if (!rec) {
+      throw new MeridianError("NOT_FOUND", `Transfer '${id}' was not found`);
+    }
+    if (
+      rec.snapshot.state === "done" ||
+      rec.snapshot.state === "error" ||
+      rec.snapshot.state === "cancelled"
+    ) {
+      return;
+    }
+    rec.cancelled = true;
+    if (rec.snapshot.state === "queued") {
+      const idx = this.queue.indexOf(id);
+      if (idx >= 0) this.queue.splice(idx, 1);
+      rec.snapshot.state = "cancelled";
+      rec.snapshot.finishedAt = new Date().toISOString();
+      this.emitTransfer(rec);
+      this.trimFinished();
+      return;
+    }
+    // Running: the transfer engine polls `cancelled` before issuing new
+    // requests and finalises as cancelled once the current window drains.
+    // (No-op here beyond the flag set above.)
+  }
+
+  clearFinishedTransfers(): void {
+    for (const [id, rec] of this.transferMap) {
+      const s = rec.snapshot.state;
+      if (s === "done" || s === "error" || s === "cancelled") {
+        this.transferMap.delete(id);
+      }
+    }
+  }
+
+  private emitTransfer(rec: TransferRecord): void {
+    try {
+      this.emit({ type: "sftp:transfer", transfer: { ...rec.snapshot } });
+    } catch {
+      // A broken listener must not break transfers.
+    }
+  }
+
+  private emitProgress(rec: TransferRecord): void {
+    const now = Date.now();
+    if (now - rec.lastProgressEmit < PROGRESS_EMIT_INTERVAL_MS) return;
+    rec.lastProgressEmit = now;
+    this.emitTransfer(rec);
+  }
+
+  private trimFinished(): void {
+    const finished = [...this.transferMap.values()].filter((r) => {
+      const s = r.snapshot.state;
+      return s === "done" || s === "error" || s === "cancelled";
+    });
+    const excess = finished.length - MAX_FINISHED_TRANSFERS;
+    if (excess > 0) {
+      for (const rec of finished.slice(0, excess)) {
+        this.transferMap.delete(rec.snapshot.id);
+      }
+    }
+  }
+
+  private pump(): void {
+    if (this.closed) return;
+    while (this.runningCount < TRANSFER_CONCURRENCY && this.queue.length > 0) {
+      const id = this.queue.shift()!;
+      const rec = this.transferMap.get(id);
+      if (!rec) continue;
+      if (rec.snapshot.state !== "queued") continue;
+      this.runningCount += 1;
+      rec.promise = this.runTransfer(rec).finally(() => {
+        this.runningCount -= 1;
+        this.pump();
+      });
+      // runTransfer handles its own errors; still guard the stored promise.
+      rec.promise.catch(() => undefined);
+    }
+  }
+
+  private normalizeTransferError(error: unknown, rec: TransferRecord): MeridianError {
+    if (error instanceof MeridianError) return error;
+    const shape =
+      typeof error === "object" && error !== null ? (error as ErrorShape) : null;
+    const code = typeof shape?.code === "string" ? shape.code : "";
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return new MeridianError(
+        "NOT_FOUND",
+        rec.snapshot.direction === "upload"
+          ? `Local file not found: ${rec.localPath}`
+          : `No such file or directory (${rec.snapshot.remotePath})`,
+      );
+    }
+    if (code === "EACCES" || code === "EPERM") {
+      return new MeridianError(
+        "PERMISSION_DENIED",
+        `Permission denied (${rec.snapshot.remotePath})`,
+      );
+    }
+    if (code === "EISDIR") {
+      return new MeridianError(
+        "VALIDATION",
+        `Path is a directory (${rec.snapshot.remotePath})`,
+      );
+    }
+    return normalizeSftpError(error, rec.snapshot.remotePath);
+  }
+
+  private throwIfCancelled(rec: TransferRecord): void {
+    if (rec.cancelled) {
+      throw new MeridianError("CANCELLED", "Transfer cancelled");
+    }
+  }
+
+  private async runTransfer(rec: TransferRecord): Promise<void> {
+    const snap = rec.snapshot;
+    snap.state = "running";
+    snap.startedAt = new Date().toISOString();
+    rec.lastProgressEmit = 0;
+    this.emitTransfer(rec);
+    // Part files: transfers land in a temp name and are renamed into place
+    // only on success, so a cancelled/failed transfer can never clobber the
+    // file already at the destination.
+    let partRemote: string | undefined;
+    let partLocal: string | undefined;
+    let sftpRef: SFTPWrapper | null = null;
+    const discardParts = async (): Promise<void> => {
+      if (partLocal !== undefined) {
+        await rm(partLocal, { force: true }).catch(() => undefined);
+      }
+      const remotePart = partRemote;
+      const sftp = sftpRef;
+      if (remotePart !== undefined && sftp) {
+        try {
+          await this.voidOp((cb) => sftp.unlink(remotePart, cb), remotePart);
+        } catch {
+          // best effort
+        }
+      }
+    };
+    try {
+      const sftp = await this.getSftp(snap.serverId);
+      sftpRef = sftp;
+      this.throwIfCancelled(rec);
+      const engineOptions: PipelinedTransferOptions = {
+        total: 0,
+        isCancelled: () => rec.cancelled,
+        onProgress: (bytesDelta) => {
+          snap.bytesDone += bytesDelta;
+          this.emitProgress(rec);
+        },
+      };
+
+      if (snap.direction === "upload") {
+        const localStats = await stat(rec.localPath).catch((error: unknown) => {
+          throw this.normalizeTransferError(error, rec);
+        });
+        if (!localStats.isFile()) {
+          throw new MeridianError(
+            "VALIDATION",
+            `Local path is not a regular file: ${rec.localPath}`,
+          );
+        }
+        this.throwIfCancelled(rec);
+        const finalRemote = posix.join(rec.remoteDir ?? "/", snap.localName);
+        snap.remotePath = finalRemote;
+        snap.bytesTotal = localStats.size;
+        partRemote = posix.join(
+          rec.remoteDir ?? "/",
+          `.${snap.localName}.meridian-part-${snap.id}`,
+        );
+        engineOptions.total = localStats.size;
+        await pipelinedUpload(
+          asPipelinedSftp(sftp),
+          rec.localPath,
+          partRemote,
+          engineOptions,
+        );
+        this.throwIfCancelled(rec);
+        await this.renameReplace(sftp, partRemote, finalRemote);
+        partRemote = undefined;
+      } else {
+        const remoteStats = await this.statFollow(sftp, snap.remotePath);
+        if (!remoteStats.isFile()) {
+          throw new MeridianError(
+            "UNSUPPORTED",
+            `Not a regular file: ${snap.remotePath}`,
+          );
+        }
+        this.throwIfCancelled(rec);
+        snap.bytesTotal = remoteStats.size;
+        partLocal = `${rec.localPath}.meridian-part-${snap.id}`;
+        engineOptions.total = remoteStats.size;
+        await pipelinedDownload(
+          asPipelinedSftp(sftp),
+          snap.remotePath,
+          partLocal,
+          engineOptions,
+        );
+        this.throwIfCancelled(rec);
+        await renameLocalFile(partLocal, rec.localPath);
+        partLocal = undefined;
+      }
+
+      this.throwIfCancelled(rec);
+      snap.bytesDone = snap.bytesTotal;
+      snap.state = "done";
+      snap.finishedAt = new Date().toISOString();
+      this.emitTransfer(rec);
+    } catch (error) {
+      await discardParts();
+      const isCancel =
+        rec.cancelled || (error instanceof MeridianError && error.code === "CANCELLED");
+      if (isCancel) {
+        snap.state = "cancelled";
+        snap.finishedAt = new Date().toISOString();
+        this.emitTransfer(rec);
+      } else {
+        const normalized = this.normalizeTransferError(error, rec);
+        snap.state = "error";
+        snap.error = { code: normalized.code, message: normalized.message };
+        snap.finishedAt = new Date().toISOString();
+        this.emitTransfer(rec);
+        this.logger.error("SFTP transfer failed", {
+          id: snap.id,
+          serverId: snap.serverId,
+          direction: snap.direction,
+          remotePath: snap.remotePath,
+          code: normalized.code,
+          message: normalized.message,
+        });
+      }
+    } finally {
+      this.trimFinished();
+      this.touch(snap.serverId);
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Shutdown                                                                */
+  /* ---------------------------------------------------------------------- */
+
+  async shutdown(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+
+    // Queued transfers become cancelled immediately.
+    for (const id of [...this.queue]) {
+      const rec = this.transferMap.get(id);
+      if (!rec) continue;
+      rec.cancelled = true;
+      rec.snapshot.state = "cancelled";
+      rec.snapshot.finishedAt = new Date().toISOString();
+      this.emitTransfer(rec);
+    }
+    this.queue.length = 0;
+
+    // Running transfers: set the cancel flag (the engine stops issuing new
+    // requests and drains its current window), then wait for them to settle.
+    const running: Promise<void>[] = [];
+    for (const rec of this.transferMap.values()) {
+      if (rec.snapshot.state === "running") {
+        rec.cancelled = true;
+        if (rec.promise) running.push(rec.promise);
+      }
+    }
+    if (running.length > 0) {
+      await Promise.allSettled(running);
+    }
+
+    await this.closeAllChannels();
+    this.trimFinished();
+  }
+}

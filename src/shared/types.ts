@@ -724,6 +724,59 @@ export interface BootstrapSnapshot {
   secrets: SecretsStatus;
 }
 
+/* -------------------------------------------------------------------------- */
+/* SFTP                                                                        */
+/* -------------------------------------------------------------------------- */
+
+export type SftpEntryType = "file" | "directory" | "symlink" | "other";
+
+export interface SftpEntry {
+  name: string;
+  /** Absolute POSIX path. */
+  path: string;
+  type: SftpEntryType;
+  /** Bytes. */
+  size: number;
+  /** Permission bits, e.g. 0o644. */
+  mode: number;
+  uid: number;
+  gid: number;
+  modifiedAt: IsoTimestamp;
+  /** For symlinks. */
+  linkTarget?: string;
+}
+
+export interface SftpListing {
+  path: string;
+  entries: SftpEntry[];
+}
+
+export interface SftpTextFile {
+  path: string;
+  content: string;
+  size: number;
+  modifiedAt: IsoTimestamp;
+}
+
+export type TransferDirection = "upload" | "download";
+
+export type TransferState = "queued" | "running" | "done" | "error" | "cancelled";
+
+export interface TransferSnapshot {
+  id: string;
+  serverId: string;
+  direction: TransferDirection;
+  remotePath: string;
+  /** Base name only, never a full local path. */
+  localName: string;
+  bytesTotal: number;
+  bytesDone: number;
+  state: TransferState;
+  error?: { code: string; message: string };
+  startedAt?: IsoTimestamp;
+  finishedAt?: IsoTimestamp;
+}
+
 /** Secret store state surfaced to the renderer (never includes key material). */
 export type SecretStoreMode = "test" | "safeStorage" | "passphrase";
 

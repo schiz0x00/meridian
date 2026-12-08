@@ -26,7 +26,11 @@ import type {
   ServerTestResult,
   Settings,
   TerminalSession,
+  SftpEntry,
+  SftpListing,
+  SftpTextFile,
   ToastPayload,
+  TransferSnapshot,
 } from "./types";
 
 /* -------------------------------------------------------------------------- */
@@ -84,6 +88,21 @@ export const IPC = {
   alertsList: "alerts:list",
   alertsAcknowledge: "alerts:acknowledge",
   alertsClearResolved: "alerts:clearResolved",
+  /* SFTP (T5a) */
+  sftpHome: "sftp:home",
+  sftpList: "sftp:list",
+  sftpStat: "sftp:stat",
+  sftpMkdir: "sftp:mkdir",
+  sftpRename: "sftp:rename",
+  sftpRemove: "sftp:remove",
+  sftpChmod: "sftp:chmod",
+  sftpReadText: "sftp:readText",
+  sftpWriteText: "sftp:writeText",
+  sftpUpload: "sftp:upload",
+  sftpDownload: "sftp:download",
+  sftpTransfers: "sftp:transfers",
+  sftpCancelTransfer: "sftp:cancelTransfer",
+  sftpClearFinishedTransfers: "sftp:clearFinishedTransfers",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -173,7 +192,9 @@ export type MeridianEvent =
     }
   /* Alerts */
   | { type: "alerts:rules"; rules: AlertRule[] }
-  | { type: "alerts:changed"; alerts: AlertEvent[]; activeCount: number };
+  | { type: "alerts:changed"; alerts: AlertEvent[]; activeCount: number }
+  /* SFTP (T5a) */
+  | { type: "sftp:transfer"; transfer: TransferSnapshot };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -306,6 +327,31 @@ export interface MeridianApi {
     ack(sessionId: string, bytes: number): Promise<void>;
     /** Raw output bytes for every session owned by this window. */
     onData(listener: (sessionId: string, data: Uint8Array) => void): () => void;
+  };
+  /* SFTP (T5a) */
+  readonly sftp: {
+    /** realpath(".") */
+    home(serverId: string): Promise<string>;
+    list(serverId: string, path: string): Promise<SftpListing>;
+    stat(serverId: string, path: string): Promise<SftpEntry>;
+    mkdir(serverId: string, path: string): Promise<void>;
+    rename(serverId: string, from: string, to: string): Promise<void>;
+    remove(serverId: string, path: string, recursive?: boolean): Promise<void>;
+    chmod(serverId: string, path: string, mode: number): Promise<void>;
+    readText(serverId: string, path: string): Promise<SftpTextFile>;
+    writeText(
+      serverId: string,
+      path: string,
+      content: string,
+      options?: { expectedModifiedAt?: string; create?: boolean },
+    ): Promise<SftpEntry>;
+    /** Opens a file picker in main. */
+    upload(serverId: string, remoteDir: string): Promise<TransferSnapshot[]>;
+    /** Opens a save dialog in main; null if cancelled. */
+    download(serverId: string, remotePath: string): Promise<TransferSnapshot | null>;
+    transfers(): Promise<TransferSnapshot[]>;
+    cancelTransfer(id: string): Promise<void>;
+    clearFinishedTransfers(): Promise<void>;
   };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }

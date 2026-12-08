@@ -17,11 +17,13 @@ import { registerHostKeysIpc } from "./hostkeys";
 import { registerKeysIpc } from "./keys";
 import { registerLogsIpc } from "./logs";
 import { registerServersIpc } from "./servers";
+import { registerSftpIpc } from "./sftp";
 import { registerSettingsIpc } from "./settings";
 import { registerShellIpc } from "./shell";
 import { registerTerminalIpc, shutdownRegisteredTerminals } from "./terminal";
 import { registerTestIpc } from "./test";
 import { ConnectionManager } from "../ssh/connection-manager";
+import { SftpService } from "../sftp/service";
 import { InventoryService } from "../services/inventory";
 import { KeyService } from "../services/keys";
 import { MetricsService } from "../metrics/service";
@@ -68,9 +70,14 @@ export async function shutdownAllMetricsServices(): Promise<void> {
   await Promise.all(services.map((s) => s.shutdown().catch(() => undefined)));
 }
 
+/** SFTP services created by registerAllIpc; shut down on app quit. */
+export const registeredSftpServices: SftpService[] = [];
+
 /**
  * Shut down every registered connection manager (app quit path).
  * Managers are de-registered and reject further acquires.
+ * SFTP services shut down first (cancel transfers, close channels,
+ * release references) before their connections close.
  */
 export async function closeAllConnections(): Promise<void> {
   shutdownAllAlertEngines();
@@ -79,6 +86,10 @@ export async function closeAllConnections(): Promise<void> {
   // Then terminal sessions: they hold connection references and must
   // release them (and stop their timers) before connections close.
   await shutdownRegisteredTerminals();
+  // Then SFTP: cancels transfers and releases its connection references.
+  const sftpServices = [...registeredSftpServices];
+  registeredSftpServices.length = 0;
+  await Promise.all(sftpServices.map((s) => s.shutdown().catch(() => undefined)));
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -90,6 +101,11 @@ export async function closeAllConnections(): Promise<void> {
  * records). The next acquire reconnects with fresh profiles.
  */
 export async function closeAllPooledConnections(): Promise<void> {
+  // Drop cached SFTP channels first so their connection references are
+  // released against the still-pooled entries, not a future acquire.
+  await Promise.all(
+    registeredSftpServices.map((s) => s.closeAllChannels().catch(() => undefined)),
+  );
   await Promise.all(
     registeredConnectionManagers.map((m) => m.closeAll().catch(() => undefined)),
   );
@@ -259,6 +275,14 @@ export function registerAllIpc(ctx: IpcContext): void {
   registerShellIpc(ctx);
   registerTestIpc(ctx);
 
+  const sftp = new SftpService({
+    store: ctx.store,
+    secrets: ctx.secrets,
+    logger: ctx.logger,
+    emit: broadcast,
+    connectionManager,
+  });
+
   registerServersIpc(ctx, inventory, alerts);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);
@@ -266,9 +290,11 @@ export function registerAllIpc(ctx: IpcContext): void {
   registerMetricsIpc(ctx, metrics);
   registerTerminalIpc(ctx, connectionManager);
   registerAlertsIpc(ctx, alerts);
+  registerSftpIpc(ctx, sftp);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
   registeredMetricsServices.push(metrics);
   registeredAlertEngines.push(alerts);
+  registeredSftpServices.push(sftp);
 }

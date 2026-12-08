@@ -471,3 +471,85 @@ export const signalProcessSchema = z.object({
 export type SignalProcessInput = z.infer<typeof signalProcessSchema>;
 /** Alias matching the preload/service method name. */
 export type ProcessSignalInput = SignalProcessInput;
+
+/* -------------------------------------------------------------------------- */
+/* SFTP (T5a) IPC payloads                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** Remote POSIX path: absolute, bounded, no NUL. Service re-validates. */
+export const remotePathSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((v) => v.startsWith("/"), {
+    message: "Remote path must be absolute",
+  })
+  .refine((v) => !v.includes("\0"), {
+    message: "Remote path must not contain NUL",
+  });
+
+export const sftpHomeSchema = z.object({ serverId: idSchema });
+
+export const sftpListSchema = z.object({
+  serverId: idSchema,
+  path: remotePathSchema,
+});
+
+export const sftpStatSchema = sftpListSchema;
+
+export const sftpMkdirSchema = sftpListSchema;
+
+export const sftpRenameSchema = z.object({
+  serverId: idSchema,
+  from: remotePathSchema,
+  to: remotePathSchema,
+});
+
+export const sftpRemoveSchema = z.object({
+  serverId: idSchema,
+  path: remotePathSchema,
+  recursive: z.boolean().default(false),
+});
+
+export const sftpChmodSchema = z.object({
+  serverId: idSchema,
+  path: remotePathSchema,
+  mode: z.number().int().min(0).max(0o7777),
+});
+
+export const sftpReadTextSchema = sftpListSchema;
+
+export const sftpWriteTextSchema = z.object({
+  serverId: idSchema,
+  path: remotePathSchema,
+  // Byte-size (2 MiB) is enforced by the service with QUOTA; allow headroom
+  // here so oversized content yields QUOTA, not VALIDATION.
+  content: z.string().max(8_388_608),
+  expectedModifiedAt: isoDateTimeSchema.optional(),
+  create: z.boolean().default(false),
+});
+
+export const sftpUploadSchema = z.object({
+  serverId: idSchema,
+  remoteDir: remotePathSchema,
+});
+
+export const sftpDownloadSchema = z.object({
+  serverId: idSchema,
+  remotePath: remotePathSchema,
+});
+
+export const sftpCancelTransferSchema = z.object({ id: idSchema });
+
+export type SftpHomeInput = z.infer<typeof sftpHomeSchema>;
+export type SftpListInput = z.infer<typeof sftpListSchema>;
+export type SftpStatInput = z.infer<typeof sftpStatSchema>;
+export type SftpMkdirInput = z.infer<typeof sftpMkdirSchema>;
+export type SftpRenameInput = z.infer<typeof sftpRenameSchema>;
+export type SftpRemoveInput = z.infer<typeof sftpRemoveSchema>;
+export type SftpChmodInput = z.infer<typeof sftpChmodSchema>;
+export type SftpReadTextInput = z.infer<typeof sftpReadTextSchema>;
+export type SftpWriteTextInput = z.infer<typeof sftpWriteTextSchema>;
+export type SftpUploadInput = z.infer<typeof sftpUploadSchema>;
+export type SftpDownloadInput = z.infer<typeof sftpDownloadSchema>;
+export type SftpCancelTransferInput = z.infer<typeof sftpCancelTransferSchema>;

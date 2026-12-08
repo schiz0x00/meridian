@@ -181,6 +181,44 @@ const api: MeridianApi = {
       };
     },
   },
+  /* SFTP (T5a) */
+  sftp: {
+    home: (serverId: string) => invoke(IPC.sftpHome, { serverId }),
+    list: (serverId: string, path: string) => invoke(IPC.sftpList, { serverId, path }),
+    stat: (serverId: string, path: string) => invoke(IPC.sftpStat, { serverId, path }),
+    mkdir: (serverId: string, path: string) =>
+      invoke(IPC.sftpMkdir, { serverId, path }),
+    rename: (serverId: string, from: string, to: string) =>
+      invoke(IPC.sftpRename, { serverId, from, to }),
+    remove: (serverId: string, path: string, recursive?: boolean) =>
+      invoke(IPC.sftpRemove, { serverId, path, recursive: recursive ?? false }),
+    chmod: (serverId: string, path: string, mode: number) =>
+      invoke(IPC.sftpChmod, { serverId, path, mode }),
+    readText: (serverId: string, path: string) =>
+      invoke(IPC.sftpReadText, { serverId, path }),
+    writeText: (
+      serverId: string,
+      path: string,
+      content: string,
+      options?: { expectedModifiedAt?: string; create?: boolean },
+    ) =>
+      invoke(IPC.sftpWriteText, {
+        serverId,
+        path,
+        content,
+        ...(options?.expectedModifiedAt !== undefined
+          ? { expectedModifiedAt: options.expectedModifiedAt }
+          : {}),
+        create: options?.create ?? false,
+      }),
+    upload: (serverId: string, remoteDir: string) =>
+      invoke(IPC.sftpUpload, { serverId, remoteDir }),
+    download: (serverId: string, remotePath: string) =>
+      invoke(IPC.sftpDownload, { serverId, remotePath }),
+    transfers: () => invoke(IPC.sftpTransfers, undefined),
+    cancelTransfer: (id: string) => invoke(IPC.sftpCancelTransfer, { id }),
+    clearFinishedTransfers: () => invoke(IPC.sftpClearFinishedTransfers, undefined),
+  },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {
       if (isMeridianEvent(payload)) listener(payload);
