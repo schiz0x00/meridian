@@ -134,7 +134,12 @@ export class JsonStore<T extends { version: number }> {
 
   update(mutator: (draft: T) => void): T {
     this.ensureLoaded();
-    mutator(this.dataValue);
+    // Clone-commit: if the mutator throws part-way (e.g. backup import
+    // validation), the live state must not keep the partial mutations —
+    // they would otherwise be persisted by the next unrelated flush.
+    const draft = clone(this.dataValue);
+    mutator(draft);
+    this.dataValue = draft;
     this.dirty = true;
     this.scheduleSave();
     return this.dataValue;

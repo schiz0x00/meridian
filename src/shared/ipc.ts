@@ -1,8 +1,23 @@
-import type { FilePurpose, SettingsPatch, WindowAction } from "./schemas";
+import type {
+  FilePurpose,
+  GroupInput,
+  KeyGenerateInput,
+  KeyImportInput,
+  ServerInput,
+  SettingsPatch,
+  WindowAction,
+} from "./schemas";
 import type {
   BootstrapSnapshot,
+  Group,
+  HostKeyInfo,
+  KeyInstallResult,
+  KeyMeta,
+  KnownHostSnapshot,
   LogEntry,
   MonitoringState,
+  ServerSnapshot,
+  ServerTestResult,
   Settings,
   ToastPayload,
 } from "./types";
@@ -26,6 +41,23 @@ export const IPC = {
   shellPickFile: "shell:pickFile",
   shellPickSaveFile: "shell:pickSaveFile",
   testPing: "test:ping",
+  serversList: "servers:list",
+  serversCreate: "servers:create",
+  serversUpdate: "servers:update",
+  serversDelete: "servers:delete",
+  serversDuplicate: "servers:duplicate",
+  serversTest: "servers:test",
+  groupsCreate: "groups:create",
+  groupsUpdate: "groups:update",
+  groupsDelete: "groups:delete",
+  keysList: "keys:list",
+  keysGenerate: "keys:generate",
+  keysImport: "keys:import",
+  keysDelete: "keys:delete",
+  keysInstall: "keys:install",
+  hostKeysList: "hostKeys:list",
+  hostKeysAccept: "hostKeys:accept",
+  hostKeysRemove: "hostKeys:remove",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -94,7 +126,11 @@ export type IpcResult<T> =
 export type MeridianEvent =
   | { type: "settings:changed"; settings: Settings }
   | { type: "toast"; toast: ToastPayload }
-  | { type: "monitoring:state"; state: MonitoringState };
+  | { type: "monitoring:state"; state: MonitoringState }
+  | { type: "servers:changed"; servers: ServerSnapshot[] }
+  | { type: "groups:changed"; groups: Group[] }
+  | { type: "keys:changed"; keys: KeyMeta[] }
+  | { type: "hostkeys:changed"; knownHosts: KnownHostSnapshot[] };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -156,6 +192,35 @@ export interface MeridianApi {
   };
   readonly test: {
     ping(): Promise<{ pong: true; now: number }>;
+  };
+  readonly servers: {
+    list(): Promise<ServerSnapshot[]>;
+    create(input: ServerInput): Promise<ServerSnapshot>;
+    update(
+      id: string,
+      input: ServerInput,
+      options?: { clearPassword?: boolean; clearPassphrase?: boolean },
+    ): Promise<ServerSnapshot>;
+    remove(id: string): Promise<{ deleted: true }>;
+    duplicate(id: string, name?: string): Promise<ServerSnapshot>;
+    test(input: ServerInput & { serverId?: string }): Promise<ServerTestResult>;
+  };
+  readonly groups: {
+    create(input: GroupInput): Promise<Group>;
+    update(id: string, input: GroupInput): Promise<Group>;
+    remove(id: string): Promise<{ deleted: true }>;
+  };
+  readonly keys: {
+    list(): Promise<KeyMeta[]>;
+    generate(input: KeyGenerateInput): Promise<KeyMeta>;
+    import(input: KeyImportInput): Promise<KeyMeta>;
+    remove(id: string): Promise<{ deleted: true }>;
+    install(keyId: string, serverId: string): Promise<KeyInstallResult>;
+  };
+  readonly hostKeys: {
+    list(): Promise<KnownHostSnapshot[]>;
+    accept(hostKey: HostKeyInfo, replace?: boolean): Promise<KnownHostSnapshot>;
+    remove(host: string, port: number, keyType: string): Promise<{ removed: boolean }>;
   };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }

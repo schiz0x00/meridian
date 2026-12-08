@@ -12,10 +12,17 @@ import type { JsonStore } from "../store/store";
 import type { SecretStore } from "../store/secrets";
 import { registerAppIpc } from "./app";
 import { registerBackupIpc } from "./backup";
+import { registerGroupsIpc } from "./groups";
+import { registerHostKeysIpc } from "./hostkeys";
+import { registerKeysIpc } from "./keys";
 import { registerLogsIpc } from "./logs";
+import { registerServersIpc } from "./servers";
 import { registerSettingsIpc } from "./settings";
 import { registerShellIpc } from "./shell";
 import { registerTestIpc } from "./test";
+import { ConnectionManager } from "../ssh/connection-manager";
+import { InventoryService } from "../services/inventory";
+import { KeyService } from "../services/keys";
 
 export interface IpcContext {
   store: JsonStore<PersistedState>;
@@ -23,6 +30,31 @@ export interface IpcContext {
   logger: Logger;
   paths: AppPaths;
   version: string;
+  connectionManager?: ConnectionManager;
+}
+
+/** Connection managers created by registerAllIpc; closed on app quit. */
+export const registeredConnectionManagers: ConnectionManager[] = [];
+
+/**
+ * Shut down every registered connection manager (app quit path).
+ * Managers are de-registered and reject further acquires.
+ */
+export async function closeAllConnections(): Promise<void> {
+  const managers = [...registeredConnectionManagers];
+  registeredConnectionManagers.length = 0;
+  await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
+}
+
+/**
+ * Close pooled connections WITHOUT shutting managers down or
+ * de-registering them (e.g. after backup import replaces server
+ * records). The next acquire reconnects with fresh profiles.
+ */
+export async function closeAllPooledConnections(): Promise<void> {
+  await Promise.all(
+    registeredConnectionManagers.map((m) => m.closeAll().catch(() => undefined)),
+  );
 }
 
 export interface RegisterHandlerOptions {
@@ -132,4 +164,35 @@ export function registerAllIpc(ctx: IpcContext): void {
   registerBackupIpc(ctx);
   registerShellIpc(ctx);
   registerTestIpc(ctx);
+
+  // One shared connection pool + inventory/key services for the whole app.
+  const connectionManager =
+    ctx.connectionManager ??
+    new ConnectionManager({
+      store: ctx.store,
+      secrets: ctx.secrets,
+      logger: ctx.logger,
+    });
+  const inventory = new InventoryService({
+    store: ctx.store,
+    secrets: ctx.secrets,
+    logger: ctx.logger,
+    emit: broadcast,
+    connectionManager,
+  });
+  const keys = new KeyService({
+    store: ctx.store,
+    secrets: ctx.secrets,
+    logger: ctx.logger,
+    emit: broadcast,
+    connectionManager,
+  });
+
+  registerServersIpc(ctx, inventory);
+  registerGroupsIpc(ctx, inventory);
+  registerKeysIpc(ctx, keys);
+  registerHostKeysIpc(ctx);
+
+  // Register connection manager shutdown on app quit handled by caller.
+  registeredConnectionManagers.push(connectionManager);
 }

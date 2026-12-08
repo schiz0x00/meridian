@@ -6,7 +6,14 @@ import { z } from "zod";
 
 export const isoDateTimeSchema = z.string().min(1);
 export const idSchema = z.string().min(1).max(128);
-export const hostSchema = z.string().trim().min(1).max(255);
+export const hostSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .refine((v) => !/[\s\p{Cc}]/u.test(v), {
+    message: "Host must not contain whitespace or control characters",
+  });
 export const portSchema = z.number().int().min(1).max(65535);
 export const tagSchema = z.string().trim().min(1).max(48);
 export const hexColorSchema = z
@@ -299,3 +306,68 @@ export type WindowAction = z.infer<typeof windowActionSchema>;
 export type FilePurpose = z.infer<typeof filePurposeSchema>;
 export type PickFileInput = z.infer<typeof pickFileSchema>;
 export type PickSaveFileInput = z.infer<typeof pickSaveFileSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* SSH foundation IPC payloads                                                 */
+/* -------------------------------------------------------------------------- */
+
+export const hostKeyInfoSchema = z.object({
+  host: hostSchema,
+  port: portSchema,
+  keyType: z.string().min(1).max(80),
+  fingerprint: z
+    .string()
+    .min(1)
+    .max(512)
+    .regex(/^SHA256:[A-Za-z0-9+/]+={0,2}$/, "Expected a SHA256 fingerprint"),
+  publicKey: z.string().min(1).max(200_000),
+});
+
+export const serverIdSchema = z.object({ id: idSchema });
+
+export const serverUpdateSchema = z.object({
+  id: idSchema,
+  input: serverInputSchema,
+  clearPassword: z.boolean().default(false),
+  clearPassphrase: z.boolean().default(false),
+});
+
+export const serverDuplicateSchema = z.object({
+  id: idSchema,
+  name: z.string().trim().min(1).max(120).optional(),
+});
+
+export const serverTestSchema = serverInputSchema.extend({
+  serverId: idSchema.optional(),
+});
+
+export const groupUpdateSchema = z.object({
+  id: idSchema,
+  input: groupSchema,
+});
+
+export const keyInstallSchema = z.object({
+  keyId: idSchema,
+  serverId: idSchema,
+});
+
+export const hostKeyAcceptSchema = z.object({
+  hostKey: hostKeyInfoSchema,
+  replace: z.boolean().default(false),
+});
+
+export const hostKeyRemoveSchema = z.object({
+  host: hostSchema,
+  port: portSchema,
+  keyType: z.string().min(1).max(80),
+});
+
+export type HostKeyInfoInput = z.infer<typeof hostKeyInfoSchema>;
+export type ServerIdInput = z.infer<typeof serverIdSchema>;
+export type ServerUpdateInput = z.infer<typeof serverUpdateSchema>;
+export type ServerDuplicateInput = z.infer<typeof serverDuplicateSchema>;
+export type ServerTestInput = z.infer<typeof serverTestSchema>;
+export type GroupUpdateInput = z.infer<typeof groupUpdateSchema>;
+export type KeyInstallInput = z.infer<typeof keyInstallSchema>;
+export type HostKeyAcceptInput = z.infer<typeof hostKeyAcceptSchema>;
+export type HostKeyRemoveInput = z.infer<typeof hostKeyRemoveSchema>;

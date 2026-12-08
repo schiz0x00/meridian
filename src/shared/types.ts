@@ -174,6 +174,12 @@ export interface KeyMeta {
   updatedAt: IsoTimestamp;
 }
 
+export interface KeyInstallResult {
+  installed: boolean;
+  alreadyPresent: boolean;
+  path: string;
+}
+
 export interface Snippet {
   id: string;
   name: string;
@@ -261,6 +267,26 @@ export interface ProxyProfile {
   passwordRef?: string;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
+}
+
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+  publicKey: string;
+}
+
+export interface ServerTestResult {
+  reachable: boolean;
+  authenticated: boolean;
+  latencyMs: number;
+  hostKey: HostKeyInfo | null;
+  hostKeyTrusted: boolean;
+  hostname?: string;
+  os?: string;
+  kernel?: string;
+  error?: { code: string; message: string };
 }
 
 export interface KnownHost {

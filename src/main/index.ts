@@ -5,7 +5,7 @@ import { addAllowedOrigin } from "./security";
 import { createDefaultState } from "./store/defaults";
 import { JsonStore } from "./store/store";
 import { SecretStore } from "./store/secrets";
-import { registerAllIpc } from "./ipc/index";
+import { closeAllConnections, registerAllIpc } from "./ipc/index";
 import type { IpcContext } from "./ipc/index";
 import { bindWindowStore, createMainWindow, getMainWindow } from "./window";
 import type { PersistedState } from "../shared/types";
@@ -136,6 +136,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on("before-quit", () => {
+    void closeAllConnections();
     try {
       store?.flush();
     } catch (error) {

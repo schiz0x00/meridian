@@ -1,0 +1,921 @@
+import { Client } from "ssh2";
+import type { ClientChannel, ConnectConfig, SFTPWrapper } from "ssh2";
+import { SocksClient } from "socks";
+import type { Duplex } from "node:stream";
+import { MeridianError } from "../../shared/ipc";
+import type { ProxyProfile, ServerProfile } from "../../shared/types";
+import type { Logger } from "../logger";
+import type { KnownHostsState } from "./host-keys";
+import { verifyHostKey } from "./host-keys";
+import { normalizeSshError, sshErrorMessage } from "./errors";
+import type { SshErrorContext } from "./errors";
+import type { HostKeyInfo } from "../../shared/types";
+
+/* -------------------------------------------------------------------------- */
+/* Types                                                                       */
+/* -------------------------------------------------------------------------- */
+
+export type SshConnectionStatus = "idle" | "connecting" | "ready" | "error" | "closed";
+
+export type SshLogger = Pick<Logger, "debug" | "info" | "warn" | "error">;
+
+export interface SshConnectionDeps {
+  server: ServerProfile;
+  resolveServer(id: string): ServerProfile | null | undefined;
+  resolveProxy(id: string): ProxyProfile | null | undefined;
+  resolveSecret(ref: string): string | null;
+  knownHostsState: KnownHostsState;
+  logger: SshLogger;
+  connectTimeoutMs?: number;
+}
+
+export interface ExecResult {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+}
+
+export interface ExecOptions {
+  timeoutMs?: number;
+  maxBytes?: number;
+}
+
+export interface ShellOptions {
+  cols?: number;
+  rows?: number;
+  term?: string;
+  height?: number;
+  width?: number;
+  /** Pass-through for ssh2 `shell` options. */
+  [key: string]: unknown;
+}
+
+interface ConnectTarget {
+  host: string;
+  port: number;
+  jumpServerId?: string;
+}
+
+/** `key:<id>` secret ref. */
+export function serverKeySecretRef(keyId: string): string {
+  return `key:${keyId}`;
+}
+
+/** `keypass:<id>` secret ref. */
+export function serverKeyPassphraseSecretRef(keyId: string): string {
+  return `keypass:${keyId}`;
+}
+
+const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+const DEFAULT_EXEC_TIMEOUT_MS = 15_000;
+const DEFAULT_EXEC_MAX_BYTES = 2_000_000;
+const MAX_JUMP_DEPTH = 3;
+
+type PendingReject = (error: MeridianError) => void;
+
+/* -------------------------------------------------------------------------- */
+/* SshConnection                                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One SSH connection to a server profile, with transport resolution
+ * (direct / jump host / SOCKS5 proxy / failover), host-key verification
+ * against known hosts, password + key + keyboard-interactive auth.
+ */
+export class SshConnection {
+  readonly server: ServerProfile;
+  private readonly resolveServer: (id: string) => ServerProfile | null | undefined;
+  private readonly resolveProxy: (id: string) => ProxyProfile | null | undefined;
+  private readonly resolveSecret: (ref: string) => string | null;
+  private readonly knownHostsState: KnownHostsState;
+  private readonly logger: SshLogger;
+  private readonly connectTimeoutMs: number;
+
+  private client: Client | null = null;
+  private jumpConnections: SshConnection[] = [];
+  private statusValue: SshConnectionStatus = "idle";
+  private lastErrorValue: MeridianError | null = null;
+  private latencyMsValue: number | null = null;
+  private connectPromise: Promise<void> | null = null;
+  private readonly pending = new Set<PendingReject>();
+  private observedHostKeyValue: HostKeyInfo | null = null;
+  private hostKeyVerdictValue: "trusted" | "unknown" | "mismatch" | null = null;
+
+  constructor(deps: SshConnectionDeps) {
+    this.server = deps.server;
+    this.resolveServer = deps.resolveServer;
+    this.resolveProxy = deps.resolveProxy;
+    this.resolveSecret = deps.resolveSecret;
+    this.knownHostsState = deps.knownHostsState;
+    this.logger = deps.logger;
+    this.connectTimeoutMs = deps.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+  }
+
+  get status(): SshConnectionStatus {
+    return this.statusValue;
+  }
+
+  /** Method (not inline) so TS narrowing after `"connecting"` assignments
+   *  doesn't hide a racing close() during awaits. */
+  private isClosed(): boolean {
+    return this.statusValue === "closed";
+  }
+
+  get lastError(): MeridianError | null {
+    return this.lastErrorValue;
+  }
+
+  get latencyMs(): number | null {
+    return this.latencyMsValue;
+  }
+
+  /** Host key observed on the wire during verification, if any. */
+  get observedHostKey(): HostKeyInfo | null {
+    return this.observedHostKeyValue;
+  }
+
+  /** Last host-key verification verdict. */
+  get hostKeyVerdict(): "trusted" | "unknown" | "mismatch" | null {
+    return this.hostKeyVerdictValue;
+  }
+
+  /** Connect. Resolves transport, verifies host key, authenticates. */
+  async connect(): Promise<void> {
+    if (this.statusValue === "ready") return;
+    if (this.statusValue === "closed") {
+      throw new MeridianError("CANCELLED", "Connection is closed");
+    }
+    // Concurrent callers share the single in-flight attempt; a second
+    // attempt would overwrite `this.client` and leak the first socket.
+    if (this.connectPromise) return this.connectPromise;
+    const attempt = this.attemptConnect();
+    this.connectPromise = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (this.connectPromise === attempt) this.connectPromise = null;
+    }
+  }
+
+  private async attemptConnect(): Promise<void> {
+    this.statusValue = "connecting";
+    this.lastErrorValue = null;
+    this.observedHostKeyValue = null;
+    this.hostKeyVerdictValue = null;
+    // Retrying after a failure: drop the previous attempt's client/jumps
+    // instead of leaking them under the new attempt.
+    await this.teardownClient();
+    await this.closeJumpConnections();
+    const startedAt = Date.now();
+    const errorContext: SshErrorContext = {
+      operation: "connect",
+      host: this.server.host,
+      port: this.server.port,
+      serverName: this.server.name,
+    };
+
+    const chain = [this.server.id].filter((id) => id.length > 0);
+
+    try {
+      const primary: ConnectTarget = {
+        host: this.server.host,
+        port: this.server.port,
+        ...(this.server.jumpServerId ? { jumpServerId: this.server.jumpServerId } : {}),
+      };
+      try {
+        await this.establish(primary, chain, 0);
+      } catch (error) {
+        const normalized = normalizeSshError(error, errorContext);
+        const failover = this.server.failover;
+        if (
+          failover &&
+          (normalized.code === "NETWORK" || normalized.code === "TIMEOUT")
+        ) {
+          this.logger.warn("Primary target failed; trying failover", {
+            host: failover.host,
+            port: failover.port,
+            code: normalized.code,
+          });
+          // Tear down the failed primary attempt (client + any jump hops
+          // it opened) before retrying, or those sockets leak.
+          await this.teardownClient();
+          await this.closeJumpConnections();
+          // Failover target retried exactly once; never retried itself.
+          await this.establish(
+            {
+              host: failover.host,
+              port: failover.port,
+              ...(failover.jumpServerId ? { jumpServerId: failover.jumpServerId } : {}),
+            },
+            chain,
+            0,
+          );
+        } else {
+          throw error;
+        }
+      }
+      if (this.isClosed()) throw new MeridianError("CANCELLED", "Connection is closed");
+      this.statusValue = "ready";
+      this.latencyMsValue = Date.now() - startedAt;
+    } catch (error) {
+      const normalized = this.hostKeyError() ?? normalizeSshError(error, errorContext);
+      // A close() racing this attempt wins: never resurrect "closed" to "error".
+      if (!this.isClosed()) this.statusValue = "error";
+      this.lastErrorValue = normalized;
+      await this.teardownClient();
+      await this.closeJumpConnections();
+      throw normalized;
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* exec                                                                */
+  /* ------------------------------------------------------------------ */
+
+  async exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+    const client = this.assertReady("exec");
+    const timeoutMs = options.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
+    const maxBytes = options.maxBytes ?? DEFAULT_EXEC_MAX_BYTES;
+
+    return new Promise<ExecResult>((resolve, reject) => {
+      let settled = false;
+      let stream: ClientChannel | null = null;
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
+      let exitCode: number | null = null;
+
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        this.pending.delete(rejectOnce);
+      };
+
+      const rejectOnce = (error: MeridianError): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+
+      const resolveOnce = (result: ExecResult): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        try {
+          stream?.close();
+        } catch {
+          // best effort
+        }
+        rejectOnce(
+          new MeridianError(
+            "TIMEOUT",
+            `Command timed out after ${timeoutMs} ms on ${this.server.name}`,
+          ),
+        );
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.pending.add(rejectOnce);
+
+      const quotaFail = (kind: string): void => {
+        try {
+          stream?.close();
+        } catch {
+          // best effort
+        }
+        try {
+          stream?.destroy();
+        } catch {
+          // best effort
+        }
+        rejectOnce(
+          new MeridianError(
+            "QUOTA",
+            `Command output exceeded ${maxBytes} byte cap (${kind}) on ${this.server.name}`,
+          ),
+        );
+      };
+
+      try {
+        client.exec(command, (err, s) => {
+          if (err) {
+            rejectOnce(
+              normalizeSshError(err, { operation: "exec", host: this.server.host }),
+            );
+            return;
+          }
+          stream = s;
+          s.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            stdoutBytes += chunk.length;
+            if (stdoutBytes > maxBytes) {
+              quotaFail("stdout");
+              return;
+            }
+            stdoutChunks.push(chunk);
+          });
+          s.stderr.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            stderrBytes += chunk.length;
+            if (stderrBytes > maxBytes) {
+              quotaFail("stderr");
+              return;
+            }
+            stderrChunks.push(chunk);
+          });
+          s.on("error", (streamError: unknown) => {
+            rejectOnce(
+              normalizeSshError(streamError, {
+                operation: "exec",
+                host: this.server.host,
+              }),
+            );
+          });
+          s.on("exit", (code: number | null) => {
+            exitCode = typeof code === "number" ? code : null;
+          });
+          s.on("close", () => {
+            resolveOnce({
+              stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+              stderr: Buffer.concat(stderrChunks).toString("utf8"),
+              code: exitCode,
+            });
+          });
+        });
+      } catch (error) {
+        rejectOnce(
+          normalizeSshError(error, { operation: "exec", host: this.server.host }),
+        );
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Shell / SFTP / forwarding (thin wrappers for later tasks)           */
+  /* ------------------------------------------------------------------ */
+
+  async openShell(options: ShellOptions = {}): Promise<ClientChannel> {
+    const client = this.assertReady("openShell");
+    const { cols, rows, term, height, width, ...rest } = options;
+    const window = {
+      ...rest,
+      term: term ?? "xterm-256color",
+      cols: cols ?? 80,
+      rows: rows ?? 24,
+      ...(height !== undefined ? { height } : {}),
+      ...(width !== undefined ? { width } : {}),
+    };
+    return new Promise<ClientChannel>((resolve, reject) => {
+      let settled = false;
+      const rejectOnce = (error: MeridianError): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(rejectOnce);
+        reject(error);
+      };
+      this.pending.add(rejectOnce);
+      try {
+        client.shell(window, (err, stream) => {
+          if (err) {
+            rejectOnce(
+              normalizeSshError(err, {
+                operation: "openShell",
+                host: this.server.host,
+              }),
+            );
+            return;
+          }
+          if (settled) return;
+          settled = true;
+          this.pending.delete(rejectOnce);
+          resolve(stream);
+        });
+      } catch (error) {
+        rejectOnce(
+          normalizeSshError(error, { operation: "openShell", host: this.server.host }),
+        );
+      }
+    });
+  }
+
+  async openSftp(): Promise<SFTPWrapper> {
+    const client = this.assertReady("openSftp");
+    return new Promise<SFTPWrapper>((resolve, reject) => {
+      let settled = false;
+      const rejectOnce = (error: MeridianError): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(rejectOnce);
+        reject(error);
+      };
+      this.pending.add(rejectOnce);
+      try {
+        client.sftp((err, sftp) => {
+          if (err) {
+            rejectOnce(
+              normalizeSshError(err, { operation: "openSftp", host: this.server.host }),
+            );
+            return;
+          }
+          if (settled) return;
+          settled = true;
+          this.pending.delete(rejectOnce);
+          resolve(sftp);
+        });
+      } catch (error) {
+        rejectOnce(
+          normalizeSshError(error, { operation: "openSftp", host: this.server.host }),
+        );
+      }
+    });
+  }
+
+  async forwardOut(dstHost: string, dstPort: number): Promise<ClientChannel> {
+    const client = this.assertReady("forwardOut");
+    return new Promise<ClientChannel>((resolve, reject) => {
+      let settled = false;
+      const rejectOnce = (error: MeridianError): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(rejectOnce);
+        reject(error);
+      };
+      this.pending.add(rejectOnce);
+      try {
+        client.forwardOut("127.0.0.1", 0, dstHost, dstPort, (err, stream) => {
+          if (err) {
+            rejectOnce(
+              normalizeSshError(err, {
+                operation: "forwardOut",
+                host: dstHost,
+                port: dstPort,
+              }),
+            );
+            return;
+          }
+          if (settled) return;
+          settled = true;
+          this.pending.delete(rejectOnce);
+          resolve(stream);
+        });
+      } catch (error) {
+        rejectOnce(
+          normalizeSshError(error, { operation: "forwardOut", host: dstHost }),
+        );
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* close                                                               */
+  /* ------------------------------------------------------------------ */
+
+  async close(): Promise<void> {
+    if (this.statusValue === "closed") return;
+    this.statusValue = "closed";
+    // Reject everything still in flight.
+    const pending = [...this.pending];
+    this.pending.clear();
+    const cancelled = new MeridianError(
+      "CANCELLED",
+      `Connection to ${this.server.name} closed`,
+    );
+    for (const reject of pending) reject(cancelled);
+    await this.teardownClient();
+    await this.closeJumpConnections();
+  }
+
+  private async closeJumpConnections(): Promise<void> {
+    const jumps = this.jumpConnections;
+    this.jumpConnections = [];
+    for (const jump of jumps) {
+      try {
+        await jump.close();
+      } catch {
+        // best effort
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Transport                                                           */
+  /* ------------------------------------------------------------------ */
+
+  private async establish(
+    target: ConnectTarget,
+    chain: string[],
+    depth: number,
+  ): Promise<void> {
+    // Per-target verdict reset: a failover attempt must not inherit the
+    // primary target's unknown/mismatch verdict (wrong host in errors).
+    this.observedHostKeyValue = null;
+    this.hostKeyVerdictValue = null;
+    const sock = await this.resolveSocket(target, chain, depth);
+    let config;
+    try {
+      config = this.buildConnectConfig(target);
+    } catch (error) {
+      // Auth resolution failed after a socket/jump was opened: don't leak it.
+      try {
+        sock?.destroy();
+      } catch {
+        // best effort
+      }
+      throw error;
+    }
+    if (sock) config.sock = sock;
+    await this.openClient(config, target);
+  }
+
+  private async resolveSocket(
+    target: ConnectTarget,
+    chain: string[],
+    depth: number,
+  ): Promise<Duplex | undefined> {
+    // Jump host (recursive) takes precedence; else SOCKS5 proxy; else direct.
+    if (target.jumpServerId) {
+      return this.connectViaJump(target, chain, depth);
+    }
+    if (this.server.proxyId) {
+      return this.connectViaSocks(target);
+    }
+    return undefined;
+  }
+
+  private async connectViaJump(
+    target: ConnectTarget,
+    chain: string[],
+    depth: number,
+  ): Promise<Duplex> {
+    const jumpId = target.jumpServerId;
+    if (!jumpId) {
+      throw new MeridianError("VALIDATION", "Jump host id is missing");
+    }
+    if (chain.includes(jumpId)) {
+      throw new MeridianError(
+        "CONFLICT",
+        `Jump host cycle detected involving server '${jumpId}'; ` +
+          `chain: ${[...chain, jumpId].join(" -> ")}`,
+      );
+    }
+    if (depth + 1 > MAX_JUMP_DEPTH) {
+      throw new MeridianError(
+        "CONFLICT",
+        `Jump host chain exceeds maximum depth of ${MAX_JUMP_DEPTH}`,
+      );
+    }
+    const jumpServer = this.resolveServer(jumpId);
+    if (!jumpServer) {
+      throw new MeridianError(
+        "NOT_FOUND",
+        `Jump host server '${jumpId}' was not found`,
+      );
+    }
+
+    const jumpConnection = new SshConnection({
+      server: jumpServer,
+      resolveServer: this.resolveServer,
+      resolveProxy: this.resolveProxy,
+      resolveSecret: this.resolveSecret,
+      knownHostsState: this.knownHostsState,
+      logger: this.logger,
+      connectTimeoutMs: this.connectTimeoutMs,
+    });
+    this.jumpConnections.push(jumpConnection);
+    // Note: recursion is bounded by MAX_JUMP_DEPTH + cycle detection.
+    await jumpConnection.connectWithChain([...chain, jumpId], depth + 1);
+
+    try {
+      return await jumpConnection.forwardOut(target.host, target.port);
+    } catch (error) {
+      try {
+        await jumpConnection.close();
+      } catch {
+        // best effort
+      }
+      throw error;
+    }
+  }
+
+  /** Internal connect with an explicit jump chain for cycle/depth guarding. */
+  async connectWithChain(chain: string[], depth: number): Promise<void> {
+    if (this.statusValue === "ready") return;
+    if (this.connectPromise) return this.connectPromise;
+    const attempt = this.attemptConnectWithChain(chain, depth);
+    this.connectPromise = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (this.connectPromise === attempt) this.connectPromise = null;
+    }
+  }
+
+  private async attemptConnectWithChain(chain: string[], depth: number): Promise<void> {
+    this.statusValue = "connecting";
+    this.lastErrorValue = null;
+    this.observedHostKeyValue = null;
+    this.hostKeyVerdictValue = null;
+    await this.teardownClient();
+    await this.closeJumpConnections();
+    const errorContext: SshErrorContext = {
+      operation: "connect",
+      host: this.server.host,
+      port: this.server.port,
+      serverName: this.server.name,
+    };
+    try {
+      const target: ConnectTarget = {
+        host: this.server.host,
+        port: this.server.port,
+        ...(this.server.jumpServerId ? { jumpServerId: this.server.jumpServerId } : {}),
+      };
+      await this.establish(target, chain, depth);
+      if (this.isClosed()) throw new MeridianError("CANCELLED", "Connection is closed");
+      this.statusValue = "ready";
+    } catch (error) {
+      const normalized = this.hostKeyError() ?? normalizeSshError(error, errorContext);
+      if (!this.isClosed()) this.statusValue = "error";
+      this.lastErrorValue = normalized;
+      await this.teardownClient();
+      await this.closeJumpConnections();
+      throw normalized;
+    }
+  }
+
+  private async connectViaSocks(target: ConnectTarget): Promise<Duplex> {
+    const proxyId = this.server.proxyId;
+    if (!proxyId) throw new MeridianError("VALIDATION", "Proxy id is missing");
+    const proxy = this.resolveProxy(proxyId);
+    if (!proxy) {
+      throw new MeridianError("NOT_FOUND", `Proxy profile '${proxyId}' was not found`);
+    }
+    // SOCKS5 only.
+    if (proxy.authType === "key") {
+      throw new MeridianError(
+        "UNSUPPORTED",
+        `Proxy '${proxy.name}' uses key authentication, which is not supported for SOCKS5 proxies.`,
+      );
+    }
+    let password: string | undefined;
+    if (proxy.passwordRef) {
+      password = this.resolveSecret(proxy.passwordRef) ?? undefined;
+    }
+    try {
+      const { socket } = await SocksClient.createConnection({
+        command: "connect",
+        destination: { host: target.host, port: target.port },
+        proxy: {
+          host: proxy.host,
+          port: proxy.port,
+          type: 5,
+          ...(proxy.authType === "password" && proxy.username
+            ? { userId: proxy.username }
+            : {}),
+          ...(password !== undefined ? { password } : {}),
+        },
+        timeout: this.connectTimeoutMs,
+      });
+      return socket;
+    } catch (error) {
+      throw normalizeSshError(error, {
+        operation: "socks5",
+        host: proxy.host,
+        port: proxy.port,
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* ssh2 client                                                         */
+  /* ------------------------------------------------------------------ */
+
+  private buildConnectConfig(target: ConnectTarget): ConnectConfig {
+    const auth = this.buildAuth();
+    return {
+      host: target.host,
+      port: target.port,
+      username: auth.username,
+      tryKeyboard: true,
+      keepaliveInterval: Math.max(0, this.server.keepaliveSeconds) * 1000,
+      readyTimeout: this.connectTimeoutMs,
+      agentForward: Boolean(this.server.agentForwarding),
+      ...(auth.password !== undefined ? { password: auth.password } : {}),
+      ...(auth.privateKey !== undefined ? { privateKey: auth.privateKey } : {}),
+      ...(auth.passphrase !== undefined ? { passphrase: auth.passphrase } : {}),
+      hostVerifier: (key: Buffer, verify: (permitted: boolean) => void) => {
+        let verdict: { status: "trusted" | "unknown" | "mismatch"; info: HostKeyInfo };
+        try {
+          verdict = verifyHostKey(this.knownHostsState, target.host, target.port, key);
+        } catch (error) {
+          this.logger.warn("Host key parsing failed", {
+            host: target.host,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          this.hostKeyVerdictValue = "mismatch";
+          verify(false);
+          return;
+        }
+        this.observedHostKeyValue = verdict.info;
+        this.hostKeyVerdictValue = verdict.status;
+        // Never accept an unknown key silently; never auto-replace a mismatch.
+        verify(verdict.status === "trusted");
+      },
+    };
+  }
+
+  private buildAuth(): {
+    username: string;
+    password?: string;
+    privateKey?: string;
+    passphrase?: string;
+  } {
+    const server = this.server;
+    const username = server.username;
+
+    // Password is resolvable regardless of primary auth for keyboard-interactive.
+    const password =
+      server.passwordRef !== undefined
+        ? (this.resolveSecret(server.passwordRef) ?? undefined)
+        : undefined;
+
+    if (server.authType === "password") {
+      return { username, ...(password !== undefined ? { password } : {}) };
+    }
+
+    // Key auth.
+    const keyId = server.keyId;
+    if (!keyId) {
+      throw new MeridianError(
+        "VALIDATION",
+        `Server '${server.name}' has no keyId for key auth`,
+      );
+    }
+    const privateKey = this.resolveSecret(serverKeySecretRef(keyId));
+    if (!privateKey) {
+      throw new MeridianError(
+        "NOT_FOUND",
+        `SSH key '${keyId}' has no stored private key material`,
+      );
+    }
+    const passphraseRef =
+      server.keyPassphraseRef ?? serverKeyPassphraseSecretRef(keyId);
+    const passphrase = this.resolveSecret(passphraseRef) ?? undefined;
+    return {
+      username,
+      ...(password !== undefined ? { password } : {}),
+      privateKey,
+      ...(passphrase !== undefined ? { passphrase } : {}),
+    };
+  }
+
+  private async openClient(
+    config: ConnectConfig,
+    target: ConnectTarget,
+  ): Promise<void> {
+    const client = new Client();
+    this.client = client;
+
+    const keyboardPassword =
+      config.password !== undefined ? String(config.password) : undefined;
+
+    client.on(
+      "keyboard-interactive",
+      (_name, _instructions, _lang, prompts, finish) => {
+        // Answer every prompt with the available password; empty string otherwise.
+        finish(prompts.map(() => keyboardPassword ?? ""));
+      },
+    );
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const settleReject = (error: MeridianError): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(settleReject);
+        reject(error);
+      };
+      const settleResolve = (): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(settleReject);
+        resolve();
+      };
+      this.pending.add(settleReject);
+
+      client.on("error", (error: unknown) => {
+        const normalized =
+          this.hostKeyError() ??
+          normalizeSshError(error, {
+            operation: "connect",
+            host: target.host,
+            port: target.port,
+            serverName: this.server.name,
+          });
+        if (!settled) {
+          settleReject(normalized);
+          return;
+        }
+        // Post-ready errors: mark state and reject in-flight operations.
+        if (this.statusValue === "closed") return;
+        this.statusValue = "error";
+        this.lastErrorValue = normalized;
+        this.failPending(normalized);
+      });
+
+      client.on("close", () => {
+        if (!settled) {
+          settleReject(
+            normalizeSshError(new Error("Connection closed before ready"), {
+              operation: "connect",
+              host: target.host,
+              port: target.port,
+            }),
+          );
+          return;
+        }
+        if (this.statusValue !== "closed") {
+          this.statusValue = "error";
+          this.failPending(
+            new MeridianError(
+              "NETWORK",
+              `Connection to ${this.server.name} was closed`,
+            ),
+          );
+        }
+      });
+
+      try {
+        client.connect(config);
+        // 'ready' event resolves.
+        client.on("ready", () => settleResolve());
+      } catch (error) {
+        settleReject(
+          normalizeSshError(error, { operation: "connect", host: target.host }),
+        );
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Helpers                                                             */
+  /* ------------------------------------------------------------------ */
+
+  private hostKeyError(): MeridianError | null {
+    if (this.hostKeyVerdictValue === "unknown" && this.observedHostKeyValue) {
+      return new MeridianError(
+        "HOST_KEY_UNKNOWN",
+        sshErrorMessage("HOST_KEY_UNKNOWN", {
+          host: this.observedHostKeyValue.host,
+          port: this.observedHostKeyValue.port,
+        }) + ` Fingerprint ${this.observedHostKeyValue.fingerprint}.`,
+        { hostKey: this.observedHostKeyValue },
+      );
+    }
+    if (this.hostKeyVerdictValue === "mismatch" && this.observedHostKeyValue) {
+      return new MeridianError(
+        "HOST_KEY_MISMATCH",
+        sshErrorMessage("HOST_KEY_MISMATCH", {
+          host: this.observedHostKeyValue.host,
+          port: this.observedHostKeyValue.port,
+        }) + ` Got fingerprint ${this.observedHostKeyValue.fingerprint}.`,
+        { hostKey: this.observedHostKeyValue },
+      );
+    }
+    return null;
+  }
+
+  private failPending(error: MeridianError): void {
+    const pending = [...this.pending];
+    this.pending.clear();
+    for (const reject of pending) reject(error);
+  }
+
+  private async teardownClient(): Promise<void> {
+    const client = this.client;
+    this.client = null;
+    if (!client) return;
+    try {
+      client.removeAllListeners();
+      client.end();
+      // Give ssh2 a tick to close the socket; never throw from teardown.
+      await Promise.resolve();
+    } catch {
+      // best effort
+    }
+  }
+
+  private assertReady(operation: string): Client {
+    if (this.statusValue !== "ready" || !this.client) {
+      throw new MeridianError(
+        "NETWORK",
+        `Cannot ${operation}: connection to ${this.server.name} is ${this.statusValue}`,
+      );
+    }
+    return this.client;
+  }
+}

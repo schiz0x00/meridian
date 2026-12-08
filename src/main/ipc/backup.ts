@@ -13,7 +13,7 @@ import type { PersistedState, Settings } from "../../shared/types";
 import { atomicWriteFileSync } from "../store/atomic";
 import { deepMerge } from "../store/store";
 import { getMainWindow } from "../window";
-import { registerHandler, type IpcContext } from "./index";
+import { closeAllPooledConnections, registerHandler, type IpcContext } from "./index";
 
 const BACKUP_VERSION = 1;
 
@@ -160,6 +160,10 @@ export function registerBackupIpc(ctx: IpcContext): void {
 
       const envelope = backupEnvelopeSchema.parse(raw);
       const imported = applyImport(ctx, envelope.data, mode);
+      // Import replaces server records wholesale; pooled SSH connections
+      // still reference the pre-import profiles (possibly to different
+      // hosts). Close the pool (managers stay usable and registered).
+      void closeAllPooledConnections();
       return { canceled: false, mode, imported };
     },
     { logger },

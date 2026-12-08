@@ -34,9 +34,12 @@ pick_dir() {
     printf '%s' "${SHARED_DIR}"
     return 0
   fi
+  # Stable default (not mktemp-random): the test helper must be able to
+  # find the generated client key without parsing this script's stdout.
+  # Keep in sync with tests/integration/helpers/sshd.ts.
   local dir
-  mkdir -p "${TMPDIR:-/tmp/opencode}"
-  dir="${MERIDIAN_SSHD_DIR:-$(mktemp -d "${TMPDIR:-/tmp/opencode}/meridian-sshd.XXXXXX")}"
+  dir="${MERIDIAN_SSHD_DIR:-${TMPDIR:-/tmp}/meridian-sshd-fixture}"
+  mkdir -p "${dir}"
   printf '%s' "${dir}"
 }
 
@@ -67,24 +70,51 @@ generate_fixture() {
   if [ ! -f "${dir}/client_ed25519" ]; then
     "${SSH_KEYGEN_BIN}" -q -t ed25519 -N "" -f "${dir}/client_ed25519" -C "meridian-test-client"
   fi
-  cp "${dir}/client_ed25519.pub" "${dir}/authorized_keys"
-  chmod 600 "${dir}/authorized_keys" "${dir}/host_ed25519" "${dir}/client_ed25519"
+  ensure_client_authorized "${dir}"
+  chmod 600 "${dir}/host_ed25519" "${dir}/client_ed25519"
+}
 
-  cat > "${dir}/sshd_config" <<EOF
-Port ${PORT}
-ListenAddress ${HOST}
-HostKey ${dir}/host_ed25519
-PidFile ${dir}/sshd.pid
-AuthorizedKeysFile ${dir}/authorized_keys
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PubkeyAuthentication yes
-UsePAM no
-StrictModes no
-PermitRootLogin no
-Subsystem sftp internal-sftp
-LogLevel VERBOSE
-EOF
+ensure_client_authorized() {
+  local dir="$1"
+  mkdir -p "${HOME}/.ssh"
+  chmod 700 "${HOME}/.ssh" 2>/dev/null || true
+  touch "${HOME}/.ssh/authorized_keys"
+  chmod 600 "${HOME}/.ssh/authorized_keys" 2>/dev/null || true
+  if ! grep -qxFf "${dir}/client_ed25519.pub" "${HOME}/.ssh/authorized_keys" 2>/dev/null; then
+    # Appending to a file without a trailing newline would merge lines.
+    if [ -s "${HOME}/.ssh/authorized_keys" ] && [ "$(tail -c 1 "${HOME}/.ssh/authorized_keys" | wc -l)" -eq 0 ]; then
+      printf '\n' >> "${HOME}/.ssh/authorized_keys"
+    fi
+    cat "${dir}/client_ed25519.pub" >> "${HOME}/.ssh/authorized_keys"
+  fi
+}
+
+# $2=1 adds the per-source penalty exemption (OpenSSH >= 10 only; callers
+# validate with `sshd -t` and fall back). Without it, the integration
+# suite's intentional wrong-key test gets 127.0.0.1 penalty-boxed and
+# every subsequent test in the run fails with dropped connections.
+write_sshd_config() {
+  local dir="$1"
+  local exempt="${2:-0}"
+  {
+    echo "Port ${PORT}"
+    echo "ListenAddress ${HOST}"
+    echo "HostKey ${dir}/host_ed25519"
+    echo "PidFile ${dir}/sshd.pid"
+    # No AuthorizedKeysFile: defaults to ~/.ssh/authorized_keys (see above).
+    echo "PasswordAuthentication no"
+    echo "KbdInteractiveAuthentication no"
+    echo "PubkeyAuthentication yes"
+    echo "UsePAM no"
+    echo "StrictModes no"
+    echo "PermitRootLogin no"
+    echo "MaxStartups 100"
+    echo "Subsystem sftp internal-sftp"
+    echo "LogLevel VERBOSE"
+    if [ "${exempt}" = "1" ]; then
+      echo "PerSourcePenaltyExemptList 127.0.0.1/32"
+    fi
+  } > "${dir}/sshd_config"
 }
 
 # Ensure the privilege-separation directory exists (read-only fallback ok).
@@ -105,7 +135,7 @@ Meridian test sshd ready
   user:           ${USER_NAME}
   identity:       ${identity}
   host key:       ${dir}/host_ed25519.pub
-  authorized:     ${dir}/authorized_keys
+  authorized:     ~/.ssh/authorized_keys
   config:         ${dir}/sshd_config
   log:            ${dir}/sshd.log
   pidfile:        $(pidfile_of "${dir}")
@@ -126,8 +156,17 @@ cmd_start() {
     return 0
   fi
 
-  if [ ! -f "${dir}/host_ed25519" ] || [ ! -f "${dir}/sshd_config" ]; then
+  if [ ! -f "${dir}/host_ed25519" ] || [ ! -f "${dir}/client_ed25519" ]; then
     generate_fixture "${dir}"
+  fi
+  # sshd reads ~/.ssh/authorized_keys (see ensure_client_authorized):
+  # key-install appends there too, so both sides must agree on the file.
+  ensure_client_authorized "${dir}"
+  # Always (re)write config so fixture fixes reach pre-existing dirs;
+  # fall back without the exemption if this sshd is too old for it.
+  write_sshd_config "${dir}" 1
+  if ! "${SSHD_BIN}" -t -f "${dir}/sshd_config" 2>/dev/null; then
+    write_sshd_config "${dir}" 0
   fi
 
   ensure_priv_sep

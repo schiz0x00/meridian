@@ -15,8 +15,6 @@ import type {
   KnownHostSnapshot,
   MonitoringState,
   PersistedState,
-  ServerProfile,
-  ServerSnapshot,
   SecretsStatus,
 } from "../../shared/types";
 import { isTestMode } from "../paths";
@@ -29,17 +27,8 @@ function nonEmpty(value: string | undefined): boolean {
   return typeof value === "string" && value.length > 0;
 }
 
-export function toServerSnapshot(server: ServerProfile): ServerSnapshot {
-  const { passwordRef, keyPassphraseRef, ...rest } = server;
-
-  const snapshot: ServerSnapshot = {
-    ...rest,
-    hasPassword: nonEmpty(passwordRef),
-    hasKey: nonEmpty(server.keyId),
-    hasKeyPassphrase: nonEmpty(keyPassphraseRef),
-  };
-  return snapshot;
-}
+export { toServerSnapshot } from "../services/inventory";
+import { toServerSnapshot } from "../services/inventory";
 
 function toProviderSnapshot(provider: {
   id: string;

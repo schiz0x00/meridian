@@ -2,7 +2,7 @@
   "name": "meridian",
   "version": "0.1.0",
   "private": true,
-  "description": "Meridian — a secure, local-first server operations console for SSH fleets.",
+  "description": "Meridian \u2014 a secure, local-first server operations console for SSH fleets.",
   "author": "Meridian",
   "license": "MIT",
   "type": "commonjs",
@@ -15,9 +15,10 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run tests/unit",
     "test:e2e": "electron-vite build && xvfb-run -a playwright test",
-    "package": "electron-builder --dir"
+    "package": "electron-builder --dir",
+    "test:integration": "vitest run tests/integration"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
