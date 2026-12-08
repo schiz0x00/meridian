@@ -12,6 +12,7 @@ import type {
   ServerSnapshot,
   ServerTestResult,
   Settings,
+  TerminalSession,
   ToastPayload,
 } from "@shared/types";
 import type {
@@ -259,6 +260,32 @@ export const api = {
   },
   metricsSetPaused(paused: boolean): Promise<MonitoringState> {
     return call(() => bridge().metrics.setPaused(paused));
+  },
+  /* terminal */
+  openTerminal(input: {
+    serverId: string;
+    cols: number;
+    rows: number;
+  }): Promise<TerminalSession> {
+    return call(() => bridge().terminal.open(input));
+  },
+  writeTerminal(sessionId: string, data: string): Promise<void> {
+    return call(() => bridge().terminal.write(sessionId, data));
+  },
+  resizeTerminal(sessionId: string, cols: number, rows: number): Promise<void> {
+    return call(() => bridge().terminal.resize(sessionId, cols, rows));
+  },
+  closeTerminal(sessionId: string): Promise<void> {
+    return call(() => bridge().terminal.close(sessionId));
+  },
+  listTerminals(): Promise<TerminalSession[]> {
+    return call(() => bridge().terminal.list());
+  },
+  ackTerminal(sessionId: string, bytes: number): Promise<void> {
+    return call(() => bridge().terminal.ack(sessionId, bytes));
+  },
+  onTerminalData(listener: (sessionId: string, data: Uint8Array) => void): () => void {
+    return bridge().terminal.onData(listener);
   },
 
   /* events */

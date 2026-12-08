@@ -7,6 +7,7 @@ import { useAppStore } from "./state/app";
 import { useMetricsStore } from "./state/metrics";
 import { useUiStore } from "./state/ui";
 import { subscribeEvents } from "./state/events";
+import { initTerminalManager } from "./lib/terminal-manager";
 import { routeTitle, useRoute, type Route } from "./lib/router";
 import { applyDocumentSettings, prefersDark } from "./lib/theme";
 import { renderRoute } from "./pages";
@@ -42,6 +43,11 @@ export function App() {
       .getState()
       .loadSnapshot(serverIdsKey ? serverIdsKey.split(",") : []);
   }, [serverIdsKey]);
+
+  // Terminal data subscription: once, before any session opens.
+  useEffect(() => {
+    initTerminalManager();
+  }, []);
 
   // Keep ui store route in sync with the hash router.
   useEffect(() => {

@@ -390,21 +390,26 @@ function TerminalSection() {
           )}
         </Field>
 
-        <Field label="Terminal theme">
+        <Field
+          label="Terminal theme"
+          help="Applies immediately to every open terminal."
+        >
           {(p) => (
-            <Select
-              {...p}
-              label="Terminal theme"
-              hideLabel
-              value={t.themeId}
-              onChange={(v) => void push({ terminal: { themeId: v } })}
-              options={themes.map((th) => ({
-                value: th.id,
-                label: th.name,
-                description: th.family,
-              }))}
-              searchThreshold={6}
-            />
+            <span data-testid="settings-terminal-theme">
+              <Select
+                {...p}
+                label="Terminal theme"
+                hideLabel
+                value={t.themeId}
+                onChange={(v) => void push({ terminal: { themeId: v } })}
+                options={themes.map((th) => ({
+                  value: th.id,
+                  label: th.name,
+                  description: th.family,
+                }))}
+                searchThreshold={6}
+              />
+            </span>
           )}
         </Field>
 
