@@ -1,5 +1,9 @@
 import type {
   BootstrapSnapshot,
+  SftpEntry,
+  SftpListing,
+  SftpTextFile,
+  TransferSnapshot,
   Group,
   HostKeyInfo,
   KeyInstallResult,
@@ -286,6 +290,56 @@ export const api = {
   },
   onTerminalData(listener: (sessionId: string, data: Uint8Array) => void): () => void {
     return bridge().terminal.onData(listener);
+  },
+  /* sftp (Files page) */
+  sftp: {
+    home(serverId: string): Promise<string> {
+      return call(() => bridge().sftp.home(serverId));
+    },
+    list(serverId: string, path: string): Promise<SftpListing> {
+      return call(() => bridge().sftp.list(serverId, path));
+    },
+    stat(serverId: string, path: string): Promise<SftpEntry> {
+      return call(() => bridge().sftp.stat(serverId, path));
+    },
+    mkdir(serverId: string, path: string): Promise<void> {
+      return call(() => bridge().sftp.mkdir(serverId, path));
+    },
+    rename(serverId: string, from: string, to: string): Promise<void> {
+      return call(() => bridge().sftp.rename(serverId, from, to));
+    },
+    remove(serverId: string, path: string, recursive?: boolean): Promise<void> {
+      return call(() => bridge().sftp.remove(serverId, path, recursive));
+    },
+    chmod(serverId: string, path: string, mode: number): Promise<void> {
+      return call(() => bridge().sftp.chmod(serverId, path, mode));
+    },
+    readText(serverId: string, path: string): Promise<SftpTextFile> {
+      return call(() => bridge().sftp.readText(serverId, path));
+    },
+    writeText(
+      serverId: string,
+      path: string,
+      content: string,
+      options?: { expectedModifiedAt?: string; create?: boolean },
+    ): Promise<SftpEntry> {
+      return call(() => bridge().sftp.writeText(serverId, path, content, options));
+    },
+    upload(serverId: string, remoteDir: string): Promise<TransferSnapshot[]> {
+      return call(() => bridge().sftp.upload(serverId, remoteDir));
+    },
+    download(serverId: string, remotePath: string): Promise<TransferSnapshot | null> {
+      return call(() => bridge().sftp.download(serverId, remotePath));
+    },
+    transfers(): Promise<TransferSnapshot[]> {
+      return call(() => bridge().sftp.transfers());
+    },
+    cancelTransfer(id: string): Promise<void> {
+      return call(() => bridge().sftp.cancelTransfer(id));
+    },
+    clearFinishedTransfers(): Promise<void> {
+      return call(() => bridge().sftp.clearFinishedTransfers());
+    },
   },
 
   /* events */

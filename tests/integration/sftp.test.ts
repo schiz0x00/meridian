@@ -238,6 +238,49 @@ describe("SFTP service against local sshd", () => {
   );
 
   it(
+    "list/stat resolve symlink target types; broken links leave it undefined",
+    async () => {
+      const dir = freshDir("linktypes");
+      const targetDir = join(dir, "target-dir");
+      const targetFile = join(dir, "target.txt");
+      mkdirSync(targetDir);
+      writeFileSync(targetFile, "target\n");
+      symlinkSync(targetDir, join(dir, "link-to-dir"), "dir");
+      symlinkSync(targetFile, join(dir, "link-to-file"), "file");
+      symlinkSync(join(dir, "missing"), join(dir, "broken-link"), "file");
+
+      const listing = await sftp.list(serverId, dir);
+      const byName = new Map(listing.entries.map((e) => [e.name, e]));
+
+      const dirLink = byName.get("link-to-dir")!;
+      expect(dirLink.type).toBe("symlink");
+      expect(dirLink.linkTargetType).toBe("directory");
+      expect(dirLink.linkTarget).toContain("target-dir");
+
+      const fileLink = byName.get("link-to-file")!;
+      expect(fileLink.type).toBe("symlink");
+      expect(fileLink.linkTargetType).toBe("file");
+
+      const broken = byName.get("broken-link")!;
+      expect(broken.type).toBe("symlink");
+      expect(broken.linkTargetType).toBeUndefined();
+
+      // The plain targets are not symlinks and carry no linkTargetType.
+      expect(byName.get("target-dir")!.linkTargetType).toBeUndefined();
+      expect(byName.get("target.txt")!.linkTargetType).toBeUndefined();
+
+      const statDirLink = await sftp.stat(serverId, join(dir, "link-to-dir"));
+      expect(statDirLink.type).toBe("symlink");
+      expect(statDirLink.linkTargetType).toBe("directory");
+
+      const statBroken = await sftp.stat(serverId, join(dir, "broken-link"));
+      expect(statBroken.type).toBe("symlink");
+      expect(statBroken.linkTargetType).toBeUndefined();
+    },
+    TIMEOUT,
+  );
+
+  it(
     "writeText preserves the existing file mode",
     async () => {
       const dir = freshDir("modekeep");

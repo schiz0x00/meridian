@@ -218,7 +218,7 @@ function entryType(stats: Stats): SftpEntryType {
 function statsToEntry(
   path: string,
   stats: Stats,
-  extra: { linkTarget?: string } = {},
+  extra: { linkTarget?: string; linkTargetType?: SftpEntryType } = {},
 ): SftpEntry {
   return {
     name: path === "/" ? "/" : posix.basename(path),
@@ -230,6 +230,9 @@ function statsToEntry(
     gid: stats.gid,
     modifiedAt: new Date(stats.mtime * 1000).toISOString(),
     ...(extra.linkTarget !== undefined ? { linkTarget: extra.linkTarget } : {}),
+    ...(extra.linkTargetType !== undefined
+      ? { linkTargetType: extra.linkTargetType }
+      : {}),
   };
 }
 
@@ -869,6 +872,23 @@ export class SftpService {
     });
   }
 
+  /**
+   * Type of the path a symlink points at (by following the link), or
+   * undefined for broken/unresolvable links. Never throws: a bad link must
+   * not fail the listing/stat it appears in.
+   */
+  private async linkTargetType(
+    sftp: SFTPWrapper,
+    path: string,
+  ): Promise<SftpEntryType | undefined> {
+    try {
+      const targetStats = await this.statFollow(sftp, path);
+      return entryType(targetStats) === "symlink" ? undefined : entryType(targetStats);
+    } catch {
+      return undefined;
+    }
+  }
+
   private async entryFor(sftp: SFTPWrapper, path: string): Promise<SftpEntry> {
     const stats = await this.lstat(sftp, path);
     if (stats.isSymbolicLink()) {
@@ -878,7 +898,11 @@ export class SftpService {
       } catch {
         // Broken/unreadable link: still report the symlink entry.
       }
-      return statsToEntry(path, stats, linkTarget !== undefined ? { linkTarget } : {});
+      const targetType = await this.linkTargetType(sftp, path);
+      return statsToEntry(path, stats, {
+        ...(linkTarget !== undefined ? { linkTarget } : {}),
+        ...(targetType !== undefined ? { linkTargetType: targetType } : {}),
+      });
     }
     return statsToEntry(path, stats);
   }
@@ -919,11 +943,11 @@ export class SftpService {
               } catch {
                 // best effort
               }
-              return statsToEntry(
-                childPath,
-                e.attrs,
-                linkTarget !== undefined ? { linkTarget } : {},
-              );
+              const targetType = await this.linkTargetType(sftp, childPath);
+              return statsToEntry(childPath, e.attrs, {
+                ...(linkTarget !== undefined ? { linkTarget } : {}),
+                ...(targetType !== undefined ? { linkTargetType: targetType } : {}),
+              });
             }
             return statsToEntry(childPath, e.attrs);
           }),

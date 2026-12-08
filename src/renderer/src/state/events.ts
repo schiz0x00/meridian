@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { applyDocumentSettings } from "../lib/theme";
 import { useAppStore } from "./app";
 import { useMetricsStore } from "./metrics";
+import { useFilesStore } from "./files";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -64,6 +65,10 @@ export function subscribeEvents(): () => void {
       }
       case "hostkeys:changed": {
         useAppStore.getState().applyKnownHosts(event.knownHosts);
+        break;
+      }
+      case "sftp:transfer": {
+        useFilesStore.getState().applyTransfer(event.transfer);
         break;
       }
     }

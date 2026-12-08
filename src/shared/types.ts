@@ -809,6 +809,11 @@ export interface SftpEntry {
   modifiedAt: IsoTimestamp;
   /** For symlinks. */
   linkTarget?: string;
+  /**
+   * For symlinks: the type of the path the link points at, resolved by
+   * following the link. Undefined for broken links and non-symlinks.
+   */
+  linkTargetType?: SftpEntryType;
 }
 
 export interface SftpListing {
