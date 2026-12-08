@@ -115,6 +115,8 @@ export interface ServerProfile {
   agentForwarding: boolean;
   keepaliveSeconds: number;
   wolMac?: string;
+  /** Wake-on-LAN (T7b, additive): directed broadcast override (default 255.255.255.255). */
+  wolBroadcast?: string;
   defaultInterface?: string;
   hiddenDisks: string[];
   createdAt: IsoTimestamp;
@@ -145,6 +147,8 @@ export interface ServerSnapshot {
   agentForwarding: boolean;
   keepaliveSeconds: number;
   wolMac?: string;
+  /** Wake-on-LAN (T7b, additive): directed broadcast override (default 255.255.255.255). */
+  wolBroadcast?: string;
   defaultInterface?: string;
   hiddenDisks: string[];
   hasPassword: boolean;
@@ -836,6 +840,49 @@ export interface TransferSnapshot {
   error?: { code: string; message: string };
   startedAt?: IsoTimestamp;
   finishedAt?: IsoTimestamp;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Tunnels (T7b)                                                               */
+/* -------------------------------------------------------------------------- */
+
+export interface TunnelSnapshot extends Tunnel {
+  runtime: TunnelRuntime;
+  /** T7b review r1: true when `bindHost` is `0.0.0.0` (reachable from the network). */
+  exposed: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Wake-on-LAN (T7b)                                                           */
+/* -------------------------------------------------------------------------- */
+
+export interface WolWakeInput {
+  mac: string;
+  broadcast?: string;
+  port?: number;
+}
+
+export interface WolWakeResult {
+  sent: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Discovery (T7b)                                                             */
+/* -------------------------------------------------------------------------- */
+
+export interface DiscoveryInterface {
+  name: string;
+  address: string;
+  netmask?: string;
+  cidr?: string;
+}
+
+export interface DiscoveredHost {
+  host: string;
+  port: number;
+  banner?: string;
+  latencyMs: number;
+  knownServerId?: string;
 }
 
 /** Secret store state surfaced to the renderer (never includes key material). */

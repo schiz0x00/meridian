@@ -129,6 +129,18 @@ export const serverInputSchema = z.object({
     .string()
     .regex(/^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/, "Expected a MAC address")
     .optional(),
+  /** Wake-on-LAN (T7b, additive): directed broadcast override, IPv4 only. */
+  wolBroadcast: z
+    .string()
+    .regex(
+      /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/,
+      "Expected an IPv4 broadcast address",
+    )
+    .refine(
+      (v) => v.split(".").every((part) => Number(part) <= 255),
+      "Expected an IPv4 broadcast address",
+    )
+    .optional(),
   defaultInterface: z.string().min(1).max(64).optional(),
   hiddenDisks: z.array(z.string().min(1).max(512)).max(200),
   /** Write-only credential input. Never persisted directly. */
@@ -773,3 +785,47 @@ export type ContainersSaveTemplateInput = z.infer<typeof containersSaveTemplateS
 export type ContainersDeployTemplateInput = z.infer<
   typeof containersDeployTemplateSchema
 >;
+
+/* -------------------------------------------------------------------------- */
+/* Tunnels / WOL / Discovery (T7b) IPC payloads                                */
+/* -------------------------------------------------------------------------- */
+
+/** Tunnel id payload (start/stop/remove). */
+export const tunnelIdSchema = z.object({ id: idSchema });
+
+/** Tunnel update payload: flat TunnelInput nested under `input`. */
+export const tunnelUpdateSchema = z.object({
+  id: idSchema,
+  input: tunnelSchema,
+});
+
+/** Wake-on-LAN by explicit MAC. MAC format is fully validated by the service. */
+export const wolWakeSchema = z.object({
+  mac: z.string().trim().min(1).max(64),
+  broadcast: z
+    .string()
+    .regex(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/, "Expected an IPv4 address")
+    .refine(
+      (v) => v.split(".").every((part) => Number(part) <= 255),
+      "Expected an IPv4 address",
+    )
+    .optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+});
+
+export const wolWakeServerSchema = z.object({ serverId: idSchema });
+
+/** Discovery scan: CIDR range/privacy limits are enforced by the service. */
+export const discoveryScanSchema = z.object({
+  cidr: z.string().trim().min(3).max(64),
+  port: portSchema.optional(),
+});
+
+export const discoveryCancelSchema = z.object({ scanId: idSchema });
+
+export type TunnelIdInput = z.infer<typeof tunnelIdSchema>;
+export type TunnelUpdateInput = z.infer<typeof tunnelUpdateSchema>;
+export type WolWakeInputPayload = z.infer<typeof wolWakeSchema>;
+export type WolWakeServerInput = z.infer<typeof wolWakeServerSchema>;
+export type DiscoveryScanInput = z.infer<typeof discoveryScanSchema>;
+export type DiscoveryCancelInput = z.infer<typeof discoveryCancelSchema>;

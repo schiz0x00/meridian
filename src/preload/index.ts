@@ -6,11 +6,14 @@ import type { IpcResult, MeridianApi, MeridianEvent } from "../shared/ipc";
 import type { WindowAction } from "../shared/ipc";
 import type { SettingsPatch } from "../shared/schemas";
 import type {
+  DiscoveryScanInput,
   GroupInput,
   KeyGenerateInput,
   KeyImportInput,
   ServerInput,
   TerminalOpenInput,
+  TunnelInput,
+  WolWakeInputPayload,
 } from "../shared/schemas";
 import type { FilePurpose } from "../shared/ipc";
 import type { AlertRuleInput, ContainerTemplateInput } from "../shared/schemas";
@@ -293,6 +296,25 @@ const api: MeridianApi = {
     deleteTemplate: (id: string) => invoke(IPC.containersDeleteTemplate, { id }),
     deployTemplate: (id: string, serverIds: string[]) =>
       invoke(IPC.containersDeployTemplate, { id, serverIds }),
+  },
+  /* Tunnels / WOL / Discovery (T7b) */
+  tunnels: {
+    list: () => invoke(IPC.tunnelsList, undefined),
+    create: (input: TunnelInput) => invoke(IPC.tunnelsCreate, input),
+    update: (id: string, input: TunnelInput) =>
+      invoke(IPC.tunnelsUpdate, { id, input }),
+    remove: (id: string) => invoke(IPC.tunnelsRemove, { id }),
+    start: (id: string) => invoke(IPC.tunnelsStart, { id }),
+    stop: (id: string) => invoke(IPC.tunnelsStop, { id }),
+  },
+  wol: {
+    wake: (input: WolWakeInputPayload) => invoke(IPC.wolWake, input),
+    wakeServer: (serverId: string) => invoke(IPC.wolWakeServer, { serverId }),
+  },
+  discovery: {
+    interfaces: () => invoke(IPC.discoveryInterfaces, undefined),
+    scan: (input: DiscoveryScanInput) => invoke(IPC.discoveryScan, input),
+    cancel: (scanId: string) => invoke(IPC.discoveryCancel, { scanId }),
   },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {

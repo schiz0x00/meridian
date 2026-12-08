@@ -32,6 +32,10 @@ import { MetricsService } from "../metrics/service";
 import { registerMetricsIpc } from "./metrics";
 import { AlertEngine } from "../alerts/engine";
 import { registerAlertsIpc } from "./alerts";
+import { DiscoveryService } from "../discovery/service";
+import { registerTunnelsIpc } from "./tunnels";
+import { TunnelService } from "../tunnels/service";
+import { WolService } from "../wol/wol";
 
 export interface IpcContext {
   store: JsonStore<PersistedState>;
@@ -43,6 +47,9 @@ export interface IpcContext {
   metricsService?: MetricsService;
   alertEngine?: AlertEngine;
   containersService?: ContainerService;
+  tunnelService?: TunnelService;
+  wolService?: WolService;
+  discoveryService?: DiscoveryService;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -79,6 +86,11 @@ export const registeredSftpServices: SftpService[] = [];
 /** Container services created by registerAllIpc; shut down on app quit. */
 export const registeredContainerServices: ContainerService[] = [];
 
+/** Networking services (T7b) created by registerAllIpc; shut down on app quit. */
+export const registeredTunnelServices: TunnelService[] = [];
+export const registeredWolServices: WolService[] = [];
+export const registeredDiscoveryServices: DiscoveryService[] = [];
+
 /**
  * Shut down every registered connection manager (app quit path).
  * Managers are de-registered and reject further acquires.
@@ -100,6 +112,15 @@ export async function closeAllConnections(): Promise<void> {
   const containerServices = [...registeredContainerServices];
   registeredContainerServices.length = 0;
   await Promise.all(containerServices.map((s) => s.shutdown().catch(() => undefined)));
+  // Tunnels (T7b) hold connection references too: stop them (and cancel any
+  // discovery scan) before connections close.
+  const tunnelServices = [...registeredTunnelServices];
+  registeredTunnelServices.length = 0;
+  await Promise.all(tunnelServices.map((s) => s.shutdown().catch(() => undefined)));
+  const discoveryServices = [...registeredDiscoveryServices];
+  registeredDiscoveryServices.length = 0;
+  await Promise.all(discoveryServices.map((s) => s.shutdown().catch(() => undefined)));
+  registeredWolServices.length = 0;
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -119,6 +140,10 @@ export async function closeAllPooledConnections(): Promise<void> {
   // End followed container log streams against the still-pooled entries.
   await Promise.all(
     registeredContainerServices.map((s) => s.endAllStreams().catch(() => undefined)),
+  );
+  // Running tunnels reference pooled connections that are about to close.
+  await Promise.all(
+    registeredTunnelServices.map((s) => s.stopAll().catch(() => undefined)),
   );
   await Promise.all(
     registeredConnectionManagers.map((m) => m.closeAll().catch(() => undefined)),
@@ -306,8 +331,24 @@ export function registerAllIpc(ctx: IpcContext): void {
       connectionManager,
     });
   ctx.containersService = containers;
+  const tunnels =
+    ctx.tunnelService ??
+    new TunnelService({
+      store: ctx.store,
+      logger: ctx.logger,
+      emit: broadcast,
+      connectionManager,
+    });
+  ctx.tunnelService = tunnels;
+  const wol =
+    ctx.wolService ?? new WolService({ store: ctx.store, logger: ctx.logger });
+  ctx.wolService = wol;
+  const discovery =
+    ctx.discoveryService ??
+    new DiscoveryService({ store: ctx.store, logger: ctx.logger, emit: broadcast });
+  ctx.discoveryService = discovery;
 
-  registerServersIpc(ctx, inventory, alerts);
+  registerServersIpc(ctx, inventory, alerts, tunnels);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);
   registerHostKeysIpc(ctx);
@@ -316,6 +357,10 @@ export function registerAllIpc(ctx: IpcContext): void {
   registerAlertsIpc(ctx, alerts);
   registerSftpIpc(ctx, sftp);
   registerContainersIpc(ctx, containers);
+  registerTunnelsIpc(ctx, tunnels, wol, discovery);
+  // autoStart tunnels come up after registration; failures become `error`
+  // state in the service and never block app startup.
+  void tunnels.startAutoStart().catch(() => undefined);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
@@ -323,4 +368,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   registeredAlertEngines.push(alerts);
   registeredSftpServices.push(sftp);
   registeredContainerServices.push(containers);
+  registeredTunnelServices.push(tunnels);
+  registeredWolServices.push(wol);
+  registeredDiscoveryServices.push(discovery);
 }

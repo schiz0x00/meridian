@@ -1,13 +1,16 @@
 import type {
   AlertRuleInput,
   ContainerTemplateInput,
+  DiscoveryScanInput,
   FilePurpose,
   GroupInput,
   KeyGenerateInput,
   KeyImportInput,
   ServerInput,
   SettingsPatch,
+  TunnelInput,
   WindowAction,
+  WolWakeInputPayload,
 } from "./schemas";
 import type {
   AlertEvent,
@@ -37,6 +40,8 @@ import type {
   ServerSnapshot,
   ServerTestResult,
   Settings,
+  DiscoveredHost,
+  DiscoveryInterface,
   TerminalSession,
   SftpEntry,
   SftpListing,
@@ -44,6 +49,8 @@ import type {
   TemplateDeployResult,
   ToastPayload,
   TransferSnapshot,
+  TunnelSnapshot,
+  WolWakeResult,
 } from "./types";
 
 /* -------------------------------------------------------------------------- */
@@ -137,6 +144,18 @@ export const IPC = {
   containersSaveTemplate: "containers:saveTemplate",
   containersDeleteTemplate: "containers:deleteTemplate",
   containersDeployTemplate: "containers:deployTemplate",
+  /* Tunnels / WOL / Discovery (T7b) */
+  tunnelsList: "tunnels:list",
+  tunnelsCreate: "tunnels:create",
+  tunnelsUpdate: "tunnels:update",
+  tunnelsRemove: "tunnels:remove",
+  tunnelsStart: "tunnels:start",
+  tunnelsStop: "tunnels:stop",
+  wolWake: "wol:wake",
+  wolWakeServer: "wol:wakeServer",
+  discoveryInterfaces: "discovery:interfaces",
+  discoveryScan: "discovery:scan",
+  discoveryCancel: "discovery:cancel",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -237,7 +256,22 @@ export type MeridianEvent =
       reason: "stopped" | "exited" | "error";
       message?: string;
     }
-  | { type: "containers:templates"; templates: ContainerTemplate[] };
+  | { type: "containers:templates"; templates: ContainerTemplate[] }
+  /* Tunnels / Discovery (T7b) */
+  | { type: "tunnels:changed"; tunnels: TunnelSnapshot[] }
+  | {
+      type: "discovery:progress";
+      scanId: string;
+      scanned: number;
+      total: number;
+      found: DiscoveredHost[];
+    }
+  | {
+      type: "discovery:done";
+      scanId: string;
+      found: DiscoveredHost[];
+      cancelled: boolean;
+    };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -439,10 +473,30 @@ export interface MeridianApi {
     deleteTemplate(id: string): Promise<void>;
     deployTemplate(id: string, serverIds: string[]): Promise<TemplateDeployResult[]>;
   };
+  /* Tunnels / WOL / Discovery (T7b) */
+  readonly tunnels: {
+    list(): Promise<TunnelSnapshot[]>;
+    create(input: TunnelInput): Promise<TunnelSnapshot>;
+    update(id: string, input: TunnelInput): Promise<TunnelSnapshot>;
+    remove(id: string): Promise<void>;
+    start(id: string): Promise<TunnelSnapshot>;
+    stop(id: string): Promise<TunnelSnapshot>;
+  };
+  readonly wol: {
+    wake(input: WolWakeInputPayload): Promise<WolWakeResult>;
+    wakeServer(serverId: string): Promise<WolWakeResult>;
+  };
+  readonly discovery: {
+    interfaces(): Promise<DiscoveryInterface[]>;
+    scan(input: DiscoveryScanInput): Promise<{ scanId: string }>;
+    cancel(scanId: string): Promise<void>;
+  };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }
 
 export type {
+  DiscoveredHost,
+  DiscoveryInterface,
   FilePurpose,
   LogEntry,
   MetricHistoryPoint,
@@ -451,5 +505,8 @@ export type {
   Settings,
   TerminalSession,
   ToastPayload,
+  TunnelSnapshot,
+  TunnelInput,
   WindowAction,
+  WolWakeResult,
 };

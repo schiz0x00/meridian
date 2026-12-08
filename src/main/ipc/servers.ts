@@ -9,6 +9,7 @@ import {
 } from "../../shared/schemas";
 import type { InventoryService } from "../services/inventory";
 import type { AlertEngine } from "../alerts/engine";
+import type { TunnelService } from "../tunnels/service";
 import { registerHandler, type IpcContext } from "./index";
 
 const voidSchema = z.void();
@@ -17,6 +18,7 @@ export function registerServersIpc(
   ctx: IpcContext,
   inventory: InventoryService,
   alerts?: AlertEngine,
+  tunnels?: TunnelService,
 ): void {
   const logger = ctx.logger;
 
@@ -42,9 +44,10 @@ export function registerServersIpc(
   registerHandler(
     IPC.serversDelete,
     serverIdSchema,
-    ({ id }) => {
+    async ({ id }) => {
       const result = inventory.deleteServer(id);
       alerts?.handleServerDeleted(id);
+      await tunnels?.handleServerDeleted(id);
       return result;
     },
     { logger },

@@ -564,6 +564,7 @@ export class InventoryService {
       agentForwarding: input.agentForwarding,
       keepaliveSeconds: input.keepaliveSeconds,
       ...(input.wolMac !== undefined ? { wolMac: input.wolMac } : {}),
+      ...(input.wolBroadcast !== undefined ? { wolBroadcast: input.wolBroadcast } : {}),
       ...(input.defaultInterface !== undefined
         ? { defaultInterface: input.defaultInterface }
         : {}),
@@ -715,6 +716,7 @@ export class InventoryService {
       agentForwarding: input.agentForwarding,
       keepaliveSeconds: input.keepaliveSeconds || DEFAULT_KEEPALIVE_SECONDS,
       ...(input.wolMac !== undefined ? { wolMac: input.wolMac } : {}),
+      ...(input.wolBroadcast !== undefined ? { wolBroadcast: input.wolBroadcast } : {}),
       ...(input.defaultInterface !== undefined
         ? { defaultInterface: input.defaultInterface }
         : {}),

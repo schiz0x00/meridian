@@ -1,5 +1,12 @@
 import { Client } from "ssh2";
-import type { ClientChannel, ConnectConfig, SFTPWrapper } from "ssh2";
+import type {
+  AcceptConnection,
+  ClientChannel,
+  ConnectConfig,
+  RejectConnection,
+  SFTPWrapper,
+  TcpConnectionDetails,
+} from "ssh2";
 import { SocksClient } from "socks";
 import type { Duplex } from "node:stream";
 import { MeridianError } from "../../shared/ipc";
@@ -204,6 +211,19 @@ export interface ShellOptions {
   [key: string]: unknown;
 }
 
+/** Remote-forward (T7b): handler for ssh2 `tcp connection` events. */
+export type TcpConnectionHandler = (
+  details: TcpConnectionDetails,
+  accept: AcceptConnection<ClientChannel>,
+  reject: RejectConnection,
+) => void;
+
+type TcpConnectionListener = (
+  details: TcpConnectionDetails,
+  accept: AcceptConnection<ClientChannel>,
+  reject: RejectConnection,
+) => void;
+
 interface ConnectTarget {
   host: string;
   port: number;
@@ -254,6 +274,13 @@ export class SshConnection {
   private readonly pending = new Set<PendingReject>();
   private observedHostKeyValue: HostKeyInfo | null = null;
   private hostKeyVerdictValue: "trusted" | "unknown" | "mismatch" | null = null;
+  /* T7b: disconnect listeners + remote-forward listener bookkeeping. */
+  private readonly disconnectListeners = new Set<() => void>();
+  private disconnectNotified = false;
+  private readonly forwardListeners = new Map<
+    TcpConnectionHandler,
+    TcpConnectionListener
+  >();
 
   constructor(deps: SshConnectionDeps) {
     this.server = deps.server;
@@ -370,6 +397,7 @@ export class SshConnection {
       }
       if (this.isClosed()) throw new MeridianError("CANCELLED", "Connection is closed");
       this.statusValue = "ready";
+      this.disconnectNotified = false;
       this.latencyMsValue = Date.now() - startedAt;
     } catch (error) {
       const normalized = this.hostKeyError() ?? normalizeSshError(error, errorContext);
@@ -694,6 +722,113 @@ export class SshConnection {
     });
   }
 
+  /**
+   * Remote forwarding (T7b): bind `bindHost:bindPort` on the server via
+   * ssh2 `forwardIn` and route accepted channels to `onConnection`.
+   * Resolves with the actual bound port. Pair with {@link unforwardIn}
+   * using the same handler reference.
+   */
+  async forwardIn(
+    bindHost: string,
+    bindPort: number,
+    onConnection: TcpConnectionHandler,
+  ): Promise<number> {
+    const client = this.assertReady("forwardIn");
+    return new Promise<number>((resolve, reject) => {
+      let settled = false;
+      const listener: TcpConnectionListener = (details, accept, rejectFn) => {
+        try {
+          onConnection(details, accept, rejectFn);
+        } catch {
+          try {
+            rejectFn();
+          } catch {
+            // best effort
+          }
+        }
+      };
+      const rejectOnce = (error: MeridianError): void => {
+        if (settled) return;
+        settled = true;
+        this.pending.delete(rejectOnce);
+        client.removeListener("tcp connection", listener);
+        this.forwardListeners.delete(onConnection);
+        reject(error);
+      };
+      this.pending.add(rejectOnce);
+      this.forwardListeners.set(onConnection, listener);
+      client.on("tcp connection", listener);
+      try {
+        client.forwardIn(bindHost, bindPort, (err, port) => {
+          if (err) {
+            rejectOnce(
+              normalizeSshError(err, {
+                operation: "forwardIn",
+                host: bindHost,
+                port: bindPort,
+              }),
+            );
+            return;
+          }
+          if (settled) return;
+          settled = true;
+          this.pending.delete(rejectOnce);
+          resolve(port);
+        });
+      } catch (error) {
+        rejectOnce(
+          normalizeSshError(error, { operation: "forwardIn", host: bindHost }),
+        );
+      }
+    });
+  }
+
+  /** Undo {@link forwardIn}: drop the listener and unbind on the server. */
+  async unforwardIn(
+    bindHost: string,
+    bindPort: number,
+    onConnection: TcpConnectionHandler,
+  ): Promise<void> {
+    const client = this.client;
+    const listener = this.forwardListeners.get(onConnection);
+    if (listener) {
+      this.forwardListeners.delete(onConnection);
+      client?.removeListener("tcp connection", listener);
+    }
+    if (!client || this.statusValue !== "ready") return;
+    await new Promise<void>((resolve) => {
+      try {
+        client.unforwardIn(bindHost, bindPort, () => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  /**
+   * T7b: subscribe to post-ready disconnects (drop or close()). The
+   * listener fires at most once per ready→down transition; subscribing
+   * again after a reconnect re-arms it. Returns an unsubscribe function.
+   */
+  onDisconnect(listener: () => void): () => void {
+    this.disconnectListeners.add(listener);
+    return () => {
+      this.disconnectListeners.delete(listener);
+    };
+  }
+
+  private notifyDisconnect(): void {
+    if (this.disconnectNotified) return;
+    this.disconnectNotified = true;
+    for (const listener of [...this.disconnectListeners]) {
+      try {
+        listener();
+      } catch {
+        // A broken listener must not break connection teardown.
+      }
+    }
+  }
+
   /* ------------------------------------------------------------------ */
   /* close                                                               */
   /* ------------------------------------------------------------------ */
@@ -708,6 +843,7 @@ export class SshConnection {
       "CANCELLED",
       `Connection to ${this.server.name} closed`,
     );
+    this.notifyDisconnect();
     for (const reject of pending) reject(cancelled);
     await this.teardownClient();
     await this.closeJumpConnections();
@@ -860,6 +996,7 @@ export class SshConnection {
       await this.establish(target, chain, depth);
       if (this.isClosed()) throw new MeridianError("CANCELLED", "Connection is closed");
       this.statusValue = "ready";
+      this.disconnectNotified = false;
     } catch (error) {
       const normalized = this.hostKeyError() ?? normalizeSshError(error, errorContext);
       if (!this.isClosed()) this.statusValue = "error";
@@ -1047,6 +1184,7 @@ export class SshConnection {
         if (this.statusValue === "closed") return;
         this.statusValue = "error";
         this.lastErrorValue = normalized;
+        this.notifyDisconnect();
         this.failPending(normalized);
       });
 
@@ -1063,6 +1201,7 @@ export class SshConnection {
         }
         if (this.statusValue !== "closed") {
           this.statusValue = "error";
+          this.notifyDisconnect();
           this.failPending(
             new MeridianError(
               "NETWORK",
