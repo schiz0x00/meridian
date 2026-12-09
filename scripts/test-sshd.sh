@@ -108,7 +108,10 @@ write_sshd_config() {
     echo "UsePAM no"
     echo "StrictModes no"
     echo "PermitRootLogin no"
-    echo "MaxStartups 100"
+    # start:rate:full. A bare "MaxStartups 100" keeps start at the default
+    # of 10, so sshd randomly drops 30% of handshakes once ten are pending
+    # and parallel test files fail with "Connection lost before handshake".
+    echo "MaxStartups 500:30:1000"
     echo "Subsystem sftp internal-sftp"
     echo "LogLevel VERBOSE"
     if [ "${exempt}" = "1" ]; then
