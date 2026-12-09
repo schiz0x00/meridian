@@ -604,7 +604,7 @@ function ImportKeyModal({ open, onClose }: { open: boolean; onClose: () => void 
           label="Private key"
           required
           error={err("privateKey")}
-          help="Paste the private key, or load it from a file. It is encrypted and never shown again."
+          help="Paste the private key, or load it from a file. Accepted formats: OpenSSH, PEM, PKCS#8, and PuTTY .ppk. It is encrypted and never shown again."
         >
           {(p) => (
             <Textarea

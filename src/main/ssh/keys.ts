@@ -3,6 +3,8 @@ import { utils } from "ssh2";
 import type { ParsedKey } from "ssh2";
 import { MeridianError } from "../../shared/ipc";
 import type { HostKeyInfo } from "../../shared/types";
+import { convertPkcs8PrivateKey, isPkcs8PrivateKey } from "./key-convert";
+import { convertPpkPrivateKey, isPpkPrivateKey } from "./ppk";
 
 /* -------------------------------------------------------------------------- */
 /* Fingerprints                                                                */
@@ -113,8 +115,13 @@ export interface ParsedPrivateKey {
   randomart: string;
   /** Comment embedded in the key file, if any (sanitized, single-line). */
   comment: string;
-  /** The original private key material (trimmed), never logged. */
+  /** The private key material to store (trimmed) — the converted form
+   * when the input was PKCS#8 or a PuTTY `.ppk` file, else the original.
+   * Never logged. */
   privateKey: string;
+  /** True when `privateKey` is a converted, unencrypted form: no
+   * passphrase needs to be stored alongside it. */
+  converted?: boolean;
 }
 
 const NO_PASSPHRASE_MESSAGE_PATTERN = /no passphrase given/i;
@@ -132,9 +139,33 @@ export function parsePrivateKey(
     throw new MeridianError("VALIDATION", "Private key is empty");
   }
 
+  // PKCS#8 PEM and PuTTY `.ppk` files are converted first to a form
+  // ssh2 parses; the converted text is what gets stored (in the
+  // encrypted secret store). PuTTY `ssh-dss` v2 returns null here and
+  // falls through to ssh2's own PPK handling below.
+  let keyText = trimmed;
+  let converted = false;
+  let convertedComment = "";
+  if (isPpkPrivateKey(trimmed)) {
+    const convertedKey = convertPpkPrivateKey(trimmed, passphrase);
+    if (convertedKey !== null) {
+      keyText = convertedKey.privateKey;
+      convertedComment = convertedKey.comment;
+      converted = true;
+    }
+  } else if (isPkcs8PrivateKey(trimmed)) {
+    const convertedKey = convertPkcs8PrivateKey(trimmed, passphrase);
+    keyText = convertedKey.privateKey;
+    convertedComment = convertedKey.comment;
+    converted = true;
+  }
+
   let parsed: ParsedKey | Error;
   try {
-    parsed = utils.parseKey(trimmed, passphrase === undefined ? undefined : passphrase);
+    parsed = utils.parseKey(
+      keyText,
+      converted || passphrase === undefined ? undefined : passphrase,
+    );
   } catch (error) {
     throw new MeridianError(
       "VALIDATION",
@@ -195,8 +226,9 @@ export function parsePrivateKey(
     publicKey: publicKeyOfBlob(publicSsh),
     fingerprint: fingerprintOfBlob(publicSsh),
     randomart: randomArt(publicSsh),
-    comment: sanitizeComment(rawComment),
-    privateKey: trimmed,
+    comment: sanitizeComment(convertedComment || rawComment),
+    privateKey: keyText,
+    converted,
   };
 }
 

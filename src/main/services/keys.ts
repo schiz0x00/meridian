@@ -97,15 +97,23 @@ export class KeyService {
     // Validate the private key + optional passphrase; wrong passphrase -> AUTH_FAILED.
     const parsed = parsePrivateKey(input.privateKey, input.passphrase);
     const comment = input.comment ?? parsed.comment;
+    // Converted keys (PKCS#8 / PuTTY) are stored unencrypted in the
+    // encrypted secret store, so no passphrase is kept for them.
+    const storedPassphrase =
+      parsed.converted === true
+        ? undefined
+        : input.passphrase !== undefined && input.passphrase.length > 0
+          ? input.passphrase
+          : undefined;
     return this.storeKey({
       name: input.name,
       algorithm: parsed.keyType,
       publicKey: parsed.publicKey,
       fingerprint: parsed.fingerprint,
       comment,
-      hasPassphrase: input.passphrase !== undefined && input.passphrase.length > 0,
+      hasPassphrase: storedPassphrase !== undefined,
       privateKey: parsed.privateKey,
-      passphrase: input.passphrase,
+      passphrase: storedPassphrase,
     });
   }
 
