@@ -27,6 +27,7 @@ import {
   Radio,
 } from "lucide-react";
 import { useAppStore } from "../../state/app";
+import { useScriptsStore } from "../../state/scripts";
 import { useUiStore } from "../../state/ui";
 import { useFocusTrap } from "../../lib/hooks";
 import { fuzzyMatch, highlightSegments } from "../../lib/fuzzy";
@@ -77,6 +78,8 @@ export function CommandPalette() {
     closePalette();
   };
   const snapshot = useAppStore((s) => s.snapshot);
+  const snippets = useScriptsStore((s) => s.snippets);
+  const requestSelectSnippet = useUiStore((s) => s.requestSelectSnippet);
   const refresh = useAppStore((s) => s.refresh);
   const updateSettings = useAppStore((s) => s.updateSettings);
 
@@ -134,6 +137,18 @@ export function CommandPalette() {
         hint: `${server.host}:${server.port}`,
         icon: <Server size={15} />,
         run: () => navigate({ name: "server", id: server.id }),
+      });
+    }
+
+    // Snippets: open the Scripts page with the snippet selected.
+    for (const snippet of snippets) {
+      list.push({
+        id: `snippet-${snippet.id}`,
+        group: "Snippets",
+        label: `Run snippet: ${snippet.name}`,
+        hint: snippet.tags.length > 0 ? snippet.tags.join(", ") : "Snippet",
+        icon: <Wrench size={15} />,
+        run: () => requestSelectSnippet(snippet.id),
       });
     }
 
@@ -197,7 +212,7 @@ export function CommandPalette() {
     });
 
     return list;
-  }, [snapshot, refresh, updateSettings]);
+  }, [snapshot, refresh, updateSettings, snippets, requestSelectSnippet]);
 
   const results = useMemo(() => {
     const q = query.trim();

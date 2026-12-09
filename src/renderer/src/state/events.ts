@@ -6,6 +6,7 @@ import { useAlertsStore } from "./alerts";
 import { useAppStore } from "./app";
 import { useMetricsStore } from "./metrics";
 import { useFilesStore } from "./files";
+import { useScriptsStore } from "./scripts";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -93,6 +94,20 @@ export function subscribeEvents(): () => void {
       case "alerts:rules": {
         useAlertsStore.getState().applyRules(event.rules);
         useAppStore.getState().applyAlertRules(event.rules);
+        break;
+      }
+      case "scripts:snippets": {
+        useScriptsStore.getState().applySnippets(event.snippets);
+        break;
+      }
+      case "scripts:batch": {
+        useScriptsStore.getState().applyBatch(event.batch);
+        break;
+      }
+      case "scripts:output": {
+        useScriptsStore
+          .getState()
+          .applyOutputChunk(event.runId, event.batchId, event.chunk);
         break;
       }
       case "alerts:changed": {

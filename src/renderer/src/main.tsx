@@ -9,6 +9,7 @@ import "./styles/pages.css";
 import "./styles/terminal.css";
 import "./styles/files.css";
 import "./styles/alerts.css";
+import "./styles/scripts.css";
 import { App } from "./App";
 
 const container = document.getElementById("root");

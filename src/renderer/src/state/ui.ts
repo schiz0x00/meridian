@@ -84,6 +84,8 @@ interface UiState {
   monitoring: MonitoringState | null;
   /** server id whose edit form should open when the Servers page mounts */
   pendingEditServerId: string | null;
+  /** snippet id to select when the Scripts page mounts (command palette) */
+  pendingSnippetId: string | null;
   /** recent server ids for pickers (terminal/files/etc.) */
   recentServers: string[];
 
@@ -109,6 +111,8 @@ interface UiState {
   setMonitoring: (monitoring: MonitoringState) => void;
   requestEditServer: (id: string) => void;
   clearPendingEditServer: () => void;
+  requestSelectSnippet: (id: string) => void;
+  clearPendingSnippet: () => void;
   pushRecentServer: (id: string) => void;
 }
 
@@ -122,6 +126,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   modal: null,
   monitoring: null,
   pendingEditServerId: null,
+  pendingSnippetId: null,
   recentServers: [],
 
   navigate(route) {
@@ -216,6 +221,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   clearPendingEditServer() {
     set({ pendingEditServerId: null });
+  },
+
+  requestSelectSnippet(id) {
+    set({ pendingSnippetId: id });
+    navigate({ name: "scripts" });
+  },
+
+  clearPendingSnippet() {
+    set({ pendingSnippetId: null });
   },
 
   pushRecentServer(id) {

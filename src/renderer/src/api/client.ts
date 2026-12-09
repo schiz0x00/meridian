@@ -2,6 +2,10 @@ import type {
   AlertEvent,
   AlertRule,
   BootstrapSnapshot,
+  ScriptBatch,
+  ScriptOutputResult,
+  ScriptRunInput,
+  Snippet,
   SftpEntry,
   SftpListing,
   SftpTextFile,
@@ -32,6 +36,7 @@ import type {
 import type {
   AlertRuleInput,
   GroupInput,
+  SnippetInput,
   KeyGenerateInput,
   KeyImportInput,
   ServerInput,
@@ -374,6 +379,65 @@ export const api = {
   },
   clearResolvedAlerts(): Promise<{ removed: number }> {
     return call(() => bridge().alerts.clearResolved());
+  },
+
+  /* scripts */
+  listSnippets(): Promise<Snippet[]> {
+    return call(() => bridge().scripts.listSnippets());
+  },
+  saveSnippet(input: SnippetInput, id?: string): Promise<Snippet> {
+    return call(() => bridge().scripts.saveSnippet(input, id));
+  },
+  deleteSnippet(id: string): Promise<void> {
+    return call(() => bridge().scripts.deleteSnippet(id));
+  },
+  runScript(input: ScriptRunInput): Promise<ScriptBatch> {
+    return call(() => bridge().scripts.run(input));
+  },
+  cancelScriptBatch(batchId: string, serverId?: string): Promise<void> {
+    return call(() => bridge().scripts.cancel(batchId, serverId));
+  },
+  listScriptBatches(): Promise<ScriptBatch[]> {
+    return call(() => bridge().scripts.batches());
+  },
+  scriptOutput(runId: string): Promise<ScriptOutputResult> {
+    return call(() => bridge().scripts.output(runId));
+  },
+  deleteScriptBatch(batchId: string): Promise<void> {
+    return call(() => bridge().scripts.deleteBatch(batchId));
+  },
+  clearScriptHistory(): Promise<{ removed: number }> {
+    return call(() => bridge().scripts.clearHistory());
+  },
+
+  scripts: {
+    listSnippets(): Promise<Snippet[]> {
+      return call(() => bridge().scripts.listSnippets());
+    },
+    saveSnippet(input: SnippetInput, id?: string): Promise<Snippet> {
+      return call(() => bridge().scripts.saveSnippet(input, id));
+    },
+    deleteSnippet(id: string): Promise<void> {
+      return call(() => bridge().scripts.deleteSnippet(id));
+    },
+    run(input: ScriptRunInput): Promise<ScriptBatch> {
+      return call(() => bridge().scripts.run(input));
+    },
+    cancel(batchId: string, serverId?: string): Promise<void> {
+      return call(() => bridge().scripts.cancel(batchId, serverId));
+    },
+    batches(): Promise<ScriptBatch[]> {
+      return call(() => bridge().scripts.batches());
+    },
+    output(runId: string): Promise<ScriptOutputResult> {
+      return call(() => bridge().scripts.output(runId));
+    },
+    deleteBatch(batchId: string): Promise<void> {
+      return call(() => bridge().scripts.deleteBatch(batchId));
+    },
+    clearHistory(): Promise<{ removed: number }> {
+      return call(() => bridge().scripts.clearHistory());
+    },
   },
 
   /* events */

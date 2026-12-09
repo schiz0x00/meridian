@@ -36,7 +36,9 @@ import { RingGauge } from "../components/ui/RingGauge";
 import { Sparkline } from "../components/ui/Sparkline";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
 import { isActiveAlert, severityLabel, severityTone, sortAlerts } from "../lib/alerts";
+import { formatRunDuration, scriptFirstLine, summarizeBatch } from "../lib/scripts";
 import { useAlertsStore } from "../state/alerts";
+import { useScriptsStore } from "../state/scripts";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
 import { useMetricsStore } from "../state/metrics";
@@ -85,10 +87,12 @@ export function Overview() {
   const monitoring = uiMonitoring ?? snapshot?.monitoring ?? null;
   const alertRules = snapshot?.alertRules ?? [];
   const alerts = useAlertsStore((s) => s.alerts);
+  const scriptBatches = useScriptsStore((s) => s.batches);
   const topActiveAlerts = useMemo(
     () => sortAlerts(alerts.filter(isActiveAlert)).slice(0, 5),
     [alerts],
   );
+  const recentScriptBatches = useMemo(() => scriptBatches.slice(0, 5), [scriptBatches]);
 
   // Lazily load history for every server (kept in sync afterwards by events).
   useEffect(() => {
@@ -548,12 +552,78 @@ export function Overview() {
               </Card>
               <Card>
                 <CardHeader eyebrow="Automation" title="Recent script runs" />
-                <EmptyState
-                  compact
-                  icon={<Terminal size={20} />}
-                  title="No script runs"
-                  body="Run a script to see history here."
-                />
+                <div data-testid="overview-scripts-card">
+                  {recentScriptBatches.length > 0 ? (
+                    <>
+                      <ul className="overview-alerts-list">
+                        {recentScriptBatches.map((batch) => {
+                          const summary = summarizeBatch(batch);
+                          return (
+                            <li
+                              key={batch.id}
+                              className="overview-script-row"
+                              data-testid={`overview-script-row-${batch.id}`}
+                            >
+                              <span>
+                                <strong>{batch.name}</strong>{" "}
+                                <span className="mono muted">
+                                  {scriptFirstLine(batch.command)}
+                                </span>
+                              </span>
+                              <span className="overview-script-row__meta">
+                                <Badge
+                                  tone={
+                                    summary.counts.failed > 0
+                                      ? "red"
+                                      : batch.status === "running"
+                                        ? "blue"
+                                        : "mint"
+                                  }
+                                >
+                                  {batch.status === "running"
+                                    ? "Running"
+                                    : `${summary.counts.succeeded} succeeded`}
+                                </Badge>
+                                <span>
+                                  {summary.counts.succeeded} succeeded ·{" "}
+                                  {summary.counts.failed} failed ·{" "}
+                                  {summary.counts.cancelled} cancelled
+                                </span>
+                                <span>{relativeTime(batch.startedAt)}</span>
+                                <span>{formatRunDuration(summary.durationMs)}</span>
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="overview-scripts-link"
+                        onClick={() => navigate({ name: "scripts" })}
+                      >
+                        Open Scripts
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <EmptyState
+                        compact
+                        icon={<Terminal size={20} />}
+                        title="No script runs"
+                        body="Run a script to see history here."
+                      />
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="overview-scripts-link"
+                        onClick={() => navigate({ name: "scripts" })}
+                      >
+                        Open Scripts
+                      </Button>
+                    </>
+                  )}
+                </div>
               </Card>
               <Card>
                 <CardHeader eyebrow="Quick actions" title="Actions" />
