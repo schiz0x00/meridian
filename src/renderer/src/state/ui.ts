@@ -86,6 +86,8 @@ interface UiState {
   pendingEditServerId: string | null;
   /** snippet id to select when the Scripts page mounts (command palette) */
   pendingSnippetId: string | null;
+  /** server id preselected when the Tunnels page opens a new-tunnel form */
+  pendingTunnelServerId: string | null;
   /** recent server ids for pickers (terminal/files/etc.) */
   recentServers: string[];
 
@@ -113,6 +115,8 @@ interface UiState {
   clearPendingEditServer: () => void;
   requestSelectSnippet: (id: string) => void;
   clearPendingSnippet: () => void;
+  requestNewTunnelForServer: (id: string) => void;
+  clearPendingTunnelServer: () => void;
   pushRecentServer: (id: string) => void;
 }
 
@@ -127,6 +131,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   monitoring: null,
   pendingEditServerId: null,
   pendingSnippetId: null,
+  pendingTunnelServerId: null,
   recentServers: [],
 
   navigate(route) {
@@ -230,6 +235,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   clearPendingSnippet() {
     set({ pendingSnippetId: null });
+  },
+
+  requestNewTunnelForServer(id) {
+    set({ pendingTunnelServerId: id });
+    navigate({ name: "tunnels" });
+  },
+
+  clearPendingTunnelServer() {
+    set({ pendingTunnelServerId: null });
   },
 
   pushRecentServer(id) {

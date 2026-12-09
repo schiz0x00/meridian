@@ -35,6 +35,9 @@ import { AreaChart } from "../components/ui/AreaChart";
 import { DataTable, type Column } from "../components/ui/DataTable";
 import { Skeleton } from "../components/ui/Skeleton";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
+import { WakeServerButton } from "../components/WakeServerButton";
+import { describeTunnel } from "../lib/networking";
+import { useTunnelsStore } from "../state/tunnels";
 import { ProcessTable } from "../components/ProcessTable";
 import { NotFound } from "./NotFound";
 import { isActiveAlert } from "../lib/alerts";
@@ -181,6 +184,7 @@ export function ServerDetail({ id }: { id: string }) {
             >
               Files
             </Button>
+            <WakeServerButton server={server} />
             <CopyButton
               text={sshCommand(server)}
               label="Copy SSH"
@@ -421,6 +425,12 @@ export function ServerDetail({ id }: { id: string }) {
                 }
               />
               <Fact label="Keepalive" value={`${server.keepaliveSeconds}s`} />
+              {server.wolMac && (
+                <Fact label="Wake-on-LAN MAC" value={server.wolMac} mono />
+              )}
+              {server.wolBroadcast && (
+                <Fact label="Wake-on-LAN broadcast" value={server.wolBroadcast} mono />
+              )}
               <Fact
                 label="Metrics"
                 value={server.metricsEnabled ? "Enabled" : "Disabled"}
@@ -477,9 +487,143 @@ export function ServerDetail({ id }: { id: string }) {
               variant="secondary"
             />
           </Card>
+          <ServerTunnels serverId={server.id} serverName={server.name} />
         </aside>
       </div>
     </Page>
+  );
+}
+
+/** Compact tunnels section for this server, with Start/Stop. */
+function ServerTunnels({
+  serverId,
+  serverName,
+}: {
+  serverId: string;
+  serverName: string;
+}) {
+  const allTunnels = useTunnelsStore((s) => s.tunnels);
+  const tunnels = useMemo(
+    () => allTunnels.filter((t) => t.serverId === serverId),
+    [allTunnels, serverId],
+  );
+  const busy = useTunnelsStore((s) => s.busy);
+  const rowErrors = useTunnelsStore((s) => s.rowErrors);
+  const loaded = useTunnelsStore((s) => s.loaded);
+  const load = useTunnelsStore((s) => s.load);
+  const navigate = useUiStore((s) => s.navigate);
+  const requestNewTunnelForServer = useUiStore((s) => s.requestNewTunnelForServer);
+
+  useEffect(() => {
+    if (!loaded) void load();
+  }, [loaded, load]);
+
+  return (
+    <Card data-testid="detail-tunnels">
+      <CardHeader
+        eyebrow="Operate"
+        title="Tunnels"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="detail-new-tunnel"
+              onClick={() => requestNewTunnelForServer(serverId)}
+            >
+              New tunnel
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => navigate({ name: "tunnels" })}
+            >
+              All tunnels
+            </Button>
+          </>
+        }
+      />
+      {tunnels.length === 0 ? (
+        <p className="muted small">No tunnels for this server yet.</p>
+      ) : (
+        <ul className="detail-tunnels-list">
+          {tunnels.map((t) => {
+            const isBusy = Boolean(busy[t.id]);
+            const running =
+              t.runtime.state === "running" || t.runtime.state === "starting";
+            const errText =
+              rowErrors[t.id] ??
+              (t.runtime.state === "error" ? t.runtime.error : undefined);
+            return (
+              <li
+                key={t.id}
+                className="detail-tunnel-row"
+                data-testid={`detail-tunnel-${t.id}`}
+              >
+                <span className="detail-tunnel-row__main">
+                  <span>
+                    {t.name}{" "}
+                    <Badge
+                      tone={
+                        t.runtime.state === "running"
+                          ? "mint"
+                          : t.runtime.state === "error"
+                            ? "red"
+                            : t.runtime.state === "starting"
+                              ? "blue"
+                              : "neutral"
+                      }
+                      dot
+                    >
+                      {t.runtime.state}
+                    </Badge>{" "}
+                    {t.exposed && (
+                      <span
+                        className="net-exposed-badge"
+                        data-testid={`detail-tunnel-exposed-${t.id}`}
+                      >
+                        Exposed
+                      </span>
+                    )}
+                  </span>
+                  <span className="muted small mono">
+                    {describeTunnel(t, serverName)}
+                  </span>
+                  {errText && (
+                    <span className="net-row-error" role="alert">
+                      {errText}
+                    </span>
+                  )}
+                </span>
+                {running ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={isBusy}
+                    disabled={isBusy}
+                    data-testid={`detail-tunnel-stop-${t.id}`}
+                    onClick={() => void useTunnelsStore.getState().stop(t.id)}
+                  >
+                    Stop
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={isBusy}
+                    disabled={isBusy}
+                    data-testid={`detail-tunnel-start-${t.id}`}
+                    onClick={() => void useTunnelsStore.getState().start(t.id)}
+                  >
+                    Start
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
   );
 }
 

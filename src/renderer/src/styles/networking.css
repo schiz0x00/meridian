@@ -1,0 +1,389 @@
+/* Networking pages: tunnels, discovery, batch add, wake-on-LAN.
+   Page-specific styles for T7d. Uses design tokens only. */
+
+.net-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.net-toolbar__spacer {
+  flex: 1;
+}
+
+.net-help {
+  color: var(--muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.net-warning {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  padding: var(--space-3);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.net-warning--danger {
+  border-left-color: var(--red);
+}
+
+.net-row-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--red);
+  font-size: var(--text-small);
+}
+
+.net-cell {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.net-cell__meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.net-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.net-exposed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+  padding: 2px var(--space-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.net-examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.net-example {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: flex-start;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  padding: var(--space-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.net-example:hover {
+  border-color: var(--line-strong);
+}
+
+.net-example:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.net-example__title {
+  font-weight: 600;
+  font-size: var(--text-small);
+}
+
+.net-example__body {
+  color: var(--muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.net-type-diagram {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  color: var(--text-2);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.net-progress {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.net-progress__fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--fast) var(--ease);
+}
+
+.net-scan-controls {
+  display: flex;
+  flex-wrap: wrap;
+  /* Top-align so a field's error/help text never shifts its neighbours. */
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.net-banner {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  color: var(--text-2);
+  word-break: break-all;
+}
+
+.net-known-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.net-known-link:hover {
+  text-decoration: underline;
+}
+
+.net-known-link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.net-batch-preview {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.net-line-error {
+  color: var(--red);
+  font-size: var(--text-small);
+}
+
+.detail-tunnels-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.detail-tunnel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.detail-tunnel-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+/* ---- Tunnels table: compact two-line rows, no horizontal scroll ---- */
+
+.tunnels-table {
+  overflow-x: visible;
+  max-width: 100%;
+}
+
+.tunnels-table .data-table {
+  table-layout: fixed;
+}
+
+.tunnels-table .data-table th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tunnels-table .data-table td {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  white-space: nowrap;
+  /* Every cell clips inside its own column… */
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* …except the Actions cell, whose menu must paint outside the cell. */
+.tunnels-table .data-table td:last-child {
+  overflow: visible;
+}
+
+/* Single-line ellipsis cell content (name, description, server). */
+.net-nowrap {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Name + exposed badge stay on one line. */
+.net-name-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.net-name-cell__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.net-name-cell .net-exposed-badge {
+  flex-shrink: 0;
+}
+
+/* Traffic: two short lines ("↓ 1.2 MB ↑ 30 KB" / muted rates). */
+.net-traffic {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.net-traffic__rates {
+  color: var(--muted);
+}
+
+/* State error text stays on one line under the badge. */
+.net-state-cell {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.net-state-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--red);
+  font-size: var(--text-small);
+}
+
+.net-state-error__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Below 1200px the Type and Auto-start columns are removed from the DOM
+   by the page itself (useMediaQuery), so no hidden-column sliver remains;
+   below 1025px the Server column goes too, keeping Description >= 120px. */
+
+/* ---- Tunnel "more" menu (text-labelled actions) ---- */
+
+.tunnel-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.tunnel-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-1));
+  z-index: 110;
+  min-width: 210px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: var(--space-1);
+  display: flex;
+  flex-direction: column;
+}
+
+.tunnel-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-small);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tunnel-menu__item:hover:not(:disabled),
+.tunnel-menu__item:focus-visible:not(:disabled) {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.tunnel-menu__item:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.tunnel-menu__item--danger {
+  color: var(--red);
+}
+
+.tunnel-menu__item--danger:disabled {
+  color: var(--muted);
+}
+
+.tunnel-menu__reason {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .net-progress__fill {
+    transition: none;
+  }
+
+  .tunnel-menu {
+    transition: none;
+  }
+}

@@ -4,6 +4,7 @@ import {
   FolderOpen,
   LayoutGrid,
   LayoutList,
+  ListPlus,
   Pencil,
   Plus,
   Search,
@@ -27,6 +28,8 @@ import { DataTable, type Column } from "../components/ui/DataTable";
 import { CopyButton } from "../components/ui/CopyButton";
 import { GroupsDialog } from "../components/servers/GroupsDialog";
 import { ServerForm } from "../components/servers/ServerForm";
+import { BatchAddDialog } from "../components/BatchAddDialog";
+import { WakeServerButton } from "../components/WakeServerButton";
 import { api, toMeridianError } from "../api/client";
 import { HealthBadge } from "../components/HealthBadge";
 import { useAppStore } from "../state/app";
@@ -58,6 +61,7 @@ export function Servers() {
   const [density, setDensity] = useState<"comfortable" | "compact">(() =>
     readLS(DENSITY_KEY, "comfortable") === "compact" ? "compact" : "comfortable",
   );
+  const [batchOpen, setBatchOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ServerSnapshot | null>(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
@@ -137,6 +141,7 @@ export function Servers() {
   const rowActions = (s: ServerSnapshot) => (
     <div className="row-actions" onClick={(e) => e.stopPropagation()}>
       <CopyButton text={sshCommand(s)} ariaLabel="Copy SSH command" />
+      <WakeServerButton server={s} variant="icon" />
       <button
         type="button"
         className="icon-btn"
@@ -312,6 +317,14 @@ export function Servers() {
               Manage groups
             </Button>
             <Button
+              variant="secondary"
+              leftIcon={<ListPlus size={15} />}
+              onClick={() => setBatchOpen(true)}
+              data-testid="batch-add-button"
+            >
+              Batch add
+            </Button>
+            <Button
               variant="primary"
               leftIcon={<Plus size={15} />}
               onClick={openCreate}
@@ -477,6 +490,7 @@ export function Servers() {
                   className="server-card__actions"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  <WakeServerButton server={s} />
                   <Button
                     size="sm"
                     variant="secondary"
@@ -525,6 +539,13 @@ export function Servers() {
         onClose={() => setGroupsOpen(false)}
         groups={groups}
       />
+      {batchOpen && (
+        <BatchAddDialog
+          open={batchOpen}
+          onClose={() => setBatchOpen(false)}
+          keys={keys}
+        />
+      )}
     </Page>
   );
 }

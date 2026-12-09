@@ -31,6 +31,8 @@ export interface ServerFormProps {
   servers: ServerSnapshot[];
   groups: Group[];
   keys: KeyMeta[];
+  /** Prefilled values for create (e.g. from Discovery "Add"). */
+  initialValues?: Partial<ServerFormState> | null;
 }
 
 /** Form field -> the data-testid of its focusable control (or select wrapper). */
@@ -55,6 +57,7 @@ const FIELD_TESTID: Record<string, string> = {
   containerRuntime: "server-runtime-select",
   keepaliveSeconds: "server-keepalive",
   wolMac: "server-wol-mac",
+  wolBroadcast: "server-wol-broadcast",
 };
 
 const TESTID_FIELD: Record<string, string> = Object.fromEntries(
@@ -77,11 +80,14 @@ export function ServerForm({
   servers,
   groups,
   keys,
+  initialValues,
 }: ServerFormProps) {
   const pushToast = useUiStore((s) => s.pushToast);
   const requestConfirm = useUiStore((s) => s.requestConfirm);
   const [form, setForm] = useState<ServerFormState>(() =>
-    server ? serverFormFromSnapshot(server) : createDefaultServerForm(),
+    server
+      ? serverFormFromSnapshot(server)
+      : { ...createDefaultServerForm(), ...(initialValues ?? {}) },
   );
   const [attempted, setAttempted] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -728,7 +734,11 @@ export function ServerForm({
                   />
                 )}
               </Field>
-              <Field label="Wake-on-LAN MAC" error={err("wolMac")}>
+              <Field
+                label="Wake-on-LAN MAC"
+                error={err("wolMac")}
+                help="Enables the Wake action for this server."
+              >
                 {(p) => (
                   <Input
                     {...p}
@@ -742,6 +752,23 @@ export function ServerForm({
                 )}
               </Field>
             </div>
+            <Field
+              label="Wake-on-LAN broadcast"
+              error={err("wolBroadcast")}
+              help="Optional. Defaults to 255.255.255.255."
+            >
+              {(p) => (
+                <Input
+                  {...p}
+                  data-testid="server-wol-broadcast"
+                  mono
+                  value={form.wolBroadcast}
+                  onChange={(e) => update({ wolBroadcast: e.target.value })}
+                  placeholder="255.255.255.255"
+                  autoComplete="off"
+                />
+              )}
+            </Field>
           </div>
         </details>
 

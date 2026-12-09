@@ -37,6 +37,9 @@ import type {
   TerminalSession,
   TemplateDeployResult,
   ToastPayload,
+  TunnelSnapshot,
+  WolWakeResult,
+  DiscoveryInterface,
 } from "@shared/types";
 import type {
   BackupExportResult,
@@ -48,6 +51,7 @@ import type {
 import type {
   AlertRuleInput,
   ContainerTemplateInput,
+  DiscoveryScanInput,
   GroupInput,
   SnippetInput,
   KeyGenerateInput,
@@ -55,6 +59,8 @@ import type {
   ServerInput,
   SettingsPatch,
   FilePurpose,
+  TunnelInput,
+  WolWakeInputPayload,
 } from "@shared/schemas";
 import type { MeridianEvent } from "@shared/ipc";
 
@@ -548,6 +554,41 @@ export const api = {
     serverIds: string[],
   ): Promise<TemplateDeployResult[]> {
     return call(() => bridge().containers.deployTemplate(id, serverIds));
+  },
+
+  /* tunnels / discovery / wol */
+  listTunnels(): Promise<TunnelSnapshot[]> {
+    return call(() => bridge().tunnels.list());
+  },
+  createTunnel(input: TunnelInput): Promise<TunnelSnapshot> {
+    return call(() => bridge().tunnels.create(input));
+  },
+  updateTunnel(id: string, input: TunnelInput): Promise<TunnelSnapshot> {
+    return call(() => bridge().tunnels.update(id, input));
+  },
+  removeTunnel(id: string): Promise<void> {
+    return call(() => bridge().tunnels.remove(id));
+  },
+  startTunnel(id: string): Promise<TunnelSnapshot> {
+    return call(() => bridge().tunnels.start(id));
+  },
+  stopTunnel(id: string): Promise<TunnelSnapshot> {
+    return call(() => bridge().tunnels.stop(id));
+  },
+  wake(input: WolWakeInputPayload): Promise<WolWakeResult> {
+    return call(() => bridge().wol.wake(input));
+  },
+  wakeServer(serverId: string): Promise<WolWakeResult> {
+    return call(() => bridge().wol.wakeServer(serverId));
+  },
+  discoveryInterfaces(): Promise<DiscoveryInterface[]> {
+    return call(() => bridge().discovery.interfaces());
+  },
+  discoveryScan(input: DiscoveryScanInput): Promise<{ scanId: string }> {
+    return call(() => bridge().discovery.scan(input));
+  },
+  discoveryCancel(scanId: string): Promise<void> {
+    return call(() => bridge().discovery.cancel(scanId));
   },
 
   /* events */

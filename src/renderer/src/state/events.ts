@@ -8,6 +8,8 @@ import { useMetricsStore } from "./metrics";
 import { useFilesStore } from "./files";
 import { useScriptsStore } from "./scripts";
 import { useContainersStore } from "./containers";
+import { useDiscoveryStore } from "./discovery";
+import { useTunnelsStore } from "./tunnels";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -124,6 +126,22 @@ export function subscribeEvents(): () => void {
         useScriptsStore
           .getState()
           .applyOutputChunk(event.runId, event.batchId, event.chunk);
+        break;
+      }
+      case "tunnels:changed": {
+        useTunnelsStore.getState().applyChanged(event.tunnels);
+        break;
+      }
+      case "discovery:progress": {
+        useDiscoveryStore
+          .getState()
+          .applyProgress(event.scanId, event.scanned, event.total, event.found);
+        break;
+      }
+      case "discovery:done": {
+        useDiscoveryStore
+          .getState()
+          .applyDone(event.scanId, event.found, event.cancelled);
         break;
       }
       case "alerts:changed": {

@@ -5,6 +5,7 @@ import type {
   ServerSnapshot,
   TerminalType,
 } from "@shared/types";
+import { broadcastFieldError, macFieldError, normalizeMac } from "./networking";
 
 /**
  * Pure form-state <-> ServerInput mapping and validation for the server
@@ -44,6 +45,7 @@ export interface ServerFormState {
   agentForwarding: boolean;
   keepaliveSeconds: string;
   wolMac: string;
+  wolBroadcast: string;
   terminalType: TerminalType;
   /** Preserved from an existing snapshot; not edited in this form. */
   proxyId: string;
@@ -70,8 +72,6 @@ export interface BuildServerInputResult {
   errors: ServerFormErrors;
   options: ServerUpdateOptions;
 }
-
-const MAC_RE = /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/;
 
 export function createDefaultServerForm(): ServerFormState {
   return {
@@ -100,6 +100,7 @@ export function createDefaultServerForm(): ServerFormState {
     agentForwarding: false,
     keepaliveSeconds: "30",
     wolMac: "",
+    wolBroadcast: "",
     terminalType: "ssh",
     proxyId: "",
     defaultInterface: "",
@@ -139,6 +140,7 @@ export function serverFormFromSnapshot(server: ServerSnapshot): ServerFormState 
     agentForwarding: server.agentForwarding,
     keepaliveSeconds: String(server.keepaliveSeconds),
     wolMac: server.wolMac ?? "",
+    wolBroadcast: server.wolBroadcast ?? "",
     terminalType: server.terminalType,
     proxyId: server.proxyId ?? "",
     defaultInterface: server.defaultInterface ?? "",
@@ -224,7 +226,11 @@ export function toServerInput(state: ServerFormState): ServerInput {
     input.startupScript = startupScript;
   }
   if (wolMac) {
-    input.wolMac = wolMac;
+    input.wolMac = normalizeMac(wolMac) ?? wolMac;
+  }
+  const wolBroadcast = state.wolBroadcast.trim();
+  if (wolBroadcast) {
+    input.wolBroadcast = wolBroadcast;
   }
   return input;
 }
@@ -332,9 +338,13 @@ export function validateServerForm(
     parsePortField(state.failoverPort, "Failover port", errors, "failoverPort");
   }
 
-  const wolMac = state.wolMac.trim();
-  if (wolMac && !MAC_RE.test(wolMac)) {
-    errors.wolMac = "Expected a MAC address (AA:BB:CC:DD:EE:FF)";
+  const wolMacError = macFieldError(state.wolMac);
+  if (wolMacError) {
+    errors.wolMac = wolMacError;
+  }
+  const wolBroadcastError = broadcastFieldError(state.wolBroadcast);
+  if (wolBroadcastError) {
+    errors.wolBroadcast = wolBroadcastError;
   }
 
   // Schema validation on the mapped input; map issues back to form fields.
@@ -394,6 +404,7 @@ export const SERVER_FORM_FIELD_ORDER = [
   "containerRuntime",
   "keepaliveSeconds",
   "wolMac",
+  "wolBroadcast",
 ] as const;
 
 export type ServerFormField = (typeof SERVER_FORM_FIELD_ORDER)[number];
@@ -409,6 +420,7 @@ export const ADVANCED_SERVER_FORM_FIELDS: readonly ServerFormField[] = [
   "containerRuntime",
   "keepaliveSeconds",
   "wolMac",
+  "wolBroadcast",
 ];
 
 export function isAdvancedServerField(field: string): boolean {
