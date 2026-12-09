@@ -385,7 +385,11 @@ function UnavailablePanel({
         title={info.title}
         body={
           <span data-testid="containers-unavailable-message">
-            {message && !connectionError ? `${info.body} ${message}` : info.body}
+            {/* The backend message adds detail for runtime failures; for a
+                disabled server it only repeats the title. */}
+            {message && !connectionError && reason !== "disabled"
+              ? `${info.body} ${message}`
+              : info.body}
           </span>
         }
         action={
