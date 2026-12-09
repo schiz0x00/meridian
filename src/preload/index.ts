@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { IpcRendererEvent } from "electron";
-import { EVENT_CHANNEL, TERMINAL_DATA_CHANNEL } from "../shared/constants";
+import {
+  EVENT_CHANNEL,
+  TERMINAL_DATA_CHANNEL,
+  TEST_MODE_ARGUMENT,
+} from "../shared/constants";
 import { IPC, MeridianError } from "../shared/ipc";
 import type {
   IpcResult,
@@ -87,6 +91,8 @@ function toUint8Array(payload: unknown): Uint8Array | null {
  */
 function testDropPaths(): string[] | null {
   if (process.env.MERIDIAN_TEST_MODE !== "1") return null;
+  // Set by the main process only for an unpackaged build in test mode.
+  if (!process.argv.includes(TEST_MODE_ARGUMENT)) return null;
   const raw = process.env.MERIDIAN_TEST_DROP_PATHS;
   if (raw === undefined || raw.length === 0) return null;
   // OS delimiter: ":" on POSIX, ";" on Windows (process.platform).

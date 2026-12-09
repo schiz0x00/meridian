@@ -1,3 +1,4 @@
+import { isTestMode } from "../paths";
 import { dialog } from "electron";
 import { delimiter } from "node:path";
 import { z } from "zod";
@@ -30,14 +31,14 @@ const voidSchema = z.void();
  * Honoured ONLY in test mode; returns null when inactive.
  */
 function testDialogOpenPaths(): string[] | null {
-  if (process.env.MERIDIAN_TEST_MODE !== "1") return null;
+  if (!isTestMode()) return null;
   const raw = process.env.MERIDIAN_TEST_DIALOG_OPEN;
   if (raw === undefined) return null;
   return raw.split(delimiter).filter((p) => p.length > 0);
 }
 
 function testDialogSavePath(): string | null {
-  if (process.env.MERIDIAN_TEST_MODE !== "1") return null;
+  if (!isTestMode()) return null;
   const raw = process.env.MERIDIAN_TEST_DIALOG_SAVE;
   if (raw === undefined || raw.length === 0) return null;
   return raw;

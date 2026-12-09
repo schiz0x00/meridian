@@ -26,8 +26,19 @@ export interface AppPaths {
   auditLogFile: string;
 }
 
+/**
+ * Test hooks (fixed master key, scripted file dialogs, synthetic file drops)
+ * exist for the automated tests only. A packaged build never honours them,
+ * whatever the environment says.
+ */
 export function isTestMode(): boolean {
-  return process.env.MERIDIAN_TEST_MODE === "1";
+  if (process.env.MERIDIAN_TEST_MODE !== "1") return false;
+  try {
+    return !app.isPackaged;
+  } catch {
+    // Not running inside Electron (unit tests import this module directly).
+    return true;
+  }
 }
 
 export function resolveUserDataDir(): string {

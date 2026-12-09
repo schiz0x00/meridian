@@ -49,3 +49,7 @@ export const LIGHT_BACKGROUND = "#F4F1EA";
 export const THEME_CACHE_KEY = "meridian.theme";
 export const DENSITY_CACHE_KEY = "meridian.density";
 export const MOTION_CACHE_KEY = "meridian.reduceMotion";
+
+/** Renderer process argument the main process adds only in test mode of an
+ * unpackaged build; the preload's test hooks require it. */
+export const TEST_MODE_ARGUMENT = "--meridian-test-mode";

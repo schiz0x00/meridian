@@ -1,3 +1,5 @@
+import { TEST_MODE_ARGUMENT } from "../shared/constants";
+import { isTestMode } from "./paths";
 import { app } from "electron";
 import type { BrowserWindow, WebContents, WebPreferences } from "electron";
 
@@ -130,6 +132,9 @@ export function hardenedWebPreferences(preloadPath: string): WebPreferences {
     webviewTag: false,
     spellcheck: false,
     allowRunningInsecureContent: false,
+    // The preload cannot ask whether the app is packaged; it honours its
+    // test hook only when the main process passes this flag.
+    ...(isTestMode() ? { additionalArguments: [TEST_MODE_ARGUMENT] } : {}),
   };
 }
 
