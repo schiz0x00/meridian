@@ -20,6 +20,7 @@ import type {
   KeyGenerateInput,
   KeyImportInput,
   ServerInput,
+  ServersCreateManyInput,
   TerminalOpenInput,
   TunnelInput,
   WolWakeInputPayload,
@@ -212,6 +213,7 @@ const api: MeridianApi = {
   servers: {
     list: () => invoke(IPC.serversList, undefined),
     create: (input: ServerInput) => invoke(IPC.serversCreate, input),
+    createMany: (input: ServersCreateManyInput) => invoke(IPC.serversCreateMany, input),
     update: (
       id: string,
       input: ServerInput,

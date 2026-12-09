@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { MeridianError } from "../../shared/ipc";
 import type { MeridianEvent } from "../../shared/ipc";
-import type { GroupInput, ServerInput } from "../../shared/schemas";
+import { serverInputSchema } from "../../shared/schemas";
+import type {
+  GroupInput,
+  ServerInput,
+  ServersCreateManyInput,
+} from "../../shared/schemas";
+import type { ServersCreateManyResult } from "../../shared/ipc";
 import type {
   FailoverTarget,
   Group,
@@ -129,6 +135,101 @@ export class InventoryService {
     this.store.flush();
     this.emitServersChanged();
     return toServerSnapshot(profile);
+  }
+
+  /**
+   * Fleet (T10a): batch-create servers (A14). Every row is validated with
+   * the existing server input schema plus reference/credential checks;
+   * invalid rows and duplicates of an existing `user@host:port` (or an
+   * earlier row in the same batch) are reported in `skipped` instead of
+   * aborting the batch. All valid rows land in one store update. Host
+   * keys are not trusted here — new servers keep the normal unverified
+   * host-key state until each is tested.
+   */
+  createManyServers(input: ServersCreateManyInput): ServersCreateManyResult {
+    const skipped: { line: number; reason: string }[] = [];
+    const seen = new Set(
+      this.store.data.servers.map((s) => serverIdentityKey(s.username, s.host, s.port)),
+    );
+    const pending: { profile: ServerProfile; input: ServerInput }[] = [];
+
+    for (const row of input.lines) {
+      const candidate: ServerInput = {
+        name: row.name,
+        host: row.host,
+        port: row.port,
+        username: row.username,
+        authType: input.authType,
+        ...(input.authType === "key" && input.keyId !== undefined
+          ? { keyId: input.keyId }
+          : {}),
+        groupIds: [...input.groupIds],
+        tags: [...input.tags],
+        notes: "",
+        terminalType: "ssh",
+        sftpDefaultDir: "/",
+        metricsEnabled: true,
+        containersEnabled: false,
+        containerRuntime: "docker",
+        agentForwarding: false,
+        keepaliveSeconds: DEFAULT_KEEPALIVE_SECONDS,
+        hiddenDisks: [],
+        ...(input.password !== undefined ? { password: input.password } : {}),
+      };
+      const parsed = serverInputSchema.safeParse(candidate);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        skipped.push({
+          line: row.line,
+          reason: issue
+            ? `${issue.path.join(".") || "line"}: ${issue.message}`
+            : "Invalid server input",
+        });
+        continue;
+      }
+      const key = serverIdentityKey(candidate.username, candidate.host, candidate.port);
+      if (seen.has(key)) {
+        skipped.push({ line: row.line, reason: "already exists" });
+        continue;
+      }
+      try {
+        this.validateReferences(parsed.data, null);
+        this.validateCredentialsForCreate(parsed.data);
+      } catch (error) {
+        skipped.push({
+          line: row.line,
+          reason:
+            error instanceof MeridianError ? error.message : "Invalid server input",
+        });
+        continue;
+      }
+      seen.add(key);
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      pending.push({
+        profile: this.profileFromInput(parsed.data, id, now, now, null),
+        input: parsed.data,
+      });
+    }
+
+    if (pending.length === 0) {
+      return { created: [], skipped };
+    }
+
+    for (const { profile, input: rowInput } of pending) {
+      const password =
+        (rowInput.password ?? "").trim().length > 0 ? rowInput.password : undefined;
+      if (password !== undefined) {
+        this.secrets.set(serverPasswordSecretRef(profile.id), password as string);
+        profile.passwordRef = serverPasswordSecretRef(profile.id);
+      }
+    }
+    this.store.update((draft) => {
+      for (const { profile } of pending) draft.servers.push(profile);
+    });
+    this.store.flush();
+    this.emitServersChanged();
+    return { created: pending.map((p) => toServerSnapshot(p.profile)), skipped };
   }
 
   updateServer(
@@ -779,6 +880,15 @@ export class InventoryService {
   emitGroupsChanged(): void {
     this.emit({ type: "groups:changed", groups: [...this.store.data.groups] });
   }
+}
+
+/** Identity used for batch duplicate detection: `user@host:port` (host case-insensitive). */
+export function serverIdentityKey(
+  username: string,
+  host: string,
+  port: number,
+): string {
+  return `${username}@${host.toLowerCase()}:${port}`;
 }
 
 function nonEmptyInput(value: string | undefined): boolean {

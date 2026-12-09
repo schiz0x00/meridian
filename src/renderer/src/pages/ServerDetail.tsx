@@ -20,7 +20,12 @@ import {
   formatDuration,
   relativeTime,
 } from "@shared/format";
-import type { DiskStats, MetricSample, NetworkInterfaceStats } from "@shared/types";
+import type {
+  DiskStats,
+  MetricSample,
+  NetworkInterfaceStats,
+  ServerSnapshot,
+} from "@shared/types";
 import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
@@ -60,13 +65,21 @@ import {
   formatCount,
   formatIops,
   formatTemperature,
+  hiddenDiskCount,
+  interfaceChoices,
+  isDiskHidden,
   isHostKeyOrAuthError,
   memoryPercent,
   sliceHistoryByRange,
+  visibleDisks,
   worstDisk,
   worstDiskPercent,
   type HistoryRange,
 } from "../lib/fleet";
+import { api, toMeridianError } from "../api/client";
+import { buildServerInput, serverFormFromSnapshot } from "../lib/server-form";
+import { Checkbox } from "../components/ui/Checkbox";
+import { Select } from "../components/ui/Select";
 import { ContainerPanel } from "../components/containers/ContainerPanel";
 
 const TABS: TabItem[] = [
@@ -90,6 +103,8 @@ export function ServerDetail({ id }: { id: string }) {
   const refreshing = useMetricsStore((s) => s.refreshingById[id]);
   const [tab, setTab] = useState("overview");
   const [range, setRange] = useState<HistoryRange>("all");
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const serverAlertCount = useAlertsStore(
     (s) => s.alerts.filter((a) => a.serverId === id && isActiveAlert(a)).length,
   );
@@ -122,7 +137,35 @@ export function ServerDetail({ id }: { id: string }) {
 
   const cpu = sample?.cpu.usagePercent ?? null;
   const mem = sample ? memoryPercent(sample) : null;
-  const disk = sample ? worstDiskPercent(sample) : null;
+  const disk = sample ? worstDiskPercent(sample, server.hiddenDisks) : null;
+
+  const saveProfilePatch = async (patch: {
+    hiddenDisks?: string[];
+    defaultInterface?: string;
+  }): Promise<void> => {
+    const form = serverFormFromSnapshot(server);
+    if (patch.hiddenDisks) form.hiddenDisks = patch.hiddenDisks;
+    if (patch.defaultInterface !== undefined)
+      form.defaultInterface = patch.defaultInterface;
+    const built = buildServerInput(form, {
+      isEdit: true,
+      hasPassword: server.hasPassword,
+      hasKeyPassphrase: server.hasKeyPassphrase,
+    });
+    if (!built.input) {
+      setProfileError("Couldn't save those settings — check the server form.");
+      return;
+    }
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      await api.updateServer(server.id, built.input, built.options);
+    } catch (error) {
+      setProfileError(toMeridianError(error).message);
+    } finally {
+      setProfileBusy(false);
+    }
+  };
 
   const subtitle = (
     <span className="server-detail__sub">
@@ -248,7 +291,7 @@ export function ServerDetail({ id }: { id: string }) {
               caption={
                 sample
                   ? (() => {
-                      const worst = worstDisk(sample);
+                      const worst = worstDisk(sample, server.hiddenDisks);
                       return worst
                         ? `${worst.mount} · ${formatBytes(worst.used)} / ${formatBytes(worst.total)}`
                         : "no disks reported";
@@ -346,8 +389,39 @@ export function ServerDetail({ id }: { id: string }) {
                         />
                       )}
                       {tab === "performance" && <PerformanceTab sample={sample} />}
-                      {tab === "disks" && <DisksTab sample={sample} />}
-                      {tab === "network" && <NetworkTab sample={sample} />}
+                      {tab === "disks" && (
+                        <DisksTab
+                          sample={sample}
+                          server={server}
+                          busy={profileBusy}
+                          onToggleHidden={(mount, hidden) =>
+                            void saveProfilePatch({
+                              hiddenDisks: hidden
+                                ? [...new Set([...server.hiddenDisks, mount])]
+                                : server.hiddenDisks.filter((m) => m !== mount),
+                            })
+                          }
+                        />
+                      )}
+                      {tab === "network" && (
+                        <NetworkTab
+                          sample={sample}
+                          server={server}
+                          busy={profileBusy}
+                          onDefaultInterface={(iface) =>
+                            void saveProfilePatch({ defaultInterface: iface })
+                          }
+                        />
+                      )}
+                      {profileError && (
+                        <p
+                          className="form-error"
+                          role="alert"
+                          data-testid="detail-profile-error"
+                        >
+                          {profileError}
+                        </p>
+                      )}
                       {tab === "processes" && (
                         <ProcessTable
                           processes={sample.processes}
@@ -451,6 +525,19 @@ export function ServerDetail({ id }: { id: string }) {
                 label="Containers"
                 value={server.containersEnabled ? server.containerRuntime : "Disabled"}
                 icon={<Container size={12} />}
+              />
+              <Fact
+                label="Default interface"
+                value={server.defaultInterface ?? "Automatic"}
+                mono
+              />
+              <Fact
+                label="Hidden disks"
+                value={
+                  server.hiddenDisks.length > 0
+                    ? `${server.hiddenDisks.length} hidden`
+                    : "None"
+                }
               />
               <Fact label="SFTP default dir" value={server.sftpDefaultDir} mono />
               <Fact label="Created" value={formatDateTime(server.createdAt)} />
@@ -967,8 +1054,42 @@ function PerformanceTab({ sample }: { sample: Sample }) {
   );
 }
 
-function DisksTab({ sample }: { sample: Sample }) {
+function DisksTab({
+  sample,
+  server,
+  busy,
+  onToggleHidden,
+}: {
+  sample: Sample;
+  server: ServerSnapshot;
+  busy: boolean;
+  onToggleHidden: (mount: string, hidden: boolean) => void;
+}) {
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenCount = hiddenDiskCount(sample, server.hiddenDisks);
+  const shownDisks = showHidden
+    ? sample.disks
+    : visibleDisks(sample, server.hiddenDisks);
   const columns: Column<DiskStats>[] = [
+    {
+      key: "visible",
+      header: "Show",
+      width: "52px",
+      className: "disk-visible-col",
+      render: (d) => {
+        const hidden = isDiskHidden(d, server.hiddenDisks);
+        return (
+          <span data-testid={`disk-visible-${d.mount}`}>
+            <Checkbox
+              label={<span className="sr-only">Show {d.mount} on cards</span>}
+              checked={!hidden}
+              disabled={busy}
+              onChange={(checked) => onToggleHidden(d.mount, !checked)}
+            />
+          </span>
+        );
+      },
+    },
     {
       key: "device",
       header: "Device",
@@ -1055,10 +1176,32 @@ function DisksTab({ sample }: { sample: Sample }) {
   ];
   return (
     <div data-testid="detail-disks-tab">
+      <div className="form-stack" data-testid="disk-visibility-controls">
+        <p className="muted small">
+          Use the Show column to choose which mounted filesystems appear on cards and in
+          disk figures.
+        </p>
+        {hiddenCount > 0 && (
+          <div data-testid="detail-hidden-disks">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-expanded={showHidden}
+              data-testid="detail-hidden-disks-toggle"
+              onClick={() => setShowHidden((v) => !v)}
+            >
+              {hiddenCount} hidden — {showHidden ? "hide them" : "show them"}
+            </Button>
+          </div>
+        )}
+      </div>
       <DataTable
         columns={columns}
-        rows={sample.disks}
+        rows={shownDisks}
         rowKey={(d) => `${d.device}-${d.mount}`}
+        rowClassName={(d) =>
+          isDiskHidden(d, server.hiddenDisks) ? "disk-row--hidden" : ""
+        }
         caption="Disks"
         initialSort={{ key: "usage", direction: "desc" }}
         empty="No disks reported."
@@ -1067,7 +1210,17 @@ function DisksTab({ sample }: { sample: Sample }) {
   );
 }
 
-function NetworkTab({ sample }: { sample: Sample }) {
+function NetworkTab({
+  sample,
+  server,
+  busy,
+  onDefaultInterface,
+}: {
+  sample: Sample;
+  server: ServerSnapshot;
+  busy: boolean;
+  onDefaultInterface: (iface: string) => void;
+}) {
   const columns: Column<NetworkInterfaceStats>[] = [
     {
       key: "name",
@@ -1077,7 +1230,9 @@ function NetworkTab({ sample }: { sample: Sample }) {
       render: (i) => (
         <span className="mono">
           {i.name}
-          {sample.network.defaultInterface === i.name && (
+          {(server.defaultInterface
+            ? server.defaultInterface === i.name
+            : sample.network.defaultInterface === i.name) && (
             <Badge tone="blue">default</Badge>
           )}
         </span>
@@ -1137,6 +1292,26 @@ function NetworkTab({ sample }: { sample: Sample }) {
   const p = sample.protocols;
   return (
     <div data-testid="detail-network-tab">
+      <div className="form-stack" data-testid="network-interface-controls">
+        <Select
+          label="Default network interface"
+          value={server.defaultInterface ?? ""}
+          onChange={(v) => onDefaultInterface(v)}
+          disabled={busy}
+          testId="detail-default-interface"
+          options={[
+            { value: "", label: "Automatic" },
+            ...interfaceChoices(sample).map((name) => ({ value: name, label: name })),
+          ]}
+        />
+        <p className="muted small">
+          {busy
+            ? "Saving…"
+            : server.defaultInterface
+              ? `Cards show traffic for ${server.defaultInterface}.`
+              : `Automatic uses the route default${sample.network.defaultInterface ? ` (${sample.network.defaultInterface})` : ""}.`}
+        </p>
+      </div>
       <DataTable
         columns={columns}
         rows={sample.network.interfaces}

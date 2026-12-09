@@ -165,6 +165,7 @@ export const AUDIT_GROUPS: { id: AuditGroup; label: string }[] = [
 
 const AUDIT_LABELS: Record<string, string> = {
   "server.create": "Server created",
+  "server.createMany": "Servers added in bulk",
   "server.update": "Server updated",
   "server.delete": "Server deleted",
   "key.generate": "Key generated",

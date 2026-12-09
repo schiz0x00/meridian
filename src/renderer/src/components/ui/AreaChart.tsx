@@ -214,6 +214,16 @@ export function AreaChart({
             );
           })}
 
+          {/* a single-point series has no line to stroke: draw a dot */}
+          {maxLen === 1 &&
+            series.map((s) => {
+              const pts = seriesToPoints(s.values, innerW, innerH, computedDomain);
+              const pt = pts[0];
+              return pt ? (
+                <circle key={s.id} cx={pt.x} cy={pt.y} r={3.5} fill={s.color} />
+              ) : null;
+            })}
+
           {/* crosshair */}
           {tipIndex !== null && maxLen > 1 && (
             <line

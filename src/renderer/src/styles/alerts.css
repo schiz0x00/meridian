@@ -335,11 +335,19 @@
 
 .process-table .data-table {
   table-layout: fixed;
+  width: 100%;
 }
 
 .process-table .data-table thead th {
   overflow: hidden;
   text-overflow: ellipsis;
+  padding: 7px 10px;
+}
+
+/* Dense list: compact ~35px rows. */
+.process-table .data-table td {
+  height: 35px;
+  padding: 5px 10px;
 }
 
 /* Cells stay overflow:visible so the row action menu is never clipped;
@@ -378,6 +386,20 @@
    fixed columns plus Command always fit. */
 @media (max-width: 1439px) {
   .process-table .data-table__secondary {
+    display: none;
+  }
+}
+
+/* Review R1: Threads/State hide below 1300px, RSS below 1100px, so the
+   flexible Command column keeps a usable width at every window size. */
+@media (max-width: 1299px) {
+  .process-table .process-col--wide-only {
+    display: none;
+  }
+}
+
+@media (max-width: 1099px) {
+  .process-table .process-col--rss {
     display: none;
   }
 }

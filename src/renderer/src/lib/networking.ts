@@ -501,10 +501,43 @@ export function parseBatchAddLines(text: string): BatchLine[] {
   return lines;
 }
 
+export const BATCH_ADD_MAX_LINES = 200;
+
+/** `user@host:port` identity (host case-insensitive) for duplicate checks. */
+export function batchIdentityKey(username: string, host: string, port: number): string {
+  return `${username}@${host.trim().toLowerCase()}:${port}`;
+}
+
+/**
+ * Flag lines duplicating an existing server or an earlier valid line in the
+ * same batch. Returns a map lineNumber -> "already exists" reason.
+ */
+export function batchDuplicateLines(
+  lines: BatchLine[],
+  existing: { username: string; host: string; port: number }[],
+): Map<number, string> {
+  const seen = new Set(
+    existing.map((s) => batchIdentityKey(s.username, s.host, s.port)),
+  );
+  const dupes = new Map<number, string>();
+  for (const line of lines) {
+    if (!line.ok) continue;
+    const key = batchIdentityKey(line.username, line.host, line.port);
+    if (seen.has(key)) {
+      dupes.set(line.lineNumber, "already exists");
+    } else {
+      seen.add(key);
+    }
+  }
+  return dupes;
+}
+
 export interface BatchAuthSettings {
   authType: "password" | "key";
   keyId?: string;
   password?: string;
+  groupIds?: string[];
+  tags?: string[];
 }
 
 /** Build a `ServerInput` for a valid batch line with shared auth settings. */
@@ -518,8 +551,8 @@ export function batchLineToServerInput(
     port: line.port,
     username: line.username,
     authType: auth.authType,
-    groupIds: [],
-    tags: [],
+    groupIds: [...(auth.groupIds ?? [])],
+    tags: [...(auth.tags ?? [])],
     notes: "",
     terminalType: "ssh",
     sftpDefaultDir: "/",

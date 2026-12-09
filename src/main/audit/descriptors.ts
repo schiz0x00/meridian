@@ -95,6 +95,20 @@ export const AUDIT_DESCRIPTORS: AuditDescriptor[] = [
     target: (p) => short(str(rec(p).name)),
   }),
   d({
+    channel: IPC.serversCreateMany,
+    action: "server.createMany",
+    target: (p) => {
+      const lines = rec(p).lines;
+      return Array.isArray(lines) ? `${lines.length} line(s)` : undefined;
+    },
+    detail: (p, ctx) => {
+      const created = rec(ctx.result).created;
+      const auth = short(str(rec(p).authType));
+      const count = Array.isArray(created) ? `${created.length} created` : undefined;
+      return joinParts(auth, count);
+    },
+  }),
+  d({
     channel: IPC.serversUpdate,
     action: "server.update",
     target: (p) => short(str(rec(p).id) ?? str(inputRec(p).name)),

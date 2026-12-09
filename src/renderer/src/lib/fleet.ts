@@ -27,24 +27,54 @@ export function memoryPercent(sample: MetricSample): number {
   return sample.memory.total > 0 ? (sample.memory.used / sample.memory.total) * 100 : 0;
 }
 
-export function worstDiskPercent(sample: MetricSample): number {
+/** Disks excluded by a server's `hiddenDisks` (matched by mount, then device). */
+export function isDiskHidden(disk: DiskStats, hiddenDisks?: string[]): boolean {
+  if (!hiddenDisks || hiddenDisks.length === 0) return false;
+  return hiddenDisks.includes(disk.mount) || hiddenDisks.includes(disk.device);
+}
+
+export function visibleDisks(
+  sample: MetricSample,
+  hiddenDisks?: string[],
+): DiskStats[] {
+  return sample.disks.filter((d) => !isDiskHidden(d, hiddenDisks));
+}
+
+export function hiddenDiskCount(sample: MetricSample, hiddenDisks?: string[]): number {
+  return sample.disks.filter((d) => isDiskHidden(d, hiddenDisks)).length;
+}
+
+export function worstDiskPercent(sample: MetricSample, hiddenDisks?: string[]): number {
   let worst = 0;
-  for (const d of sample.disks) {
+  for (const d of visibleDisks(sample, hiddenDisks)) {
     if (Number.isFinite(d.usagePercent)) worst = Math.max(worst, d.usagePercent);
   }
   return worst;
 }
 
-export function worstDisk(sample: MetricSample): DiskStats | null {
+export function worstDisk(
+  sample: MetricSample,
+  hiddenDisks?: string[],
+): DiskStats | null {
   let best: DiskStats | null = null;
-  for (const d of sample.disks) {
+  for (const d of visibleDisks(sample, hiddenDisks)) {
     if (!best || d.usagePercent > best.usagePercent) best = d;
   }
   return best;
 }
 
-/** Summed rx/tx rates over non-loopback interfaces. */
-export function networkRates(sample: MetricSample): { rx: number; tx: number } {
+/**
+ * Rx/tx rates. With a configured `defaultInterface` present in the sample
+ * only that interface counts; otherwise the summed non-loopback behaviour.
+ */
+export function networkRates(
+  sample: MetricSample,
+  defaultInterface?: string,
+): { rx: number; tx: number } {
+  if (defaultInterface) {
+    const iface = sample.network.interfaces.find((i) => i.name === defaultInterface);
+    if (iface) return { rx: iface.rxBytesPerSecond, tx: iface.txBytesPerSecond };
+  }
   let rx = 0;
   let tx = 0;
   for (const iface of sample.network.interfaces) {
@@ -53,6 +83,125 @@ export function networkRates(sample: MetricSample): { rx: number; tx: number } {
     tx += iface.txBytesPerSecond;
   }
   return { rx, tx };
+}
+
+/** Interface names offered for `defaultInterface` selection ("Automatic" first). */
+export function interfaceChoices(sample: MetricSample | null): string[] {
+  if (!sample) return [];
+  return sample.network.interfaces.map((i) => i.name);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Load rings (B5) / task summary (F4) / GPU processes (F5)                    */
+/* Pure helpers, unit-tested.                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface LoadRingFractions {
+  one: number;
+  five: number;
+  fifteen: number;
+}
+
+/** Load relative to core count, each capped at 1 (100%). */
+export function loadRingFractions(
+  load: { one: number; five: number; fifteen: number },
+  coreCount: number,
+): LoadRingFractions {
+  const cores = coreCount > 0 && Number.isFinite(coreCount) ? coreCount : 1;
+  const frac = (v: number): number =>
+    Number.isFinite(v) ? Math.max(0, Math.min(1, v / cores)) : 0;
+  return { one: frac(load.one), five: frac(load.five), fifteen: frac(load.fifteen) };
+}
+
+export interface TaskStateSummary {
+  total: number;
+  running: number;
+  sleeping: number;
+  stopped: number;
+  zombie: number;
+}
+
+/** `top`-style task counts from a sample's process states (ps STAT first char). */
+export function taskStateSummary(processes: { state: string }[]): TaskStateSummary {
+  const summary: TaskStateSummary = {
+    total: processes.length,
+    running: 0,
+    sleeping: 0,
+    stopped: 0,
+    zombie: 0,
+  };
+  for (const p of processes) {
+    const first = (p.state.trim().charAt(0) || "S").toUpperCase();
+    if (first === "R") summary.running += 1;
+    else if (first === "Z") summary.zombie += 1;
+    else if (first === "T" || first === "t") summary.stopped += 1;
+    else summary.sleeping += 1;
+  }
+  return summary;
+}
+
+export interface FlatGpuProcess {
+  pid: number;
+  name: string;
+  memoryUsed: number;
+  gpuIndex: number;
+  gpuName: string;
+}
+
+export function gpuProcesses(sample: MetricSample): FlatGpuProcess[] {
+  const out: FlatGpuProcess[] = [];
+  for (const gpu of sample.gpus) {
+    for (const p of gpu.processes) {
+      out.push({
+        pid: p.pid,
+        name: p.name,
+        memoryUsed: p.memoryUsed,
+        gpuIndex: gpu.index,
+        gpuName: gpu.name,
+      });
+    }
+  }
+  return out.sort((a, b) => b.memoryUsed - a.memoryUsed || a.pid - b.pid);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Session-remembered fleet filters (per page, module memory)                  */
+/* -------------------------------------------------------------------------- */
+
+export interface RememberedFleetFilters {
+  query: string;
+  groupIds: string[];
+  tags: string[];
+  status: string;
+  sort: string;
+}
+
+export const EMPTY_FLEET_FILTERS: RememberedFleetFilters = {
+  query: "",
+  groupIds: [],
+  tags: [],
+  status: "all",
+  sort: "",
+};
+
+const rememberedByPage = new Map<string, RememberedFleetFilters>();
+
+export function recallFleetFilters(page: string): RememberedFleetFilters {
+  const found = rememberedByPage.get(page);
+  return found
+    ? { ...found, groupIds: [...found.groupIds], tags: [...found.tags] }
+    : { ...EMPTY_FLEET_FILTERS, groupIds: [], tags: [] };
+}
+
+export function rememberFleetFilters(
+  page: string,
+  filters: RememberedFleetFilters,
+): void {
+  rememberedByPage.set(page, {
+    ...filters,
+    groupIds: [...filters.groupIds],
+    tags: [...filters.tags],
+  });
 }
 
 export interface FleetSummary {
@@ -116,18 +265,36 @@ export interface FleetPulsePoint {
 }
 
 /** Average CPU per time bucket across servers. */
+/**
+ * Fleet-average CPU per time bucket. Only servers that actually have
+ * samples contribute: each server is averaged within a bucket first,
+ * then buckets are averaged across the contributing servers, so a
+ * never-connected (empty-history) server neither dilutes the average
+ * nor suppresses the series, and a server with many samples in a
+ * bucket does not outweigh one with few.
+ */
 export function fleetPulseSeries(
   historyById: Record<string, MetricHistoryPoint[]>,
   bucketMs = 30_000,
 ): FleetPulsePoint[] {
   const buckets = new Map<number, { sum: number; count: number }>();
   for (const points of Object.values(historyById)) {
+    if (!points || points.length === 0) continue;
+    const perServer = new Map<number, { sum: number; count: number }>();
     for (const p of points) {
+      if (!Number.isFinite(p.t) || !Number.isFinite(p.cpu)) continue;
       const t = Math.floor(p.t / bucketMs) * bucketMs;
-      const b = buckets.get(t) ?? { sum: 0, count: 0 };
+      const b = perServer.get(t) ?? { sum: 0, count: 0 };
       b.sum += p.cpu;
       b.count += 1;
-      buckets.set(t, b);
+      perServer.set(t, b);
+    }
+    for (const [t, b] of perServer) {
+      if (b.count === 0) continue;
+      const bucket = buckets.get(t) ?? { sum: 0, count: 0 };
+      bucket.sum += b.sum / b.count;
+      bucket.count += 1;
+      buckets.set(t, bucket);
     }
   }
   return [...buckets.entries()]

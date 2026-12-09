@@ -36,6 +36,7 @@ import { useAppStore } from "../state/app";
 import { useMetricsStore } from "../state/metrics";
 import { useUiStore } from "../state/ui";
 import { authLabel, groupNames, hostPort, keyName, sshCommand } from "../lib/server";
+import { filterServers, recallFleetFilters, rememberFleetFilters } from "../lib/fleet";
 
 type SortKey = "name" | "host" | "group" | "port";
 type ViewMode = "table" | "cards";
@@ -52,9 +53,32 @@ export function Servers() {
   const groups = useMemo(() => snapshot?.groups ?? [], [snapshot?.groups]);
   const keys = snapshot?.keys ?? [];
 
-  const [query, setQuery] = useState("");
-  const [groupFilter, setGroupFilter] = useState<string>("");
-  const [sort, setSort] = useState<SortKey>("name");
+  const remembered = recallFleetFilters("servers");
+  const [query, setQuery] = useState(remembered.query);
+  const [activeGroups, setActiveGroups] = useState<string[]>(remembered.groupIds);
+  const [activeTags, setActiveTags] = useState<string[]>(remembered.tags);
+  const [statusFilter, setStatusFilter] = useState(remembered.status || "all");
+  const [sort, setSort] = useState<SortKey>((remembered.sort as SortKey) || "name");
+  useEffect(() => {
+    rememberFleetFilters("servers", {
+      query,
+      groupIds: activeGroups,
+      tags: activeTags,
+      status: statusFilter,
+      sort,
+    });
+  }, [query, activeGroups, activeTags, statusFilter, sort]);
+  const hasActiveFilters =
+    query.trim() !== "" ||
+    activeGroups.length > 0 ||
+    activeTags.length > 0 ||
+    statusFilter !== "all";
+  const clearFilters = (): void => {
+    setQuery("");
+    setActiveGroups([]);
+    setActiveTags([]);
+    setStatusFilter("all");
+  };
   const [view, setView] = useState<ViewMode>(
     () => readLS(VIEW_KEY, "table") as ViewMode,
   );
@@ -195,24 +219,29 @@ export function Servers() {
     </div>
   );
 
-  const groupOptions = useMemo(
-    () => [
-      { value: "", label: "All groups" },
-      ...groups.map((g) => ({ value: g.id, label: g.name })),
-    ],
-    [groups],
-  );
+  const allTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const s of servers) for (const t of s.tags) tags.add(t);
+    return [...tags].sort();
+  }, [servers]);
+
+  const statusOptions = [
+    { value: "all", label: "All statuses" },
+    { value: "nominal", label: "Nominal" },
+    { value: "strained", label: "Strained" },
+    { value: "critical", label: "Critical" },
+    { value: "connecting", label: "Connecting" },
+    { value: "offline", label: "Offline" },
+    { value: "error", label: "Error" },
+    { value: "online", label: "Online" },
+  ];
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    let list = servers.filter((s) => {
-      if (q) {
-        const hay =
-          `${s.name} ${s.host} ${s.username} ${s.tags.join(" ")}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (groupFilter && !s.groupIds.includes(groupFilter)) return false;
-      return true;
+    let list = filterServers(servers, runtimeById, groups, {
+      query,
+      groupIds: activeGroups,
+      tags: activeTags,
+      status: statusFilter,
     });
     list = [...list].sort((a, b) => {
       switch (sort) {
@@ -229,7 +258,16 @@ export function Servers() {
       }
     });
     return list;
-  }, [servers, query, groupFilter, sort, groups]);
+  }, [
+    servers,
+    query,
+    activeGroups,
+    activeTags,
+    statusFilter,
+    sort,
+    groups,
+    runtimeById,
+  ]);
 
   const columns: Column<ServerSnapshot>[] = [
     {
@@ -322,7 +360,7 @@ export function Servers() {
               onClick={() => setBatchOpen(true)}
               data-testid="batch-add-button"
             >
-              Batch add
+              Add many
             </Button>
             <Button
               variant="primary"
@@ -346,16 +384,21 @@ export function Servers() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search servers"
+              data-testid="servers-search"
             />
           </div>
           <Select
-            label="Group"
+            label="Status filter"
             hideLabel
-            value={groupFilter}
-            onChange={setGroupFilter}
-            options={groupOptions}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={statusOptions}
             className="toolbar__select"
+            testId="servers-status-filter"
           />
+          <span data-testid="servers-status-value" hidden>
+            {statusFilter}
+          </span>
           <Select
             label="Sort"
             hideLabel
@@ -422,6 +465,108 @@ export function Servers() {
           </div>
         </div>
 
+        {servers.length > 0 && (
+          <div
+            className="filter-bar"
+            role="group"
+            aria-label="Server group and tag filters"
+          >
+            {groups.length > 0 && (
+              <div className="filter-bar__chips" aria-label="Group filter">
+                {groups.map((g) => (
+                  <Chip
+                    key={g.id}
+                    active={activeGroups.includes(g.id)}
+                    onClick={() =>
+                      setActiveGroups((prev) =>
+                        prev.includes(g.id)
+                          ? prev.filter((x) => x !== g.id)
+                          : [...prev, g.id],
+                      )
+                    }
+                  >
+                    {g.name}
+                  </Chip>
+                ))}
+              </div>
+            )}
+            {allTags.length > 0 && (
+              <div className="filter-bar__chips" aria-label="Tag filter">
+                {allTags.map((t) => (
+                  <Chip
+                    key={t}
+                    active={activeTags.includes(t)}
+                    onClick={() =>
+                      setActiveTags((prev) =>
+                        prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
+                      )
+                    }
+                  >
+                    {t}
+                  </Chip>
+                ))}
+              </div>
+            )}
+            {hasActiveFilters && (
+              <>
+                <div
+                  className="filter-bar__chips"
+                  aria-label="Active filters"
+                  data-testid="servers-active-filters"
+                >
+                  {query.trim() && (
+                    <Chip onRemove={() => setQuery("")} removeLabel="Clear search">
+                      “{query.trim()}”
+                    </Chip>
+                  )}
+                  {activeGroups.map((gid) => {
+                    const g = groups.find((x) => x.id === gid);
+                    return g ? (
+                      <Chip
+                        key={gid}
+                        onRemove={() =>
+                          setActiveGroups((prev) => prev.filter((x) => x !== gid))
+                        }
+                        removeLabel={`Remove group filter ${g.name}`}
+                      >
+                        {g.name}
+                      </Chip>
+                    ) : null;
+                  })}
+                  {activeTags.map((t) => (
+                    <Chip
+                      key={t}
+                      onRemove={() =>
+                        setActiveTags((prev) => prev.filter((x) => x !== t))
+                      }
+                      removeLabel={`Remove tag filter ${t}`}
+                    >
+                      {t}
+                    </Chip>
+                  ))}
+                  {statusFilter !== "all" && (
+                    <Chip
+                      onRemove={() => setStatusFilter("all")}
+                      removeLabel="Clear status filter"
+                    >
+                      {statusOptions.find((o) => o.value === statusFilter)?.label ??
+                        statusFilter}
+                    </Chip>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="servers-clear-filters"
+                  onClick={clearFilters}
+                >
+                  Clear filters
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+
         {servers.length === 0 ? (
           <Card>
             <EmptyState
@@ -452,8 +597,38 @@ export function Servers() {
                 <EmptyState
                   compact
                   title="No servers match"
-                  body="Try a different search or filter."
+                  body="Try a different search or clear the filters."
+                  action={
+                    hasActiveFilters ? (
+                      <Button
+                        variant="secondary"
+                        data-testid="servers-clear-filters-empty"
+                        onClick={clearFilters}
+                      >
+                        Clear filters
+                      </Button>
+                    ) : undefined
+                  }
                 />
+              }
+            />
+          </Card>
+        ) : filtered.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={<Search size={28} />}
+              title="No servers match"
+              body="Try a different search or clear the filters."
+              action={
+                hasActiveFilters ? (
+                  <Button
+                    variant="secondary"
+                    data-testid="servers-clear-filters-empty"
+                    onClick={clearFilters}
+                  >
+                    Clear filters
+                  </Button>
+                ) : undefined
               }
             />
           </Card>
@@ -544,6 +719,8 @@ export function Servers() {
           open={batchOpen}
           onClose={() => setBatchOpen(false)}
           keys={keys}
+          groups={groups}
+          servers={servers}
         />
       )}
     </Page>

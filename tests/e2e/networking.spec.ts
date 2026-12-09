@@ -517,7 +517,7 @@ test("networking journey against local sshd", async () => {
     await page
       .getByTestId("batch-add-text")
       .fill(
-        `Batch one,${currentUser()},127.0.0.1,2222\nBatch two,${currentUser()},127.0.0.1,2222`,
+        `Batch one,${currentUser()},127.0.0.1,29991\nBatch two,${currentUser()},127.0.0.1,29992`,
       );
     await expect(page.getByTestId("batch-add-preview")).toContainText("Batch one", {
       timeout: 10_000,

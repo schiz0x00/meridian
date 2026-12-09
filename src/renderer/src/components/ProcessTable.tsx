@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, MoreHorizontal, Search } from "lucide-react";
-import type { ProcessInfo, ProcessSignal } from "@shared/types";
-import { formatBytes, formatPercent } from "@shared/format";
+import type { MetricSample, ProcessInfo, ProcessSignal } from "@shared/types";
+import { formatBytes, formatPercent, formatUptime } from "@shared/format";
 import { api, toMeridianError } from "../api/client";
-import { formatCount } from "../lib/fleet";
+import { formatCount, taskStateSummary } from "../lib/fleet";
+import {
+  PROCESS_SEARCH_DEBOUNCE_MS,
+  createLatestSearchRunner,
+  type LatestSearchRunner,
+} from "../lib/process-search";
+import { Button } from "./ui/Button";
 import { cn } from "../lib/cn";
 import { useUiStore } from "../state/ui";
 import { DataTable, type Column } from "./ui/DataTable";
@@ -29,13 +35,41 @@ const SIGNAL_ACTIONS: SignalAction[] = [
 export function ProcessTable({
   processes,
   serverId,
+  serverName,
+  summarySample,
 }: {
   processes: ProcessInfo[];
   serverId?: string;
+  serverName?: string;
+  summarySample?: MetricSample | null;
 }) {
   const [query, setQuery] = useState("");
   const [openPid, setOpenPid] = useState<number | null>(null);
   const [busyPid, setBusyPid] = useState<number | null>(null);
+  // Search-all mode: results are labelled with the query they belong to
+  // (`forQuery`), which may lag the text box while a re-search is pending.
+  const [allMode, setAllMode] = useState(false);
+  const [allResults, setAllResults] = useState<{
+    forQuery: string;
+    rows: ProcessInfo[];
+  } | null>(null);
+  const [searchingAll, setSearchingAll] = useState(false);
+  const [searchAllError, setSearchAllError] = useState<string | null>(null);
+  const searchRunnerRef = useRef<LatestSearchRunner | null>(null);
+  if (searchRunnerRef.current === null) {
+    searchRunnerRef.current = createLatestSearchRunner();
+  }
+
+  // Reset search-all state when the target server changes (adjust-state
+  // during render pattern, as in Servers.tsx).
+  const [prevServerId, setPrevServerId] = useState(serverId);
+  if (serverId !== prevServerId) {
+    setPrevServerId(serverId);
+    setAllMode(false);
+    setAllResults(null);
+    setSearchAllError(null);
+    setQuery("");
+  }
   const pushToast = useUiStore((s) => s.pushToast);
   const requestConfirm = useUiStore((s) => s.requestConfirm);
   const triggerRefs = useRef<Map<number, HTMLButtonElement | null>>(new Map());
@@ -51,6 +85,71 @@ export function ProcessTable({
           String(p.pid).includes(q) ||
           p.state.toLowerCase().includes(q),
       );
+  const displayProcesses = allMode && allResults ? allResults.rows : filtered;
+  const tasks = summarySample ? taskStateSummary(summarySample.processes) : null;
+  const trimmedQuery = query.trim();
+  // A re-search is needed while in all-mode and the shown results (if any)
+  // belong to a different query than the text box.
+  const allSearchPending =
+    allMode && trimmedQuery !== "" && allResults?.forQuery !== trimmedQuery;
+
+  const runSearchAll = useCallback(
+    async (forQuery: string): Promise<void> => {
+      if (!serverId) return;
+      setSearchingAll(true);
+      setSearchAllError(null);
+      let stale = false;
+      try {
+        const outcome = await searchRunnerRef.current!.run(() =>
+          api.searchProcesses(serverId, forQuery),
+        );
+        stale = outcome.stale;
+        if (outcome.stale) return;
+        setAllResults({ forQuery, rows: outcome.value ?? [] });
+      } catch (error) {
+        setSearchAllError(toMeridianError(error).message);
+      } finally {
+        if (!stale) setSearchingAll(false);
+      }
+    },
+    [serverId],
+  );
+
+  // Debounced re-search while in all-processes mode: changing the query
+  // re-runs the search (~350 ms), latest request wins.
+  useEffect(() => {
+    if (!allMode || !allSearchPending) return;
+    const timer = window.setTimeout(() => {
+      void runSearchAll(trimmedQuery);
+    }, PROCESS_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [allMode, allSearchPending, trimmedQuery, runSearchAll]);
+
+  const enterSearchAll = (): void => {
+    if (!serverId || !trimmedQuery) return;
+    setAllMode(true);
+    void runSearchAll(trimmedQuery);
+  };
+
+  const backToLiveList = (): void => {
+    searchRunnerRef.current!.invalidate();
+    setAllMode(false);
+    setAllResults(null);
+    setSearchAllError(null);
+    setQuery("");
+  };
+
+  const onQueryChange = (value: string): void => {
+    setQuery(value);
+    if (value.trim() === "" && allMode) {
+      // Clearing the box leaves all-processes mode, back to the live list.
+      searchRunnerRef.current!.invalidate();
+      setAllMode(false);
+      setAllResults(null);
+      setSearchAllError(null);
+      setSearchingAll(false);
+    }
+  };
 
   // Close the menu on outside click / Escape.
   useEffect(() => {
@@ -153,7 +252,7 @@ export function ProcessTable({
       key: "pid",
       header: "PID",
       numeric: true,
-      width: "64px",
+      width: "58px",
       sortable: true,
       sortValue: (p) => p.pid,
       render: (p) => <span className="mono">{p.pid}</span>,
@@ -161,7 +260,7 @@ export function ProcessTable({
     {
       key: "user",
       header: "User",
-      width: "96px",
+      width: "88px",
       sortable: true,
       sortValue: (p) => p.user,
       render: (p) => (
@@ -174,7 +273,7 @@ export function ProcessTable({
       key: "cpu",
       header: "CPU %",
       numeric: true,
-      width: "74px",
+      width: "68px",
       sortable: true,
       sortValue: (p) => p.cpuPercent,
       render: (p) => <span className="mono">{formatPercent(p.cpuPercent, 1)}</span>,
@@ -183,7 +282,7 @@ export function ProcessTable({
       key: "memoryPercent",
       header: "Mem %",
       numeric: true,
-      width: "74px",
+      width: "68px",
       sortable: true,
       sortValue: (p) => p.memoryPercent,
       render: (p) => <span className="mono">{formatPercent(p.memoryPercent, 1)}</span>,
@@ -192,7 +291,8 @@ export function ProcessTable({
       key: "rss",
       header: "RSS",
       numeric: true,
-      width: "92px",
+      width: "84px",
+      className: "process-col--rss",
       sortable: true,
       sortValue: (p) => p.memoryBytes,
       render: (p) => <span className="mono">{formatBytes(p.memoryBytes)}</span>,
@@ -201,16 +301,17 @@ export function ProcessTable({
       key: "threads",
       header: "Threads",
       numeric: true,
-      width: "86px",
+      width: "76px",
+      className: "process-col--wide-only",
       sortable: true,
       sortValue: (p) => p.threads,
       render: (p) => <span className="mono">{formatCount(p.threads)}</span>,
-      secondary: true,
     },
     {
       key: "state",
       header: "State",
-      width: "80px",
+      width: "72px",
+      className: "process-col--wide-only",
       sortable: true,
       sortValue: (p) => p.state,
       render: (p) => (
@@ -218,9 +319,10 @@ export function ProcessTable({
           {p.state}
         </span>
       ),
-      secondary: true,
     },
     {
+      // No explicit width: Command is the flexible column and takes all
+      // remaining space under the table's fixed layout.
       key: "command",
       header: "Command",
       sortable: true,
@@ -311,21 +413,141 @@ export function ProcessTable({
 
   return (
     <div data-testid="process-table-wrap" className="process-table-block">
+      {summarySample && tasks && (
+        <section
+          className="process-top-summary"
+          aria-label="Process summary"
+          data-testid="process-top-summary"
+        >
+          <p className="mono small process-top-summary__line">
+            <span data-testid="process-tasks-summary">
+              Tasks: <span data-testid="tasks-total">{tasks.total} total</span> ·{" "}
+              <span data-testid="tasks-running">{tasks.running} running</span> ·{" "}
+              <span data-testid="tasks-sleeping">{tasks.sleeping} sleeping</span> ·{" "}
+              <span data-testid="tasks-stopped">{tasks.stopped} stopped</span> ·{" "}
+              <span data-testid="tasks-zombie">{tasks.zombie} zombie</span>
+            </span>{" "}
+            ·{" "}
+            <span data-testid="process-load-summary">
+              Load: {summarySample.load.one.toFixed(2)}{" "}
+              {summarySample.load.five.toFixed(2)}{" "}
+              {summarySample.load.fifteen.toFixed(2)} · Uptime:{" "}
+              {formatUptime(summarySample.uptimeSeconds)}
+            </span>
+          </p>
+          <div
+            className="core-strip"
+            data-testid="core-usage-bars"
+            style={{
+              flexWrap: summarySample.cpu.cores.length > 64 ? "wrap" : "nowrap",
+            }}
+          >
+            {summarySample.cpu.cores.map((core, i) => {
+              const pct = Math.max(0, Math.min(100, core));
+              const label = `core ${i}: ${Math.round(pct)}%`;
+              return (
+                <span
+                  key={i}
+                  className="core-strip__bar"
+                  data-testid={`core-bar-${i}`}
+                  role="img"
+                  aria-label={label}
+                  title={label}
+                >
+                  <span
+                    className="core-strip__fill"
+                    style={{
+                      height: `${pct}%`,
+                      backgroundColor:
+                        pct >= 80
+                          ? "var(--red)"
+                          : pct >= 60
+                            ? "var(--amber)"
+                            : "var(--accent)",
+                    }}
+                  />
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {allMode && (
+        <div
+          className="process-search-banner"
+          role="status"
+          data-testid="process-search-banner"
+        >
+          {allResults ? (
+            <span>
+              Showing search results for “{allResults.forQuery}” across all processes on{" "}
+              {serverName ?? "this server"} ({allResults.rows.length} found).
+            </span>
+          ) : (
+            <span>Searching all processes…</span>
+          )}
+          {(searchingAll || allSearchPending) && (
+            <span
+              className="muted"
+              data-testid="process-search-loading"
+              aria-live="polite"
+            >
+              <Loader2 size={13} aria-hidden="true" /> Searching all processes for “
+              {trimmedQuery}”…
+            </span>
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="process-search-back"
+            onClick={backToLiveList}
+          >
+            Back to live list
+          </Button>
+        </div>
+      )}
+      {allMode && searchAllError && (
+        <p className="form-error" role="alert" data-testid="process-search-error">
+          {searchAllError}
+        </p>
+      )}
       <div className="toolbar__search" style={{ marginBottom: 12 }}>
         <Search size={14} aria-hidden="true" />
         <Input
           type="search"
           placeholder="Search processes…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => onQueryChange(e.target.value)}
           aria-label="Search processes"
           data-testid="process-search"
         />
       </div>
+      {trimmedQuery !== "" && filtered.length === 0 && !allMode && serverId && (
+        <div className="process-search-offer" data-testid="process-search-offer">
+          <p className="muted small">No matches in the live list (top 200 by CPU).</p>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={searchingAll}
+            disabled={searchingAll}
+            data-testid="process-search-all"
+            onClick={enterSearchAll}
+          >
+            {searchingAll
+              ? "Searching…"
+              : `Search all processes on ${serverName ?? "this server"}`}
+          </Button>
+          {searchAllError && (
+            <p className="form-error" role="alert" data-testid="process-search-error">
+              {searchAllError}
+            </p>
+          )}
+        </div>
+      )}
       <DataTable
         className="process-table"
         columns={columns}
-        rows={filtered}
+        rows={displayProcesses}
         rowKey={(p) => `${p.pid}-${p.command}`}
         caption="Processes"
         initialSort={{ key: "cpu", direction: "desc" }}

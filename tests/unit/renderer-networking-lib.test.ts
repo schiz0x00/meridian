@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  BATCH_ADD_MAX_LINES,
+  batchDuplicateLines,
+  batchIdentityKey,
   batchLineToServerInput,
   broadcastFieldError,
   buildTunnelInput,
@@ -287,5 +290,32 @@ describe("parseBatchAddLines", () => {
     const key = batchLineToServerInput(line!, { authType: "key", keyId: "k1" });
     expect(key.keyId).toBe("k1");
     expect(key.password).toBeUndefined();
+  });
+
+  it("flags duplicates of existing servers and earlier batch lines", () => {
+    const lines = parseBatchAddLines(
+      "a,deploy,EXAMPLE.com,22\nb,deploy,example.com,22\nc,deploy,other.com,2222\nd,deploy,example.com,2222",
+    );
+    const dupes = batchDuplicateLines(lines, [
+      { username: "deploy", host: "example.com", port: 22 },
+    ]);
+    expect(batchIdentityKey("deploy", "EXAMPLE.com", 22)).toBe("deploy@example.com:22");
+    expect(dupes.get(1)).toBe("already exists");
+    expect(dupes.get(2)).toBe("already exists");
+    expect(dupes.has(3)).toBe(false);
+    expect(dupes.has(4)).toBe(false);
+  });
+
+  it("carries shared group/tags into built inputs and caps at 200 lines", () => {
+    const [line] = parseBatchAddLines("web-1,deploy,10.0.0.5");
+    const input = batchLineToServerInput(line!, {
+      authType: "password",
+      password: "x",
+      groupIds: ["g1"],
+      tags: ["web"],
+    });
+    expect(input.groupIds).toEqual(["g1"]);
+    expect(input.tags).toEqual(["web"]);
+    expect(BATCH_ADD_MAX_LINES).toBe(200);
   });
 });

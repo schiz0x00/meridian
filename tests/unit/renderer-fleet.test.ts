@@ -10,15 +10,23 @@ import {
   appendHistoryPoint,
   filterServers,
   fleetPulseSeries,
+  gpuProcesses,
+  hiddenDiskCount,
+  loadRingFractions,
   mergeHistory,
   formatCount,
   formatIops,
   formatTemperature,
   memoryPercent,
   networkRates,
+  recallFleetFilters,
+  rememberFleetFilters,
   sliceHistoryByRange,
   sortServers,
   summarizeFleet,
+  taskStateSummary,
+  visibleDisks,
+  worstDisk,
   worstDiskPercent,
 } from "../../src/renderer/src/lib/fleet";
 
@@ -241,10 +249,30 @@ describe("fleetPulseSeries", () => {
       },
       30_000,
     );
+    // Per-server bucket means first (a: 15, b: 30), then the fleet mean.
     expect(out).toEqual([
-      { t: 0, cpu: 20 },
+      { t: 0, cpu: 22.5 },
       { t: 30_000, cpu: 60 },
     ]);
+  });
+
+  it("averages only over servers with samples (never-connected servers do not dilute)", () => {
+    const out = fleetPulseSeries(
+      {
+        online: [point(0, 10), point(10_000, 20), point(40_000, 80)],
+        neverConnected: [],
+        alsoNever: [],
+        // A server whose points are all non-finite contributes nothing.
+        broken: [{ ...point(0, 0), cpu: Number.NaN }],
+      },
+      30_000,
+    );
+    expect(out).toEqual([
+      { t: 0, cpu: 15 },
+      { t: 30_000, cpu: 80 },
+    ]);
+    expect(fleetPulseSeries({ a: [], b: [] })).toEqual([]);
+    expect(fleetPulseSeries({})).toEqual([]);
   });
 });
 
@@ -386,6 +414,144 @@ describe("history ranges + append/merge", () => {
       [2, 99],
       [3, 30],
     ]);
+  });
+});
+
+describe("hidden disks + default interface (B15)", () => {
+  it("hidden disks are excluded from visible/worst figures and counted", () => {
+    const s = sample();
+    expect(visibleDisks(s).map((d) => d.mount)).toEqual(["/", "/data"]);
+    expect(visibleDisks(s, ["/"]).map((d) => d.mount)).toEqual(["/data"]);
+    expect(hiddenDiskCount(s, ["/"])).toBe(1);
+    expect(worstDiskPercent(s, ["/"])).toBe(20);
+    expect(worstDisk(s, ["/"])?.mount).toBe("/data");
+    expect(hiddenDiskCount(s, ["/dev/sda1"])).toBe(1);
+    expect(hiddenDiskCount(s, [])).toBe(0);
+  });
+
+  it("default interface picks one interface, else sums non-loopback", () => {
+    const s = sample();
+    expect(networkRates(s)).toEqual({ rx: 100, tx: 50 });
+    expect(networkRates(s, "eth0")).toEqual({ rx: 100, tx: 50 });
+    const s2 = sample();
+    s2.network.interfaces.push({
+      name: "eth1",
+      addresses: [],
+      up: true,
+      rxBytes: 0,
+      txBytes: 0,
+      rxBytesPerSecond: 7,
+      txBytesPerSecond: 3,
+      rxPackets: 0,
+      txPackets: 0,
+      rxErrors: 0,
+      txErrors: 0,
+    });
+    expect(networkRates(s2)).toEqual({ rx: 107, tx: 53 });
+    expect(networkRates(s2, "eth1")).toEqual({ rx: 7, tx: 3 });
+    expect(networkRates(s2, "missing0")).toEqual({ rx: 107, tx: 53 });
+  });
+});
+
+describe("load rings (B5)", () => {
+  it("fractions are load/coreCount capped at 1", () => {
+    expect(loadRingFractions({ one: 2, five: 1, fifteen: 0.5 }, 4)).toEqual({
+      one: 0.5,
+      five: 0.25,
+      fifteen: 0.125,
+    });
+    expect(loadRingFractions({ one: 99, five: -1, fifteen: 4 }, 4)).toEqual({
+      one: 1,
+      five: 0,
+      fifteen: 1,
+    });
+    expect(loadRingFractions({ one: 2, five: 0, fifteen: 0 }, 0)).toEqual({
+      one: 1,
+      five: 0,
+      fifteen: 0,
+    });
+  });
+});
+
+describe("task summary + GPU processes (F4/F5)", () => {
+  it("counts tasks by ps state first character", () => {
+    const summary = taskStateSummary([
+      { state: "R" },
+      { state: "R+" },
+      { state: "S" },
+      { state: "Sl" },
+      { state: "I" },
+      { state: "T" },
+      { state: "t" },
+      { state: "Z" },
+      { state: "Z+" },
+      { state: "" },
+    ]);
+    expect(summary).toEqual({
+      total: 10,
+      running: 2,
+      sleeping: 4,
+      stopped: 2,
+      zombie: 2,
+    });
+  });
+
+  it("flattens GPU processes with index, sorted by memory desc", () => {
+    const s = sample({
+      gpus: [
+        {
+          index: 1,
+          name: "GPU B",
+          utilizationPercent: 10,
+          memoryTotal: 1000,
+          memoryUsed: 100,
+          processes: [{ pid: 9, name: "small", memoryUsed: 10 }],
+        },
+        {
+          index: 0,
+          name: "GPU A",
+          utilizationPercent: 20,
+          memoryTotal: 1000,
+          memoryUsed: 500,
+          processes: [
+            { pid: 3, name: "big", memoryUsed: 400 },
+            { pid: 4, name: "mid", memoryUsed: 100 },
+          ],
+        },
+      ],
+    });
+    expect(gpuProcesses(s)).toEqual([
+      { pid: 3, name: "big", memoryUsed: 400, gpuIndex: 0, gpuName: "GPU A" },
+      { pid: 4, name: "mid", memoryUsed: 100, gpuIndex: 0, gpuName: "GPU A" },
+      { pid: 9, name: "small", memoryUsed: 10, gpuIndex: 1, gpuName: "GPU B" },
+    ]);
+    expect(gpuProcesses(sample())).toEqual([]);
+  });
+});
+
+describe("remembered fleet filters (A13/B19)", () => {
+  it("remembers per page independently", () => {
+    rememberFleetFilters("test-overview", {
+      query: "alp",
+      groupIds: ["g1"],
+      tags: ["web"],
+      status: "online",
+      sort: "cpu",
+    });
+    expect(recallFleetFilters("test-overview")).toEqual({
+      query: "alp",
+      groupIds: ["g1"],
+      tags: ["web"],
+      status: "online",
+      sort: "cpu",
+    });
+    expect(recallFleetFilters("test-servers")).toEqual({
+      query: "",
+      groupIds: [],
+      tags: [],
+      status: "all",
+      sort: "",
+    });
   });
 });
 

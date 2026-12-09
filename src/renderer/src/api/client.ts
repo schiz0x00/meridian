@@ -72,6 +72,7 @@ import type {
   KeyGenerateInput,
   KeyImportInput,
   ServerInput,
+  ServersCreateManyInput,
   SettingsPatch,
   FilePurpose,
   TunnelInput,
@@ -286,6 +287,11 @@ export const api = {
   },
   createServer(input: ServerInput): Promise<ServerSnapshot> {
     return call(() => bridge().servers.create(input));
+  },
+  createManyServers(
+    input: ServersCreateManyInput,
+  ): Promise<import("@shared/ipc").ServersCreateManyResult> {
+    return call(() => bridge().servers.createMany(input));
   },
   updateServer(
     id: string,
@@ -510,6 +516,13 @@ export const api = {
     signal: ProcessSignal,
   ): Promise<{ delivered: true }> {
     return call(() => bridge().metrics.signalProcess(serverId, pid, signal));
+  },
+  searchProcesses(
+    serverId: string,
+    query: string,
+    limit?: number,
+  ): Promise<import("@shared/types").ProcessInfo[]> {
+    return call(() => bridge().metrics.searchProcesses(serverId, query, limit));
   },
 
   /* alerts */

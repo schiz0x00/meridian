@@ -10,6 +10,7 @@ import type {
   KeyGenerateInput,
   KeyImportInput,
   ServerInput,
+  ServersCreateManyInput,
   SettingsPatch,
   TunnelInput,
   SnippetInput,
@@ -96,6 +97,7 @@ export const IPC = {
   testPing: "test:ping",
   serversList: "servers:list",
   serversCreate: "servers:create",
+  serversCreateMany: "servers:createMany",
   serversUpdate: "servers:update",
   serversDelete: "servers:delete",
   serversDuplicate: "servers:duplicate",
@@ -407,6 +409,12 @@ export interface WindowActionResult {
   maximized: boolean;
 }
 
+/** Fleet (T10a): result of `servers:createMany`. */
+export interface ServersCreateManyResult {
+  created: ServerSnapshot[];
+  skipped: { line: number; reason: string }[];
+}
+
 export interface BackupExportResult {
   canceled: boolean;
   path?: string;
@@ -556,6 +564,7 @@ export interface MeridianApi {
   readonly servers: {
     list(): Promise<ServerSnapshot[]>;
     create(input: ServerInput): Promise<ServerSnapshot>;
+    createMany(input: ServersCreateManyInput): Promise<ServersCreateManyResult>;
     update(
       id: string,
       input: ServerInput,

@@ -9,6 +9,12 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
 import { ProcessTable } from "../components/ProcessTable";
 import { ServerSelector } from "./ServerSelector";
+import { formatBytes } from "@shared/format";
+import type { MetricSample } from "@shared/types";
+import { DataTable, type Column } from "../components/ui/DataTable";
+import { gpuProcesses, type FlatGpuProcess } from "../lib/fleet";
+import { Select } from "../components/ui/Select";
+import { useMediaMaxWidth } from "../lib/hooks";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
 import { useMetricsStore } from "../state/metrics";
@@ -23,6 +29,9 @@ export function Processes({ serverId }: { serverId?: string }) {
   );
   const ensureHistory = useMetricsStore((s) => s.ensureHistory);
   const metricsRefresh = useMetricsStore((s) => s.refresh);
+  // Below 1100px the picker column is replaced by a compact select so the
+  // process table gets the full width (as the Files page does).
+  const narrow = useMediaMaxWidth(1099);
 
   useEffect(() => {
     if (selected) void ensureHistory(selected);
@@ -58,18 +67,42 @@ export function Processes({ serverId }: { serverId?: string }) {
       />
       <div className="page__body">
         <div className="split-layout">
-          <ServerSelector
-            servers={servers}
-            selectedId={selected}
-            onSelect={onSelect}
-            label="Server"
-          />
-          <Card className="feature-panel">
+          {narrow ? null : (
+            <ServerSelector
+              servers={servers}
+              selectedId={selected}
+              onSelect={onSelect}
+              label="Server"
+            />
+          )}
+          <Card className="feature-panel processes-panel">
+            {narrow && servers.length > 0 && (
+              <div
+                className="files-server-compact"
+                data-testid="processes-server-select"
+              >
+                <Select
+                  label="Server"
+                  value={selected ?? ""}
+                  options={servers.map((s) => ({
+                    value: s.id,
+                    label: s.name,
+                    description: `${s.username}@${s.host}`,
+                  }))}
+                  placeholder="Choose a server…"
+                  onChange={onSelect}
+                />
+              </div>
+            )}
             {!selected || !server ? (
               <EmptyState
                 icon={<Activity size={36} />}
                 title="Choose a server to inspect processes"
-                body="Pick a server on the left to see its live process table."
+                body={
+                  narrow
+                    ? "Pick a server above to see its live process table."
+                    : "Pick a server on the left to see its live process table."
+                }
               />
             ) : !server.metricsEnabled ? (
               <EmptyState
@@ -87,7 +120,15 @@ export function Processes({ serverId }: { serverId?: string }) {
                 <RuntimeErrorActions runtime={runtime} testIdPrefix="processes" />
               </div>
             ) : sample ? (
-              <ProcessTable processes={sample.processes} serverId={selected} />
+              <>
+                <ProcessTable
+                  processes={sample.processes}
+                  serverId={selected}
+                  serverName={server.name}
+                  summarySample={sample}
+                />
+                <GpuProcesses sample={sample} />
+              </>
             ) : (
               <div data-testid="processes-waiting">
                 <Skeleton lines={5} />
@@ -100,5 +141,63 @@ export function Processes({ serverId }: { serverId?: string }) {
         </div>
       </div>
     </Page>
+  );
+}
+
+function GpuProcesses({ sample }: { sample: MetricSample }) {
+  const rows = gpuProcesses(sample);
+  if (rows.length === 0) return null;
+  const columns: Column<FlatGpuProcess>[] = [
+    {
+      key: "pid",
+      header: "PID",
+      numeric: true,
+      sortable: true,
+      sortValue: (p) => p.pid,
+      render: (p) => <span className="mono">{p.pid}</span>,
+    },
+    {
+      key: "name",
+      header: "Name",
+      sortable: true,
+      sortValue: (p) => p.name,
+      render: (p) => <span className="mono">{p.name}</span>,
+    },
+    {
+      key: "memory",
+      header: "GPU memory",
+      numeric: true,
+      sortable: true,
+      sortValue: (p) => p.memoryUsed,
+      render: (p) => <span className="mono">{formatBytes(p.memoryUsed)}</span>,
+    },
+    {
+      key: "gpu",
+      header: "GPU",
+      numeric: true,
+      sortable: true,
+      sortValue: (p) => p.gpuIndex,
+      render: (p) => (
+        <span className="mono">
+          {p.gpuIndex} · {p.gpuName}
+        </span>
+      ),
+    },
+  ];
+  return (
+    <section
+      aria-label="GPU processes"
+      data-testid="gpu-processes"
+      style={{ marginTop: 20 }}
+    >
+      <h3>GPU processes</h3>
+      <DataTable
+        columns={columns}
+        rows={rows}
+        rowKey={(p) => `${p.gpuIndex}-${p.pid}`}
+        caption="GPU processes"
+        empty="No GPU processes reported."
+      />
+    </section>
   );
 }

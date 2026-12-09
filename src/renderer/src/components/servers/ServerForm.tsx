@@ -60,6 +60,8 @@ const FIELD_TESTID: Record<string, string> = {
   keepaliveSeconds: "server-keepalive",
   wolMac: "server-wol-mac",
   wolBroadcast: "server-wol-broadcast",
+  defaultInterface: "server-default-interface",
+  hiddenDisks: "server-hidden-disks",
 };
 
 const TESTID_FIELD: Record<string, string> = Object.fromEntries(
@@ -685,6 +687,44 @@ export function ServerForm({
                 aria-label="Metrics enabled"
               />
             </div>
+            <Field
+              label="Hidden disks"
+              help="Mount points or devices to exclude from cards and disk figures, comma separated. You can also pick them on the server's Disks tab."
+            >
+              {(p) => (
+                <Input
+                  {...p}
+                  data-testid="server-hidden-disks"
+                  value={form.hiddenDisks.join(", ")}
+                  onChange={(e) =>
+                    update({
+                      hiddenDisks: e.target.value
+                        .split(",")
+                        .map((v) => v.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  placeholder="/data, /dev/sdb1"
+                  autoComplete="off"
+                />
+              )}
+            </Field>
+            <Field
+              label="Default network interface"
+              help="Used for the network traffic figure on this server's card. Leave blank for Automatic (the route default)."
+              error={err("defaultInterface")}
+            >
+              {(p) => (
+                <Input
+                  {...p}
+                  data-testid="server-default-interface"
+                  value={form.defaultInterface}
+                  onChange={(e) => update({ defaultInterface: e.target.value })}
+                  placeholder="Automatic"
+                  autoComplete="off"
+                />
+              )}
+            </Field>
             <div data-testid="server-custom-metrics">
               <div className="field__label">Custom metrics (up to 8)</div>
               <p className="field__help">

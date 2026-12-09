@@ -4,6 +4,7 @@ import {
   serverDuplicateSchema,
   serverIdSchema,
   serverInputSchema,
+  serversCreateManySchema,
   serverTestSchema,
   serverUpdateSchema,
 } from "../../shared/schemas";
@@ -30,6 +31,13 @@ export function registerServersIpc(
     IPC.serversCreate,
     serverInputSchema,
     (input) => inventory.createServer(input),
+    { logger },
+  );
+
+  registerHandler(
+    IPC.serversCreateMany,
+    serversCreateManySchema,
+    (input) => inventory.createManyServers(input),
     { logger },
   );
 

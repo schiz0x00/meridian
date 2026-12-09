@@ -398,6 +398,29 @@ export const serverTestSchema = serverInputSchema.extend({
   serverId: idSchema.optional(),
 });
 
+/** Fleet (T10a, additive): batch-add rows, one server per line. */
+export const serversCreateManySchema = z.object({
+  lines: z
+    .array(
+      z.object({
+        line: z.number().int().min(1).max(100_000),
+        name: z.string().trim().min(1).max(120),
+        username: z.string().trim().min(1).max(128),
+        host: hostSchema,
+        port: portSchema,
+      }),
+    )
+    .min(1)
+    .max(200),
+  authType: authTypeSchema,
+  keyId: idSchema.optional(),
+  password: z.string().max(4096).optional(),
+  groupIds: z.array(idSchema).max(100).default([]),
+  tags: z.array(tagSchema).max(100).default([]),
+});
+
+export type ServersCreateManyInput = z.infer<typeof serversCreateManySchema>;
+
 export const groupUpdateSchema = z.object({
   id: idSchema,
   input: groupSchema,

@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
-  ArrowUp,
   Bell,
   Download,
   LayoutGrid,
   LayoutList,
+  ListFilter,
   Pause,
   Play,
   Plus,
@@ -17,8 +17,14 @@ import {
   Terminal,
   Upload,
 } from "lucide-react";
-import { formatPercent, formatRate, formatUptime, relativeTime } from "@shared/format";
-import type { Group, ServerSnapshot } from "@shared/types";
+import {
+  formatBytes,
+  formatPercent,
+  formatRate,
+  formatUptime,
+  relativeTime,
+} from "@shared/format";
+import type { Group, MetricHistoryPoint, ServerSnapshot } from "@shared/types";
 import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
@@ -54,11 +60,18 @@ import { groupNames, hostPort, sshCommand } from "../lib/server";
 import {
   filterServers,
   fleetPulseSeries,
+  hiddenDiskCount,
+  isDiskHidden,
   isHostKeyOrAuthError,
+  loadRingFractions,
   memoryPercent,
   networkRates,
+  recallFleetFilters,
+  rememberFleetFilters,
   sortServers,
   summarizeFleet,
+  visibleDisks,
+  worstDisk,
   worstDiskPercent,
   type FleetSortKey,
 } from "../lib/fleet";
@@ -80,11 +93,47 @@ export function Overview() {
   const pausedBusy = useMetricsStore((s) => s.pausedBusy);
   const refreshingAll = useMetricsStore((s) => s.refreshingAll);
 
-  const [query, setQuery] = useState("");
-  const [activeGroups, setActiveGroups] = useState<string[]>([]);
-  const [activeTags, setActiveTags] = useState<string[]>([]);
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [sort, setSort] = useState<FleetSortKey>("health");
+  const rememberedFilters = recallFleetFilters("overview");
+  const [query, setQuery] = useState(rememberedFilters.query);
+  const [activeGroups, setActiveGroups] = useState<string[]>(
+    rememberedFilters.groupIds,
+  );
+  const [activeTags, setActiveTags] = useState<string[]>(rememberedFilters.tags);
+  const [statusFilter, setStatusFilter] = useState(rememberedFilters.status || "all");
+  const [sort, setSort] = useState<FleetSortKey>(
+    (rememberedFilters.sort as FleetSortKey) || "health",
+  );
+  useEffect(() => {
+    rememberFleetFilters("overview", {
+      query,
+      groupIds: activeGroups,
+      tags: activeTags,
+      status: statusFilter,
+      sort,
+    });
+  }, [query, activeGroups, activeTags, statusFilter, sort]);
+  const hasActiveFilters =
+    query.trim() !== "" ||
+    activeGroups.length > 0 ||
+    activeTags.length > 0 ||
+    statusFilter !== "all";
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onDown = (event: MouseEvent): void => {
+      if (!filtersRef.current?.contains(event.target as Node)) setFiltersOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setFiltersOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [filtersOpen]);
   const [density, setDensity] = useDensity();
   const [firstRunDismissed, setFirstRunDismissed] = useState(isFirstRunDismissed);
   const wide = useMediaQuery("(min-width: 1400px)");
@@ -116,7 +165,21 @@ export function Overview() {
     [servers, runtimeById],
   );
 
-  const pulse = useMemo(() => fleetPulseSeries(historyById), [historyById]);
+  // Only current servers that have samples feed the fleet pulse, so
+  // unreachable/never-connected entries cannot dilute or blank it.
+  const pulseHistory = useMemo(() => {
+    const out: Record<string, MetricHistoryPoint[]> = {};
+    for (const s of servers) {
+      const h = historyById[s.id];
+      if (h && h.length > 0) out[s.id] = h;
+    }
+    return out;
+  }, [servers, historyById]);
+  const pulse = useMemo(() => fleetPulseSeries(pulseHistory), [pulseHistory]);
+  const pulseMax = pulse.reduce((m, p) => Math.max(m, p.cpu), 0);
+  // Keep a low-CPU fleet's line visible instead of glued to the axis of a
+  // fixed 0–100 domain, while preserving the percent scale when it matters.
+  const pulseDomainMax = pulseMax <= 10 ? 10 : Math.min(100, Math.ceil(pulseMax));
 
   const allTags = useMemo(() => {
     const tags = new Set<string>();
@@ -315,7 +378,7 @@ export function Overview() {
                 {pulse.length > 0 ? (
                   <AreaChart
                     height={160}
-                    domain={[0, 100]}
+                    domain={[0, pulseDomainMax]}
                     formatValue={(v) => formatPercent(v, 0)}
                     summary={`Average fleet CPU: last ${formatPercent(pulse[pulse.length - 1]!.cpu, 1)}, ${pulse.length} samples.`}
                     xLabels={pulse.map((p) => new Date(p.t).toLocaleTimeString())}
@@ -344,113 +407,237 @@ export function Overview() {
             </Card>
 
             {servers.length > 0 && (
-              <div className="filter-bar" role="group" aria-label="Fleet filters">
-                <div className="filter-bar__search">
-                  <Search size={14} aria-hidden="true" />
-                  <Input
-                    type="search"
-                    placeholder="Search servers…"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    aria-label="Search servers"
-                    data-testid="overview-search"
+              <>
+                <div
+                  className="filter-bar filter-bar--single"
+                  role="group"
+                  aria-label="Fleet filters"
+                >
+                  <div className="filter-bar__search">
+                    <Search size={14} aria-hidden="true" />
+                    <Input
+                      type="search"
+                      placeholder="Search servers…"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      aria-label="Search servers"
+                      data-testid="overview-search"
+                    />
+                  </div>
+                  <Select
+                    label="Status filter"
+                    hideLabel
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={[
+                      { value: "all", label: "All statuses" },
+                      { value: "nominal", label: "Nominal" },
+                      { value: "strained", label: "Strained" },
+                      { value: "critical", label: "Critical" },
+                      { value: "connecting", label: "Connecting" },
+                      { value: "offline", label: "Offline" },
+                      { value: "error", label: "Error" },
+                      { value: "online", label: "Online" },
+                    ]}
+                    className="toolbar__select"
                   />
-                </div>
-                <Select
-                  label="Status filter"
-                  hideLabel
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  options={[
-                    { value: "all", label: "All statuses" },
-                    { value: "nominal", label: "Nominal" },
-                    { value: "strained", label: "Strained" },
-                    { value: "critical", label: "Critical" },
-                    { value: "connecting", label: "Connecting" },
-                    { value: "offline", label: "Offline" },
-                    { value: "error", label: "Error" },
-                    { value: "online", label: "Online" },
-                  ]}
-                  className="toolbar__select"
-                />
-                <span data-testid="overview-status-filter" hidden>
-                  {statusFilter}
-                </span>
-                <Select
-                  label="Sort servers"
-                  hideLabel
-                  value={sort}
-                  onChange={(v) => setSort(v as FleetSortKey)}
-                  options={[
-                    { value: "health", label: "Sort: Health" },
-                    { value: "name", label: "Sort: Name" },
-                    { value: "cpu", label: "Sort: CPU" },
-                    { value: "memory", label: "Sort: Memory" },
-                  ]}
-                  className="toolbar__select"
-                />
-                {groups.length > 0 && (
-                  <div className="filter-bar__chips" aria-label="Group filter">
-                    {groups
-                      .filter((g) => servers.some((s) => s.groupIds.includes(g.id)))
-                      .map((g) => (
-                        <Chip
-                          key={g.id}
-                          active={activeGroups.includes(g.id)}
-                          onClick={() =>
-                            setActiveGroups((prev) =>
-                              prev.includes(g.id)
-                                ? prev.filter((x) => x !== g.id)
-                                : [...prev, g.id],
-                            )
-                          }
+                  <span data-testid="overview-status-filter" hidden>
+                    {statusFilter}
+                  </span>
+                  <Select
+                    label="Sort servers"
+                    hideLabel
+                    value={sort}
+                    onChange={(v) => setSort(v as FleetSortKey)}
+                    options={[
+                      { value: "health", label: "Sort: Health" },
+                      { value: "name", label: "Sort: Name" },
+                      { value: "cpu", label: "Sort: CPU" },
+                      { value: "memory", label: "Sort: Memory" },
+                    ]}
+                    className="toolbar__select"
+                  />
+                  {(groups.length > 0 || allTags.length > 0) && (
+                    <div className="filters-popover-wrap" ref={filtersRef}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        leftIcon={<ListFilter size={14} />}
+                        aria-haspopup="dialog"
+                        aria-expanded={filtersOpen}
+                        data-testid="overview-filters-button"
+                        onClick={() => setFiltersOpen((v) => !v)}
+                      >
+                        Filters
+                        {activeGroups.length + activeTags.length > 0 && (
+                          <span
+                            className="filter-count-badge"
+                            data-testid="overview-filters-count"
+                          >
+                            {activeGroups.length + activeTags.length}
+                          </span>
+                        )}
+                      </Button>
+                      {filtersOpen && (
+                        <div
+                          className="filters-popover"
+                          role="dialog"
+                          aria-label="Group and tag filters"
+                          data-testid="overview-filters-popover"
                         >
-                          {g.name}
+                          {groups.length > 0 && (
+                            <>
+                              <span className="micro-label">Groups</span>
+                              <div
+                                className="filter-bar__chips"
+                                aria-label="Group filter"
+                              >
+                                {groups
+                                  .filter((g) =>
+                                    servers.some((s) => s.groupIds.includes(g.id)),
+                                  )
+                                  .map((g) => (
+                                    <Chip
+                                      key={g.id}
+                                      active={activeGroups.includes(g.id)}
+                                      onClick={() =>
+                                        setActiveGroups((prev) =>
+                                          prev.includes(g.id)
+                                            ? prev.filter((x) => x !== g.id)
+                                            : [...prev, g.id],
+                                        )
+                                      }
+                                    >
+                                      {g.name}
+                                    </Chip>
+                                  ))}
+                              </div>
+                            </>
+                          )}
+                          {allTags.length > 0 && (
+                            <>
+                              <span className="micro-label">Tags</span>
+                              <div
+                                className="filter-bar__chips"
+                                aria-label="Tag filter"
+                              >
+                                {allTags.map((t) => (
+                                  <Chip
+                                    key={t}
+                                    active={activeTags.includes(t)}
+                                    onClick={() =>
+                                      setActiveTags((prev) =>
+                                        prev.includes(t)
+                                          ? prev.filter((x) => x !== t)
+                                          : [...prev, t],
+                                      )
+                                    }
+                                  >
+                                    {t}
+                                  </Chip>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                          {(activeGroups.length > 0 || activeTags.length > 0) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              data-testid="overview-filters-clear"
+                              onClick={() => {
+                                setActiveGroups([]);
+                                setActiveTags([]);
+                              }}
+                            >
+                              Clear group/tag filters
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="filter-bar__spacer" />
+                  <div className="segmented-control" role="group" aria-label="Density">
+                    <button
+                      type="button"
+                      className={density === "comfortable" ? "seg seg--active" : "seg"}
+                      onClick={() => setDensity("comfortable")}
+                      aria-pressed={density === "comfortable"}
+                      title="Comfortable"
+                    >
+                      <LayoutList size={14} /> Comfortable
+                    </button>
+                    <button
+                      type="button"
+                      className={density === "compact" ? "seg seg--active" : "seg"}
+                      onClick={() => setDensity("compact")}
+                      aria-pressed={density === "compact"}
+                      title="Compact"
+                    >
+                      <LayoutGrid size={14} /> Compact
+                    </button>
+                  </div>
+                </div>
+                {hasActiveFilters && (
+                  <div
+                    className="filter-bar filter-bar--active"
+                    role="group"
+                    aria-label="Active filters"
+                  >
+                    <div
+                      className="filter-bar__chips"
+                      data-testid="overview-active-filters"
+                    >
+                      {query.trim() && (
+                        <Chip onRemove={() => setQuery("")} removeLabel="Clear search">
+                          “{query.trim()}”
+                        </Chip>
+                      )}
+                      {activeGroups.map((gid) => {
+                        const g = groups.find((x) => x.id === gid);
+                        return g ? (
+                          <Chip
+                            key={gid}
+                            onRemove={() =>
+                              setActiveGroups((prev) => prev.filter((x) => x !== gid))
+                            }
+                            removeLabel={`Remove group filter ${g.name}`}
+                          >
+                            {g.name}
+                          </Chip>
+                        ) : null;
+                      })}
+                      {activeTags.map((t) => (
+                        <Chip
+                          key={t}
+                          onRemove={() =>
+                            setActiveTags((prev) => prev.filter((x) => x !== t))
+                          }
+                          removeLabel={`Remove tag filter ${t}`}
+                        >
+                          {t}
                         </Chip>
                       ))}
+                      {statusFilter !== "all" && (
+                        <Chip
+                          onRemove={() => setStatusFilter("all")}
+                          removeLabel="Clear status filter"
+                        >
+                          {statusFilter}
+                        </Chip>
+                      )}
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      data-testid="overview-clear-active-filters"
+                      onClick={clearFilters}
+                    >
+                      Clear filters
+                    </Button>
                   </div>
                 )}
-                {allTags.length > 0 && (
-                  <div className="filter-bar__chips" aria-label="Tag filter">
-                    {allTags.map((t) => (
-                      <Chip
-                        key={t}
-                        active={activeTags.includes(t)}
-                        onClick={() =>
-                          setActiveTags((prev) =>
-                            prev.includes(t)
-                              ? prev.filter((x) => x !== t)
-                              : [...prev, t],
-                          )
-                        }
-                      >
-                        {t}
-                      </Chip>
-                    ))}
-                  </div>
-                )}
-                <div className="filter-bar__spacer" />
-                <div className="segmented-control" role="group" aria-label="Density">
-                  <button
-                    type="button"
-                    className={density === "comfortable" ? "seg seg--active" : "seg"}
-                    onClick={() => setDensity("comfortable")}
-                    aria-pressed={density === "comfortable"}
-                    title="Comfortable"
-                  >
-                    <LayoutList size={14} /> Comfortable
-                  </button>
-                  <button
-                    type="button"
-                    className={density === "compact" ? "seg seg--active" : "seg"}
-                    onClick={() => setDensity("compact")}
-                    aria-pressed={density === "compact"}
-                    title="Compact"
-                  >
-                    <LayoutGrid size={14} /> Compact
-                  </button>
-                </div>
-              </div>
+              </>
             )}
 
             {servers.length === 0 ? (
@@ -700,17 +887,26 @@ function ServerCard({
   const history = useMetricsStore((s) => s.historyById[server.id]);
   const containerOverview = useContainersStore((s) => s.overviewByServer[server.id]);
   const loadOverview = useContainersStore((s) => s.loadOverview);
+  const sampleTimestamp = runtime?.lastSample?.timestamp ?? null;
   useEffect(() => {
     if (server.containersEnabled) {
-      void loadOverview(server.id, { maxAgeMs: 60_000 });
+      void loadOverview(server.id, { maxAgeMs: 55_000 });
     }
-  }, [server.id, server.containersEnabled, loadOverview]);
+    // Re-runs on each metrics sample (the existing auto-refresh); the
+    // 55 s max-age in the containers store throttles the actual fetches.
+  }, [server.id, server.containersEnabled, loadOverview, sampleTimestamp]);
+  const [metric, setMetric] = useState<CardMetric>(() => readCardMetric(server.id));
+  const [showHiddenDisks, setShowHiddenDisks] = useState(false);
+  const changeMetric = (m: CardMetric): void => {
+    setMetric(m);
+    writeCardMetric(server.id, m);
+  };
   const names = groupNames(server, groups);
   const sample = runtime?.lastSample ?? null;
   const cpu = sample?.cpu.usagePercent ?? null;
   const mem = sample ? memoryPercent(sample) : null;
-  const disk = sample ? worstDiskPercent(sample) : null;
-  const rates = sample ? networkRates(sample) : null;
+  const disk = sample ? worstDiskPercent(sample, server.hiddenDisks) : null;
+  const hiddenCount = sample ? hiddenDiskCount(sample, server.hiddenDisks) : 0;
   const sparkValues = (history ?? []).map((p) => p.cpu);
   const health = runtime?.health.state ?? "offline";
   const isError = runtime?.status === "error" || health === "error";
@@ -807,6 +1003,28 @@ function ServerCard({
               </span>
             )}
             {!runtime && <span className="muted small">Waiting for first sample</span>}
+            {sample && (
+              <div
+                className="segmented-control card-metric-seg"
+                role="group"
+                aria-label={`Focus metric for ${server.name}`}
+              >
+                {CARD_METRIC_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    className={metric === opt.value ? "seg seg--active" : "seg"}
+                    aria-pressed={metric === opt.value}
+                    aria-label={opt.label}
+                    title={opt.label}
+                    data-testid={`card-metric-${opt.value}-${server.id}`}
+                    onClick={() => changeMetric(opt.value)}
+                  >
+                    {opt.short}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {sample ? (
@@ -815,39 +1033,59 @@ function ServerCard({
                 className="server-card__gauges"
                 data-testid={`card-gauges-${server.id}`}
               >
-                <MiniGauge label="CPU" value={cpu} testId={`card-cpu-${server.id}`} />
+                <MiniGauge
+                  label="CPU"
+                  value={cpu}
+                  testId={`card-cpu-${server.id}`}
+                  size={44}
+                />
                 <MiniGauge
                   label="Memory"
                   value={mem}
                   testId={`card-memory-${server.id}`}
+                  size={44}
                 />
                 <MiniGauge
                   label="Disk"
                   value={disk}
                   testId={`card-disk-${server.id}`}
+                  size={44}
                 />
               </div>
+              <div className="card-focus" data-testid={`card-focus-${server.id}`}>
+                <CardMetricPanel
+                  server={server}
+                  metric={metric}
+                  sparkValues={sparkValues}
+                  testId={`card-metric-panel-${server.id}`}
+                />
+              </div>
+              {hiddenCount > 0 && (
+                <div data-testid={`card-hidden-disks-${server.id}`}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-expanded={showHiddenDisks}
+                    data-testid={`card-hidden-disks-toggle-${server.id}`}
+                    onClick={() => setShowHiddenDisks((v) => !v)}
+                  >
+                    {hiddenCount} hidden
+                  </Button>
+                  {showHiddenDisks && sample && (
+                    <ul className="muted small mono" aria-label="Hidden disks">
+                      {sample.disks
+                        .filter((d) => isDiskHidden(d, server.hiddenDisks))
+                        .map((d) => (
+                          <li key={`${d.device}-${d.mount}`}>
+                            {d.mount} ({d.device}) — {formatPercent(d.usagePercent, 1)}{" "}
+                            used
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               <dl className="server-card__facts">
-                <div>
-                  <dt>Load</dt>
-                  <dd className="mono" data-testid={`card-load-${server.id}`}>
-                    {sample.load.one.toFixed(2)} / {sample.load.five.toFixed(2)} /{" "}
-                    {sample.load.fifteen.toFixed(2)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Network</dt>
-                  <dd className="mono card-network">
-                    <span className="card-network__row">
-                      <ArrowDown size={12} aria-hidden="true" />
-                      {rates ? formatRate(rates.rx) : "—"}
-                    </span>
-                    <span className="card-network__row">
-                      <ArrowUp size={12} aria-hidden="true" />
-                      {rates ? formatRate(rates.tx) : "—"}
-                    </span>
-                  </dd>
-                </div>
                 <div>
                   <dt>Uptime</dt>
                   <dd className="mono">{formatUptime(sample.uptimeSeconds)}</dd>
@@ -872,17 +1110,6 @@ function ServerCard({
                   </div>
                 )}
               </dl>
-              <Sparkline
-                values={sparkValues}
-                width={240}
-                height={36}
-                filled
-                label={
-                  cpu === null
-                    ? `${server.name} CPU sparkline, no data`
-                    : `${server.name} CPU sparkline, current ${formatPercent(cpu, 1)}`
-                }
-              />
             </>
           ) : (
             <p className="muted small" data-testid={`card-waiting-${server.id}`}>
@@ -938,16 +1165,18 @@ function MiniGauge({
   label,
   value,
   testId,
+  size = 52,
 }: {
   label: string;
   value: number | null;
   testId: string;
+  size?: number;
 }) {
   return (
     <div className="mini-gauge" data-testid={testId}>
       <RingGauge
         value={value === null ? null : value / 100}
-        size={52}
+        size={size}
         strokeWidth={6}
         label={`${label} ${value === null ? "unknown" : formatPercent(value, 1)}`}
         color={
@@ -966,6 +1195,300 @@ function MiniGauge({
       <span className="mini-gauge__text mono" aria-hidden="true">
         {value === null ? "—" : formatPercent(value, 1)}
       </span>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Per-card metric switcher (B14) + load rings (B5)                            */
+/* -------------------------------------------------------------------------- */
+
+type CardMetric = "cpu" | "load" | "memory" | "network" | "disk";
+
+const CARD_METRICS: readonly CardMetric[] = [
+  "cpu",
+  "load",
+  "memory",
+  "network",
+  "disk",
+];
+
+const CARD_METRIC_OPTIONS: { value: CardMetric; label: string; short: string }[] = [
+  { value: "cpu", label: "CPU", short: "CPU" },
+  { value: "load", label: "Load", short: "Load" },
+  { value: "memory", label: "Memory + swap", short: "Mem" },
+  { value: "network", label: "Network traffic", short: "Net" },
+  { value: "disk", label: "Disk totals", short: "Disk" },
+];
+
+function readCardMetric(serverId: string): CardMetric {
+  try {
+    const v = window.localStorage.getItem(`meridian.cardMetric.${serverId}`);
+    return (CARD_METRICS as readonly string[]).includes(v ?? "")
+      ? (v as CardMetric)
+      : "cpu";
+  } catch {
+    return "cpu";
+  }
+}
+
+function writeCardMetric(serverId: string, metric: CardMetric): void {
+  try {
+    window.localStorage.setItem(`meridian.cardMetric.${serverId}`, metric);
+  } catch {
+    // ignore
+  }
+}
+
+function FocusBar({
+  label,
+  value,
+  max,
+  display,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  display: string;
+}) {
+  const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+  return (
+    <div className="card-focus-bar">
+      <span className="card-focus-bar__label">{label}</span>
+      <span
+        className="card-focus-bar__track"
+        role="img"
+        aria-label={`${label}: ${display} (${pct.toFixed(1)}%)`}
+      >
+        <span className="card-focus-bar__fill" style={{ width: `${pct}%` }} />
+      </span>
+      <span className="mono card-focus-bar__value">{display}</span>
+    </div>
+  );
+}
+
+function CardMetricPanel({
+  server,
+  metric,
+  sparkValues,
+  testId,
+}: {
+  server: ServerSnapshot;
+  metric: CardMetric;
+  sparkValues: number[];
+  testId: string;
+}) {
+  const runtime = useMetricsStore((s) => s.runtimeById[server.id]);
+  const sample = runtime?.lastSample ?? null;
+  if (!sample) return null;
+  if (metric === "load") {
+    return (
+      <div data-testid={testId}>
+        <LoadRings server={server} />
+      </div>
+    );
+  }
+  if (metric === "memory") {
+    const m = sample.memory;
+    return (
+      <div className="card-focus-stack" data-testid={testId}>
+        <FocusBar
+          label="Used"
+          value={m.used}
+          max={m.total}
+          display={`${formatBytes(m.used)} / ${formatBytes(m.total)}`}
+        />
+        <FocusBar
+          label="Available"
+          value={m.available}
+          max={m.total}
+          display={formatBytes(m.available)}
+        />
+        <FocusBar
+          label="Swap"
+          value={m.swapUsed}
+          max={m.swapTotal}
+          display={`${formatBytes(m.swapUsed)} / ${formatBytes(m.swapTotal)}`}
+        />
+      </div>
+    );
+  }
+  if (metric === "network") {
+    const configured = server.defaultInterface
+      ? sample.network.interfaces.find((i) => i.name === server.defaultInterface)
+      : undefined;
+    const rates = networkRates(sample, server.defaultInterface);
+    const rxTotal = configured
+      ? configured.rxBytes
+      : sample.network.interfaces
+          .filter((i) => i.name !== "lo" && i.name !== "lo0")
+          .reduce((sum, i) => sum + i.rxBytes, 0);
+    const txTotal = configured
+      ? configured.txBytes
+      : sample.network.interfaces
+          .filter((i) => i.name !== "lo" && i.name !== "lo0")
+          .reduce((sum, i) => sum + i.txBytes, 0);
+    return (
+      <dl className="server-card__facts" data-testid={testId}>
+        <div>
+          <dt>Interface</dt>
+          <dd className="mono">
+            {configured
+              ? configured.name
+              : (server.defaultInterface ?? sample.network.defaultInterface ?? "all")}
+          </dd>
+        </div>
+        <div>
+          <dt>Down / Up</dt>
+          <dd className="mono">
+            {formatRate(rates.rx)} / {formatRate(rates.tx)}
+          </dd>
+        </div>
+        <div>
+          <dt>Totals</dt>
+          <dd className="mono">
+            {formatBytes(rxTotal)} / {formatBytes(txTotal)}
+          </dd>
+        </div>
+      </dl>
+    );
+  }
+  if (metric === "disk") {
+    const disks = visibleDisks(sample, server.hiddenDisks);
+    const total = disks.reduce((s, d) => s + d.total, 0);
+    const used = disks.reduce((s, d) => s + d.used, 0);
+    const read = disks.reduce((s, d) => s + d.readBytesPerSecond, 0);
+    const write = disks.reduce((s, d) => s + d.writeBytesPerSecond, 0);
+    const worst = worstDisk(sample, server.hiddenDisks);
+    return (
+      <dl className="server-card__facts" data-testid={testId}>
+        <div>
+          <dt>Total</dt>
+          <dd className="mono">
+            {formatBytes(used)} / {formatBytes(total)}
+          </dd>
+        </div>
+        <div>
+          <dt>Worst disk</dt>
+          <dd className="mono">
+            {worst ? `${worst.mount} · ${formatPercent(worst.usagePercent, 1)}` : "—"}
+          </dd>
+        </div>
+        <div>
+          <dt>Read / write</dt>
+          <dd className="mono">
+            {formatRate(read)} / {formatRate(write)}
+          </dd>
+        </div>
+      </dl>
+    );
+  }
+  // cpu (default): sparkline + cores/model line.
+  return (
+    <div className="card-focus-stack" data-testid={testId}>
+      <Sparkline
+        values={sparkValues}
+        width={260}
+        height={34}
+        filled
+        label={`${server.name} CPU sparkline, current ${formatPercent(sample.cpu.usagePercent, 1)}`}
+      />
+      <p className="muted small card-focus-line">
+        <span className="mono">
+          {formatPercent(sample.cpu.usagePercent, 1)} · {sample.cpu.coreCount} cores
+        </span>{" "}
+        · {sample.cpu.model || "—"}
+      </p>
+    </div>
+  );
+}
+
+/** Three concentric load rings (1m inner, 5m, 15m outer) + text alternative. */
+function LoadRings({ server }: { server: ServerSnapshot }) {
+  const runtime = useMetricsStore((s) => s.runtimeById[server.id]);
+  const sample = runtime?.lastSample ?? null;
+  if (!sample) return null;
+  const fractions = loadRingFractions(sample.load, sample.cpu.coreCount);
+  const size = 72;
+  const center = size / 2;
+  const rings = [
+    {
+      key: "one",
+      label: "1m",
+      value: sample.load.one,
+      frac: fractions.one,
+      r: 12,
+      color: "var(--accent)",
+    },
+    {
+      key: "five",
+      label: "5m",
+      value: sample.load.five,
+      frac: fractions.five,
+      r: 21,
+      color: "var(--blue)",
+    },
+    {
+      key: "fifteen",
+      label: "15m",
+      value: sample.load.fifteen,
+      frac: fractions.fifteen,
+      r: 30,
+      color: "var(--amber)",
+    },
+  ] as const;
+  const srText = `Load average: 1 minute ${sample.load.one.toFixed(2)}, 5 minutes ${sample.load.five.toFixed(2)}, 15 minutes ${sample.load.fifteen.toFixed(2)}, on ${sample.cpu.coreCount} cores.`;
+  return (
+    <div className="load-rings" data-testid={`card-load-rings-${server.id}`}>
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        role="img"
+        aria-label={srText}
+      >
+        {rings.map((ring) => {
+          const c = 2 * Math.PI * ring.r;
+          return (
+            <g key={ring.key}>
+              <circle
+                cx={center}
+                cy={center}
+                r={ring.r}
+                fill="none"
+                stroke="var(--ring-track)"
+                strokeWidth={5}
+              />
+              <circle
+                cx={center}
+                cy={center}
+                r={ring.r}
+                fill="none"
+                stroke={ring.color}
+                strokeWidth={5}
+                strokeLinecap="round"
+                strokeDasharray={`${c * ring.frac} ${c}`}
+                transform={`rotate(-90 ${center} ${center})`}
+                data-testid={`card-load-ring-${ring.key}-${server.id}`}
+              />
+            </g>
+          );
+        })}
+      </svg>
+      <dl className="load-rings__values">
+        {rings.map((ring) => (
+          <div key={ring.key}>
+            <dt>{ring.label}</dt>
+            <dd
+              className="mono"
+              data-testid={`card-load-ring-value-${ring.key}-${server.id}`}
+            >
+              {ring.value.toFixed(2)} ({Math.round(ring.frac * 100)}%)
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <span className="sr-only">{srText}</span>
     </div>
   );
 }
