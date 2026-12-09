@@ -10,6 +10,8 @@ import { useScriptsStore } from "./scripts";
 import { useContainersStore } from "./containers";
 import { useDiscoveryStore } from "./discovery";
 import { useTunnelsStore } from "./tunnels";
+import { useLockStore } from "./lock";
+import { useAuditStore } from "./audit";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -60,6 +62,14 @@ export function subscribeEvents(): () => void {
           message: toast.message,
           durationMs: toast.durationMs,
         });
+        break;
+      }
+      case "lock:state": {
+        useLockStore.getState().applyStatus(event.status);
+        break;
+      }
+      case "audit:appended": {
+        useAuditStore.getState().prepend(event.entry);
         break;
       }
       case "monitoring:state": {

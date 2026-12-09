@@ -32,7 +32,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { OrbitalMark } from "../ui/OrbitalMark";
 import type { ThemeMode } from "@shared/types";
 
-function WindowDots() {
+export function WindowDots() {
   const [maximized, setMaximized] = useState(false);
 
   const refreshMax = (): void => {

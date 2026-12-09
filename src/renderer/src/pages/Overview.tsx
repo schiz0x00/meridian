@@ -35,6 +35,10 @@ import { AreaChart } from "../components/ui/AreaChart";
 import { RingGauge } from "../components/ui/RingGauge";
 import { Sparkline } from "../components/ui/Sparkline";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
+import {
+  FirstRunGuide,
+  isFirstRunDismissed,
+} from "../components/onboarding/FirstRunGuide";
 import { isActiveAlert, severityLabel, severityTone, sortAlerts } from "../lib/alerts";
 import { formatRunDuration, scriptFirstLine, summarizeBatch } from "../lib/scripts";
 import { useAlertsStore } from "../state/alerts";
@@ -82,6 +86,7 @@ export function Overview() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [sort, setSort] = useState<FleetSortKey>("health");
   const [density, setDensity] = useDensity();
+  const [firstRunDismissed, setFirstRunDismissed] = useState(isFirstRunDismissed);
   const wide = useMediaQuery("(min-width: 1400px)");
 
   const servers = useMemo(() => snapshot?.servers ?? [], [snapshot?.servers]);
@@ -288,6 +293,10 @@ export function Overview() {
               </div>
             </section>
 
+            {servers.length === 0 && !firstRunDismissed && (
+              <FirstRunGuide onDismissed={() => setFirstRunDismissed(true)} />
+            )}
+
             <Card className="fleet-pulse">
               <CardHeader
                 eyebrow="Fleet pulse"
@@ -334,139 +343,145 @@ export function Overview() {
               </div>
             </Card>
 
-            <div className="filter-bar" role="group" aria-label="Fleet filters">
-              <div className="filter-bar__search">
-                <Search size={14} aria-hidden="true" />
-                <Input
-                  type="search"
-                  placeholder="Search servers…"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  aria-label="Search servers"
-                  data-testid="overview-search"
+            {servers.length > 0 && (
+              <div className="filter-bar" role="group" aria-label="Fleet filters">
+                <div className="filter-bar__search">
+                  <Search size={14} aria-hidden="true" />
+                  <Input
+                    type="search"
+                    placeholder="Search servers…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    aria-label="Search servers"
+                    data-testid="overview-search"
+                  />
+                </div>
+                <Select
+                  label="Status filter"
+                  hideLabel
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                  options={[
+                    { value: "all", label: "All statuses" },
+                    { value: "nominal", label: "Nominal" },
+                    { value: "strained", label: "Strained" },
+                    { value: "critical", label: "Critical" },
+                    { value: "connecting", label: "Connecting" },
+                    { value: "offline", label: "Offline" },
+                    { value: "error", label: "Error" },
+                    { value: "online", label: "Online" },
+                  ]}
+                  className="toolbar__select"
                 />
-              </div>
-              <Select
-                label="Status filter"
-                hideLabel
-                value={statusFilter}
-                onChange={setStatusFilter}
-                options={[
-                  { value: "all", label: "All statuses" },
-                  { value: "nominal", label: "Nominal" },
-                  { value: "strained", label: "Strained" },
-                  { value: "critical", label: "Critical" },
-                  { value: "connecting", label: "Connecting" },
-                  { value: "offline", label: "Offline" },
-                  { value: "error", label: "Error" },
-                  { value: "online", label: "Online" },
-                ]}
-                className="toolbar__select"
-              />
-              <span data-testid="overview-status-filter" hidden>
-                {statusFilter}
-              </span>
-              <Select
-                label="Sort servers"
-                hideLabel
-                value={sort}
-                onChange={(v) => setSort(v as FleetSortKey)}
-                options={[
-                  { value: "health", label: "Sort: Health" },
-                  { value: "name", label: "Sort: Name" },
-                  { value: "cpu", label: "Sort: CPU" },
-                  { value: "memory", label: "Sort: Memory" },
-                ]}
-                className="toolbar__select"
-              />
-              {groups.length > 0 && (
-                <div className="filter-bar__chips" aria-label="Group filter">
-                  {groups
-                    .filter((g) => servers.some((s) => s.groupIds.includes(g.id)))
-                    .map((g) => (
+                <span data-testid="overview-status-filter" hidden>
+                  {statusFilter}
+                </span>
+                <Select
+                  label="Sort servers"
+                  hideLabel
+                  value={sort}
+                  onChange={(v) => setSort(v as FleetSortKey)}
+                  options={[
+                    { value: "health", label: "Sort: Health" },
+                    { value: "name", label: "Sort: Name" },
+                    { value: "cpu", label: "Sort: CPU" },
+                    { value: "memory", label: "Sort: Memory" },
+                  ]}
+                  className="toolbar__select"
+                />
+                {groups.length > 0 && (
+                  <div className="filter-bar__chips" aria-label="Group filter">
+                    {groups
+                      .filter((g) => servers.some((s) => s.groupIds.includes(g.id)))
+                      .map((g) => (
+                        <Chip
+                          key={g.id}
+                          active={activeGroups.includes(g.id)}
+                          onClick={() =>
+                            setActiveGroups((prev) =>
+                              prev.includes(g.id)
+                                ? prev.filter((x) => x !== g.id)
+                                : [...prev, g.id],
+                            )
+                          }
+                        >
+                          {g.name}
+                        </Chip>
+                      ))}
+                  </div>
+                )}
+                {allTags.length > 0 && (
+                  <div className="filter-bar__chips" aria-label="Tag filter">
+                    {allTags.map((t) => (
                       <Chip
-                        key={g.id}
-                        active={activeGroups.includes(g.id)}
+                        key={t}
+                        active={activeTags.includes(t)}
                         onClick={() =>
-                          setActiveGroups((prev) =>
-                            prev.includes(g.id)
-                              ? prev.filter((x) => x !== g.id)
-                              : [...prev, g.id],
+                          setActiveTags((prev) =>
+                            prev.includes(t)
+                              ? prev.filter((x) => x !== t)
+                              : [...prev, t],
                           )
                         }
                       >
-                        {g.name}
+                        {t}
                       </Chip>
                     ))}
+                  </div>
+                )}
+                <div className="filter-bar__spacer" />
+                <div className="segmented-control" role="group" aria-label="Density">
+                  <button
+                    type="button"
+                    className={density === "comfortable" ? "seg seg--active" : "seg"}
+                    onClick={() => setDensity("comfortable")}
+                    aria-pressed={density === "comfortable"}
+                    title="Comfortable"
+                  >
+                    <LayoutList size={14} /> Comfortable
+                  </button>
+                  <button
+                    type="button"
+                    className={density === "compact" ? "seg seg--active" : "seg"}
+                    onClick={() => setDensity("compact")}
+                    aria-pressed={density === "compact"}
+                    title="Compact"
+                  >
+                    <LayoutGrid size={14} /> Compact
+                  </button>
                 </div>
-              )}
-              {allTags.length > 0 && (
-                <div className="filter-bar__chips" aria-label="Tag filter">
-                  {allTags.map((t) => (
-                    <Chip
-                      key={t}
-                      active={activeTags.includes(t)}
-                      onClick={() =>
-                        setActiveTags((prev) =>
-                          prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
-                        )
-                      }
-                    >
-                      {t}
-                    </Chip>
-                  ))}
-                </div>
-              )}
-              <div className="filter-bar__spacer" />
-              <div className="segmented-control" role="group" aria-label="Density">
-                <button
-                  type="button"
-                  className={density === "comfortable" ? "seg seg--active" : "seg"}
-                  onClick={() => setDensity("comfortable")}
-                  aria-pressed={density === "comfortable"}
-                  title="Comfortable"
-                >
-                  <LayoutList size={14} /> Comfortable
-                </button>
-                <button
-                  type="button"
-                  className={density === "compact" ? "seg seg--active" : "seg"}
-                  onClick={() => setDensity("compact")}
-                  aria-pressed={density === "compact"}
-                  title="Compact"
-                >
-                  <LayoutGrid size={14} /> Compact
-                </button>
               </div>
-            </div>
+            )}
 
             {servers.length === 0 ? (
-              <Card>
-                <EmptyState
-                  icon={<OrbitalMark size={48} />}
-                  title="Add your first server"
-                  body="Meridian is ready. Add an SSH server to start building your fleet — no agents to install."
-                  action={
-                    <Button
-                      variant="primary"
-                      leftIcon={<Plus size={15} />}
-                      data-testid="overview-add-server"
-                      onClick={() => navigate({ name: "servers" })}
-                    >
-                      Add your first server
-                    </Button>
-                  }
-                  secondaryAction={
-                    <Button
-                      variant="secondary"
-                      leftIcon={<Upload size={15} />}
-                      onClick={() => void runImportConfig("merge")}
-                    >
-                      Import config
-                    </Button>
-                  }
-                />
-              </Card>
+              firstRunDismissed ? (
+                <Card>
+                  <EmptyState
+                    icon={<OrbitalMark size={48} />}
+                    title="Add your first server"
+                    body="Meridian is ready. Add an SSH server to start building your fleet — no agents to install."
+                    action={
+                      <Button
+                        variant="primary"
+                        leftIcon={<Plus size={15} />}
+                        data-testid="overview-add-server"
+                        onClick={() => navigate({ name: "servers" })}
+                      >
+                        Add your first server
+                      </Button>
+                    }
+                    secondaryAction={
+                      <Button
+                        variant="secondary"
+                        leftIcon={<Upload size={15} />}
+                        onClick={() => void runImportConfig("merge")}
+                      >
+                        Import config
+                      </Button>
+                    }
+                  />
+                </Card>
+              ) : null
             ) : filtered.length === 0 ? (
               <Card>
                 <EmptyState

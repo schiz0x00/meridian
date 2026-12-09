@@ -12,6 +12,7 @@ import "./styles/alerts.css";
 import "./styles/scripts.css";
 import "./styles/containers.css";
 import "./styles/networking.css";
+import "./styles/security.css";
 import { App } from "./App";
 
 const container = document.getElementById("root");

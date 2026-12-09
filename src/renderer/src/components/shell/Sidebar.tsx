@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Lock, Unlock } from "lucide-react";
 import { useAlertsStore } from "../../state/alerts";
 import { useAppStore } from "../../state/app";
+import { useLockStore } from "../../state/lock";
 import { useUiStore } from "../../state/ui";
 import { APP_NAME, APP_TAGLINE } from "@shared/constants";
 import { OrbitalMark } from "../ui/OrbitalMark";
@@ -67,6 +68,8 @@ export function Sidebar({ collapsed: forcedCollapsed }: { collapsed?: boolean })
       : "status-dot--nominal";
   const secrets = snapshot?.secrets;
   const serverCount = snapshot?.servers.length ?? 0;
+  const passcodeEnabled = useLockStore((s) => Boolean(s.status?.enabled));
+  const lockNow = useLockStore((s) => s.lockNow);
 
   const monitoringLabel = !monitoringActive
     ? "Monitoring off"
@@ -108,6 +111,22 @@ export function Sidebar({ collapsed: forcedCollapsed }: { collapsed?: boolean })
       <div className="sidebar__footer">
         <NavLink item={NAV_SETTINGS} collapsed={collapsed} />
         <NavLink item={NAV_LOGS} collapsed={collapsed} />
+        {passcodeEnabled && (
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => void lockNow().catch(() => undefined)}
+            data-testid="sidebar-lock-now"
+            aria-label="Lock now"
+          >
+            <span className="nav-item__bar" aria-hidden="true" />
+            <span className="nav-item__icon" aria-hidden="true">
+              <Lock size={16} />
+            </span>
+            {!collapsed && <span className="nav-item__label">Lock now</span>}
+            {collapsed && <span className="sr-only">Lock now</span>}
+          </button>
+        )}
 
         <div className="sidebar__status">
           {collapsed ? (

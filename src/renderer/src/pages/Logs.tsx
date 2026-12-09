@@ -12,6 +12,9 @@ import { Input } from "../components/ui/Input";
 import { Badge, type BadgeTone } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Skeleton } from "../components/ui/Skeleton";
+import { Tabs } from "../components/ui/Tabs";
+import { AuditPanel } from "../components/security/AuditPanel";
+import { useAuditStore } from "../state/audit";
 import { useUiStore } from "../state/ui";
 
 const LEVEL_TONE: Record<LogLevel, BadgeTone> = {
@@ -30,6 +33,7 @@ export function Logs() {
   const [level, setLevel] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [tab, setTab] = useState<"app" | "audit">("app");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -138,6 +142,8 @@ export function Logs() {
       }}
       onClear={() => void clear()}
       onOpenFolder={() => void openFolder()}
+      tab={tab}
+      setTab={setTab}
     />
   );
 }
@@ -155,106 +161,127 @@ function LogsView(props: {
   onRefresh: () => void;
   onClear: () => void;
   onOpenFolder: () => void;
+  tab: "app" | "audit";
+  setTab: (tab: "app" | "audit") => void;
 }) {
+  const auditCount = useAuditStore((s) => s.entries.length);
+  const onAuditTab = props.tab === "audit";
+  const count = onAuditTab ? auditCount : props.total;
   return (
     <Page transitionKey="logs">
       <PageHeader
         eyebrow="Tools"
         title="Logs"
-        subtitle={`${props.total} entr${props.total === 1 ? "y" : "ies"}`}
+        subtitle={`${count} entr${count === 1 ? "y" : "ies"}`}
         actions={
-          <>
-            <Button
-              variant="secondary"
-              leftIcon={<RefreshCw size={15} />}
-              onClick={props.onRefresh}
-            >
-              Refresh
-            </Button>
-            <Button
-              variant="secondary"
-              leftIcon={<FolderOpen size={15} />}
-              onClick={props.onOpenFolder}
-            >
-              Open folder
-            </Button>
-            <Button
-              variant="danger"
-              leftIcon={<Trash2 size={15} />}
-              onClick={props.onClear}
-            >
-              Clear
-            </Button>
-          </>
+          onAuditTab ? undefined : (
+            <>
+              <Button
+                variant="secondary"
+                leftIcon={<RefreshCw size={15} />}
+                onClick={props.onRefresh}
+              >
+                Refresh
+              </Button>
+              <Button
+                variant="secondary"
+                leftIcon={<FolderOpen size={15} />}
+                onClick={props.onOpenFolder}
+              >
+                Open folder
+              </Button>
+              <Button
+                variant="danger"
+                leftIcon={<Trash2 size={15} />}
+                onClick={props.onClear}
+              >
+                Clear
+              </Button>
+            </>
+          )
         }
       />
       <div className="page__body">
-        <Card padded={false}>
-          <div className="toolbar">
-            <Select
-              label="Level"
-              hideLabel
-              value={props.level}
-              onChange={props.setLevel}
-              options={[
-                { value: "all", label: "All levels" },
-                { value: "debug", label: "Debug" },
-                { value: "info", label: "Info" },
-                { value: "warn", label: "Warn" },
-                { value: "error", label: "Error" },
-              ]}
-              className="toolbar__select"
-            />
-            <div className="toolbar__search">
-              <Input
-                type="search"
-                placeholder="Filter messages…"
-                value={props.search}
-                onChange={(e) => props.setSearch(e.target.value)}
-                aria-label="Filter log messages"
+        <Tabs
+          label="Log type"
+          value={props.tab}
+          onChange={(id) => props.setTab(id as "app" | "audit")}
+          items={[
+            { id: "app", label: "Application logs" },
+            { id: "audit", label: "Audit" },
+          ]}
+          className="logs-tabs"
+        />
+        {props.tab === "audit" ? (
+          <AuditPanel />
+        ) : (
+          <Card padded={false}>
+            <div className="toolbar">
+              <Select
+                label="Level"
+                hideLabel
+                value={props.level}
+                onChange={props.setLevel}
+                options={[
+                  { value: "all", label: "All levels" },
+                  { value: "debug", label: "Debug" },
+                  { value: "info", label: "Info" },
+                  { value: "warn", label: "Warn" },
+                  { value: "error", label: "Error" },
+                ]}
+                className="toolbar__select"
               />
+              <div className="toolbar__search">
+                <Input
+                  type="search"
+                  placeholder="Filter messages…"
+                  value={props.search}
+                  onChange={(e) => props.setSearch(e.target.value)}
+                  aria-label="Filter log messages"
+                />
+              </div>
             </div>
-          </div>
 
-          {props.loading ? (
-            <div className="logs-loading">
-              <Skeleton lines={6} />
-            </div>
-          ) : props.entries.length === 0 ? (
-            <EmptyState
-              icon={<ScrollText size={28} />}
-              title="No log entries"
-              body="Logs from the app will appear here."
-            />
-          ) : (
-            <div className="logs-table-wrap" data-testid="logs-table">
-              <table className="logs-table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Level</th>
-                    <th>Message</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {props.entries.map((e) => {
-                    const isOpen = props.expanded.has(e.id);
-                    const hasContext = e.context && Object.keys(e.context).length > 0;
-                    return (
-                      <LogRow
-                        key={e.id}
-                        entry={e}
-                        isOpen={isOpen}
-                        hasContext={Boolean(hasContext)}
-                        onToggle={() => props.toggleExpand(e.id)}
-                      />
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
+            {props.loading ? (
+              <div className="logs-loading">
+                <Skeleton lines={6} />
+              </div>
+            ) : props.entries.length === 0 ? (
+              <EmptyState
+                icon={<ScrollText size={28} />}
+                title="No log entries"
+                body="Logs from the app will appear here."
+              />
+            ) : (
+              <div className="logs-table-wrap" data-testid="logs-table">
+                <table className="logs-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Level</th>
+                      <th>Message</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {props.entries.map((e) => {
+                      const isOpen = props.expanded.has(e.id);
+                      const hasContext = e.context && Object.keys(e.context).length > 0;
+                      return (
+                        <LogRow
+                          key={e.id}
+                          entry={e}
+                          isOpen={isOpen}
+                          hasContext={Boolean(hasContext)}
+                          onToggle={() => props.toggleExpand(e.id)}
+                        />
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        )}
       </div>
     </Page>
   );

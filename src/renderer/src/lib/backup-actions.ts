@@ -1,4 +1,5 @@
 import { api, toMeridianError } from "../api/client";
+import { formatCount } from "./security";
 import { useUiStore } from "../state/ui";
 
 /** Run a real backup export; toast the result. */
@@ -43,7 +44,7 @@ export async function runImportConfig(mode: "merge" | "replace"): Promise<void> 
     }
     const imported = result.imported;
     const summary = imported
-      ? `${imported.servers} servers, ${imported.groups} groups, ${imported.keys} keys`
+      ? `${formatCount(imported.servers, "server")}, ${formatCount(imported.groups, "group")}, ${formatCount(imported.keys, "key")}`
       : "Imported";
     ui.pushToast({ kind: "success", title: "Config imported", message: summary });
   } catch (error) {

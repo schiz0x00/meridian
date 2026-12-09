@@ -1021,6 +1021,7 @@
 
 .settings-layout {
   display: flex;
+  flex-direction: row;
   gap: var(--space-4);
   align-items: flex-start;
 }
@@ -1289,6 +1290,17 @@
     width: 100%;
     max-height: 200px;
   }
+  .kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .titlebar__title {
+    display: none;
+  }
+}
+
+/* Settings: below 900px the section nav becomes a horizontal row above the
+   content (not sticky); at >=900px it stays a sticky left column. */
+@media (max-width: 899px) {
   .settings-layout {
     flex-direction: column;
   }
@@ -1298,11 +1310,8 @@
     flex-wrap: wrap;
     position: static;
   }
-  .kpi-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .titlebar__title {
-    display: none;
+  .settings-nav__item {
+    width: auto;
   }
 }
 

@@ -19,7 +19,7 @@ interface AppState {
   status: AppStatus;
   snapshot: BootstrapSnapshot | null;
   error: string | null;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<BootstrapSnapshot | null>;
   updateSettings: (patch: SettingsPatch) => Promise<boolean>;
   applySettings: (settings: Settings) => void;
   applyServers: (servers: ServerSnapshot[]) => void;
@@ -56,6 +56,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const snapshot = await api.bootstrap();
       set({ status: "ready", snapshot, error: null });
       applyDocumentSettings(snapshot.settings);
+      return snapshot;
     } catch (error) {
       const err = toMeridianError(error);
       set({ status: "error", error: err.message });
@@ -66,6 +67,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           message: err.message,
         });
       }
+      return null;
     }
   },
 

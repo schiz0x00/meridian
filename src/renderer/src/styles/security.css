@@ -1,0 +1,377 @@
+/* Security UI (T8d): lock screen, settings security/backup, audit, onboarding. */
+
+/* ------------------------------------------------------------------ */
+/* Lock screen                                                         */
+/* ------------------------------------------------------------------ */
+
+.lock-screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.lock-screen__frame {
+  height: var(--titlebar-height, 38px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.lock-screen__frame-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: var(--text-small);
+  color: var(--text-2);
+}
+
+.lock-screen__body {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.lock-screen__card {
+  width: min(380px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 28px 24px;
+  box-shadow: var(--shadow);
+}
+
+.lock-screen__mark {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.lock-screen__title {
+  text-align: center;
+  font-size: var(--text-section);
+}
+
+.lock-screen__subtitle {
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.lock-screen__field {
+  position: relative;
+}
+
+.lock-screen__field .input {
+  padding-right: 40px;
+}
+
+/* Disabled look (e.g. during a lockout countdown): dimmed, muted surface. */
+.lock-screen__field .input:disabled {
+  opacity: 0.55;
+  background: var(--surface-3);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.lock-screen__toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+
+.lock-screen__toggle:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.lock-screen__countdown {
+  color: var(--amber);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-align: center;
+}
+
+.lock-screen__error {
+  color: var(--red);
+  font-size: var(--text-small);
+  text-align: center;
+}
+
+.lock-screen__card .btn--block {
+  margin-top: 4px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings: security + backup                                         */
+/* ------------------------------------------------------------------ */
+
+/* Security and Data share one content column and one form rhythm: fields are
+   flex items separated by the standard gap (label/control/hint stay grouped
+   inside each Field), headings get space above, and single-line secret
+   inputs are capped instead of stretching across the whole card. */
+.security-settings,
+.backup-settings {
+  max-width: 760px;
+}
+
+.security-settings form,
+.backup-settings form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.security-settings .input,
+.backup-settings .input,
+.security-settings .select,
+.backup-settings .select {
+  max-width: 420px;
+}
+
+.security-settings__about {
+  color: var(--text-2);
+  font-size: var(--text-small);
+  line-height: 1.55;
+  max-width: 62ch;
+}
+
+.security-settings__subhead,
+.backup-settings__subhead {
+  font-size: var(--text-section);
+  font-weight: 600;
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.security-settings__error,
+.backup-settings__error,
+.audit-panel__error {
+  color: var(--red);
+  font-size: var(--text-small);
+}
+
+.security-settings__strength {
+  margin-top: -6px;
+}
+
+.backup-settings__result {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.backup-settings__path {
+  word-break: break-all;
+  color: var(--text-2);
+}
+
+.backup-settings__review {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.backup-settings__meta {
+  display: flex;
+  gap: 32px;
+  flex-wrap: wrap;
+}
+
+.backup-settings__meta dt {
+  font-size: var(--text-micro);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.backup-settings__meta dd {
+  font-size: var(--text-body);
+}
+
+.backup-settings__counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 20px;
+}
+
+.backup-settings__counts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0;
+  font-size: var(--text-small);
+  color: var(--text-2);
+}
+
+.backup-settings__modes {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.backup-settings__modes legend {
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 0 4px;
+}
+
+.backup-settings__mode {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: var(--text-small);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.backup-settings__mode input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.backup-settings__replace {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: var(--text-small);
+}
+
+.backup-settings__expired {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--amber);
+  font-size: var(--text-small);
+}
+
+/* ------------------------------------------------------------------ */
+/* Audit tab                                                           */
+/* ------------------------------------------------------------------ */
+
+.logs-tabs {
+  margin-bottom: 14px;
+}
+
+.audit-toolbar {
+  flex-wrap: wrap;
+}
+
+.audit-panel__error {
+  padding: 0 16px 12px;
+}
+
+.audit-panel__more {
+  display: flex;
+  justify-content: center;
+  padding: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.audit-table td {
+  vertical-align: top;
+}
+
+/* ------------------------------------------------------------------ */
+/* First-run guide                                                     */
+/* ------------------------------------------------------------------ */
+
+.first-run-guide__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.first-run-guide__title {
+  font-size: var(--text-section);
+  margin-top: 4px;
+}
+
+.first-run-guide__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  list-style: none;
+}
+
+.first-run-guide__step {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.first-run-guide__marker {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+
+.first-run-guide__step--done .first-run-guide__marker {
+  background: var(--mint);
+  border-color: var(--mint);
+  color: var(--accent-ink);
+}
+
+.first-run-guide__step-title {
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.first-run-guide__step-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 62ch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lock-screen__card {
+    box-shadow: none;
+  }
+}

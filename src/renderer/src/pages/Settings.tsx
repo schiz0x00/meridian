@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
-  Download,
   Info,
   Monitor,
   Network,
@@ -11,7 +10,6 @@ import {
   Bell,
   Database,
   Terminal as TerminalIcon,
-  Upload,
   type LucideIcon,
 } from "lucide-react";
 import type { ThemeMode, Density } from "@shared/types";
@@ -21,12 +19,10 @@ import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { Card } from "../components/ui/Card";
-import { Button } from "../components/ui/Button";
 import { Switch } from "../components/ui/Switch";
 import { Select } from "../components/ui/Select";
 import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
-import { Badge } from "../components/ui/Badge";
 import { Chip } from "../components/ui/Chip";
 import { EmptyState } from "../components/ui/EmptyState";
 import { useAppStore } from "../state/app";
@@ -36,7 +32,8 @@ import {
   isSettingsSection,
   type SettingsSection,
 } from "../lib/router";
-import { runExportConfig, runImportConfig } from "../lib/backup-actions";
+import { PasscodeSettings } from "../components/security/PasscodeSettings";
+import { BackupSettings } from "../components/security/BackupSettings";
 import { Logs } from "./Logs";
 
 const SECTION_META: Record<
@@ -61,7 +58,7 @@ const SECTION_META: Record<
   security: {
     label: "Security",
     icon: Shield,
-    description: "Auto-lock (enforcement arrives with app lock).",
+    description: "Passcode and auto-lock for the running app.",
   },
   notifications: {
     label: "Notifications",
@@ -532,61 +529,12 @@ function TerminalSection() {
 
 function SecuritySection() {
   const settings = useAppStore((s) => s.snapshot?.settings);
-  const secrets = useAppStore((s) => s.snapshot?.secrets);
-  const { push, saved } = useUpdate();
   if (!settings) return null;
-  const s = settings.security;
 
   return (
     <Card>
-      <SectionHeader
-        eyebrow="Security"
-        title="App lock"
-        actions={<SavedIndicator saved={saved} />}
-      />
-      <div className="settings-form">
-        <Field
-          label="Auto-lock after"
-          help="Minutes idle. 0 = never. Enforcement arrives with app lock."
-        >
-          {(p) => (
-            <Input
-              {...p}
-              type="number"
-              min={0}
-              max={240}
-              value={s.autoLockMinutes}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 0 && v <= 240)
-                  void push({ security: { autoLockMinutes: Math.round(v) } });
-              }}
-            />
-          )}
-        </Field>
-
-        <div className="settings-row">
-          <div>
-            <div className="field__label">Lock on minimize</div>
-            <div className="field__help">
-              Persisted; enforcement arrives with app lock.
-            </div>
-          </div>
-          <Switch
-            checked={s.lockOnMinimize}
-            onChange={(v) => void push({ security: { lockOnMinimize: v } })}
-            aria-label="Lock on minimize"
-          />
-        </div>
-
-        {secrets && (
-          <div className="settings-note muted small">
-            Secrets mode: <Badge tone="neutral">{secrets.mode}</Badge> ·{" "}
-            {secrets.locked ? "locked" : "unlocked"}
-            {secrets.backend ? ` · backend ${secrets.backend}` : ""}
-          </div>
-        )}
-      </div>
+      <SectionHeader eyebrow="Security" title="App lock" />
+      <PasscodeSettings />
     </Card>
   );
 }
@@ -669,63 +617,10 @@ function NetworkSection() {
 /* -------------------------------------------------------------------------- */
 
 function DataSection() {
-  const [busy, setBusy] = useState(false);
-
-  const exportConfig = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      await runExportConfig();
-    } finally {
-      setBusy(false);
-    }
-  };
-  const importConfig = async (mode: "merge" | "replace"): Promise<void> => {
-    setBusy(true);
-    try {
-      await runImportConfig(mode);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <Card>
-      <SectionHeader eyebrow="Data" title="Configuration backup" />
-      <div className="settings-form">
-        <p className="muted small">
-          Export writes a JSON backup (secrets are never included). Import reads a
-          Meridian backup; secrets are not imported.
-        </p>
-        <div className="settings-actions">
-          <Button
-            variant="primary"
-            leftIcon={<Download size={15} />}
-            onClick={() => void exportConfig()}
-            loading={busy}
-          >
-            Export config
-          </Button>
-          <Button
-            variant="secondary"
-            leftIcon={<Upload size={15} />}
-            onClick={() => void importConfig("merge")}
-            disabled={busy}
-          >
-            Import (merge)
-          </Button>
-          <Button
-            variant="danger"
-            leftIcon={<Upload size={15} />}
-            onClick={() => void importConfig("replace")}
-            disabled={busy}
-          >
-            Import (replace)
-          </Button>
-        </div>
-        <div className="settings-note muted small">
-          Storage locations are managed by the app and not shown.
-        </div>
-      </div>
+      <SectionHeader eyebrow="Data" title="Backup & restore" />
+      <BackupSettings />
     </Card>
   );
 }

@@ -42,13 +42,20 @@ import type {
   DiscoveryInterface,
 } from "@shared/types";
 import type {
+  AuditListInput,
+  BackupExportEncryptedResult,
   BackupExportResult,
   BackupImportResult,
+  BackupInspectEncryptedResult,
+  BackupRestoreEncryptedResult,
+  LockStatus,
+  LockUnlockResult,
   MeridianApi,
   SftpUploadPathsResult,
   WindowAction,
   WindowActionResult,
 } from "@shared/ipc";
+import type { AuditEntry } from "@shared/types";
 import type {
   AlertRuleInput,
   ContainerTemplateInput,
@@ -146,12 +153,38 @@ function bridge(): MeridianApi {
   return api;
 }
 
+/**
+ * Central `LOCKED:` handling (T8d): while the app is locked every gated API
+ * call rejects with a `LOCKED:` error. The lock store registers one handler
+ * here; `call()` invokes it for any such rejection so the UI flips to the
+ * lock screen instead of surfacing an error toast. The handler is a registry
+ * (not a direct import of the lock store) to avoid an import cycle.
+ */
+let lockedHandler: (() => void) | null = null;
+
+export function registerLockedHandler(handler: (() => void) | null): void {
+  lockedHandler = handler;
+}
+
+/** True when a normalized error means the app lock is engaged. */
+export function isLockedError(error: unknown): boolean {
+  return toMeridianError(error).code === "LOCKED";
+}
+
 /** Wrap a bridge call, normalizing errors. */
 async function call<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (error) {
-    throw toMeridianError(error);
+    const err = toMeridianError(error);
+    if (err.code === "LOCKED") {
+      try {
+        lockedHandler?.();
+      } catch {
+        // The lock transition must never mask the original error.
+      }
+    }
+    throw err;
   }
 }
 
@@ -195,6 +228,46 @@ export const api = {
   },
   importConfig(mode?: "merge" | "replace"): Promise<BackupImportResult> {
     return call(() => bridge().backup.importConfig(mode));
+  },
+  exportEncrypted(passphrase: string): Promise<BackupExportEncryptedResult> {
+    return call(() => bridge().backup.exportEncrypted({ passphrase }));
+  },
+  inspectEncrypted(passphrase: string): Promise<BackupInspectEncryptedResult> {
+    return call(() => bridge().backup.inspectEncrypted({ passphrase }));
+  },
+  restoreEncrypted(input: {
+    token: string;
+    mode: "merge" | "replace";
+  }): Promise<BackupRestoreEncryptedResult> {
+    return call(() => bridge().backup.restoreEncrypted(input));
+  },
+
+  /* app lock (T8d) */
+  lockStatus(): Promise<LockStatus> {
+    return call(() => bridge().lock.status());
+  },
+  lockSetPasscode(input: { current?: string; next: string }): Promise<LockStatus> {
+    return call(() => bridge().lock.setPasscode(input));
+  },
+  lockRemovePasscode(current: string): Promise<LockStatus> {
+    return call(() => bridge().lock.removePasscode({ current }));
+  },
+  lockUnlock(passcode: string): Promise<LockUnlockResult> {
+    return call(() => bridge().lock.unlock({ passcode }));
+  },
+  lockNow(): Promise<LockStatus> {
+    return call(() => bridge().lock.lockNow());
+  },
+  lockActivity(): Promise<void> {
+    return call(() => bridge().lock.activity());
+  },
+
+  /* audit log (T8d) */
+  listAudit(input?: AuditListInput): Promise<AuditEntry[]> {
+    return call(() => bridge().audit.list(input));
+  },
+  clearAudit(): Promise<void> {
+    return call(() => bridge().audit.clear());
   },
 
   /* servers */

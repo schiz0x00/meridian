@@ -1,11 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { APP_NAME } from "@shared/constants";
 import { OrbitalMark } from "./components/ui/OrbitalMark";
 import { Button } from "./components/ui/Button";
 import { AppShell } from "./components/shell/AppShell";
+import { LockScreen } from "./components/shell/LockScreen";
 import { useAlertsStore } from "./state/alerts";
 import { useScriptsStore } from "./state/scripts";
 import { useAppStore } from "./state/app";
+import { useLockStore } from "./state/lock";
 import { useMetricsStore } from "./state/metrics";
 import { useTunnelsStore } from "./state/tunnels";
 import { useUiStore } from "./state/ui";
@@ -31,9 +33,20 @@ export function App() {
   const route = useRoute();
   const setRoute = useUiStore((s) => s.setRoute);
 
-  // Bootstrap once.
+  const lockLoaded = useLockStore((s) => s.loaded);
+  const locked = useLockStore((s) => Boolean(s.status?.locked));
+
+  // Load the lock status before anything else, then bootstrap. The bootstrap
+  // may be the redacted snapshot (appLocked) carrying the lock status.
   useEffect(() => {
-    void useAppStore.getState().refresh();
+    void (async () => {
+      await useLockStore.getState().loadInitial();
+      const snap = await useAppStore.getState().refresh();
+      if (snap?.appLocked || useLockStore.getState().status?.locked) {
+        if (snap?.lock) useLockStore.getState().applyStatus(snap.lock);
+        else useLockStore.getState().enterLocked();
+      }
+    })();
   }, []);
 
   // One event subscription.
@@ -56,28 +69,63 @@ export function App() {
     };
   }, []);
 
-  // Load alert rules/history at start; kept live by events afterwards.
+  // Load alert rules/history at start and after unlock; kept live by events.
   useEffect(() => {
+    if (!lockLoaded || locked) return;
     void useAlertsStore.getState().load();
+  }, [lockLoaded, locked]);
+
+  // Activity reporting for auto-lock: pointer/key/wheel, throttled in the
+  // lock store to at most one lock.activity() per 15 s.
+  useEffect(() => {
+    const report = (): void => useLockStore.getState().reportActivity();
+    const opts: AddEventListenerOptions = { passive: true };
+    document.addEventListener("pointerdown", report, opts);
+    document.addEventListener("keydown", report, opts);
+    document.addEventListener("wheel", report, opts);
+    return () => {
+      document.removeEventListener("pointerdown", report);
+      document.removeEventListener("keydown", report);
+      document.removeEventListener("wheel", report);
+    };
   }, []);
 
-  // Load snippets + script history at start; kept live by events afterwards.
+  // Load snippets + script history at start and after unlock; kept live
+  // by events afterwards.
   useEffect(() => {
+    if (!lockLoaded || locked) return;
     void useScriptsStore.getState().load();
-  }, []);
+  }, [lockLoaded, locked]);
 
-  // Load tunnels at start; kept live by tunnels:changed events afterwards.
+  // Load tunnels at start and after unlock; kept live by tunnels:changed.
   useEffect(() => {
+    if (!lockLoaded || locked) return;
     void useTunnelsStore.getState().load();
-  }, []);
+  }, [lockLoaded, locked]);
+
+  // After an unlock, re-run the normal bootstrap and reload every store,
+  // returning to the route the user was on (the hash never changed).
+  const wasLockedRef = useRef(false);
+  useEffect(() => {
+    if (locked) {
+      wasLockedRef.current = true;
+      return;
+    }
+    if (wasLockedRef.current) {
+      wasLockedRef.current = false;
+      void useAppStore.getState().refresh();
+      void useAlertsStore.getState().load();
+    }
+  }, [locked]);
 
   // Load live metrics at start and whenever the server list changes.
   const serverIdsKey = snapshot?.servers.map((s) => s.id).join(",") ?? "";
   useEffect(() => {
+    if (!lockLoaded || locked) return;
     void useMetricsStore
       .getState()
       .loadSnapshot(serverIdsKey ? serverIdsKey.split(",") : []);
-  }, [serverIdsKey]);
+  }, [serverIdsKey, lockLoaded, locked]);
 
   // Terminal data subscription: once, before any session opens.
   useEffect(() => {
@@ -116,15 +164,37 @@ export function App() {
     }
   }, [snapshot]);
 
-  // Document title per route.
+  // Document title per route (locked: a generic title, no page/server names).
   useEffect(() => {
+    if (locked) {
+      document.title = `Locked · ${APP_NAME}`;
+      return;
+    }
     const serverName =
       route.name === "server"
         ? snapshot?.servers.find((s) => s.id === route.id)?.name
         : undefined;
     const title = pageTitle(route, serverName);
     document.title = title === APP_NAME ? APP_NAME : `${title} · ${APP_NAME}`;
-  }, [route, snapshot?.servers]);
+  }, [route, snapshot?.servers, locked]);
+
+  // While locked (or before the lock status has loaded) the shell and all
+  // data views stay unmounted; only the window frame + lock screen render.
+  // Before lockLoaded we still show the splash when nothing is ready.
+  if (locked) {
+    return <LockScreen />;
+  }
+
+  if (!lockLoaded && status === "loading") {
+    return (
+      <div className="splash" data-testid="splash">
+        <div className="splash__inner">
+          <OrbitalMark size={56} />
+          <p className="splash__title">Starting Meridian…</p>
+        </div>
+      </div>
+    );
+  }
 
   if (status === "loading") {
     return (

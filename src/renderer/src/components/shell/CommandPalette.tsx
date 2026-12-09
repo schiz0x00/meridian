@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../state/app";
 import { useScriptsStore } from "../../state/scripts";
+import { useLockStore } from "../../state/lock";
 import { useUiStore } from "../../state/ui";
 import { useFocusTrap } from "../../lib/hooks";
 import { fuzzyMatch, highlightSegments } from "../../lib/fuzzy";
@@ -82,6 +83,7 @@ export function CommandPalette() {
   const requestSelectSnippet = useUiStore((s) => s.requestSelectSnippet);
   const refresh = useAppStore((s) => s.refresh);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const passcodeEnabled = useLockStore((s) => Boolean(s.status?.enabled));
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -210,9 +212,29 @@ export function CommandPalette() {
       icon: <History size={15} />,
       run: () => navigate({ name: "logs" }),
     });
+    if (passcodeEnabled) {
+      list.push({
+        id: "action-lock-now",
+        group: "Actions",
+        label: "Lock now",
+        icon: <Shield size={15} />,
+        run: () =>
+          void useLockStore
+            .getState()
+            .lockNow()
+            .catch(() => undefined),
+      });
+    }
 
     return list;
-  }, [snapshot, refresh, updateSettings, snippets, requestSelectSnippet]);
+  }, [
+    snapshot,
+    refresh,
+    updateSettings,
+    snippets,
+    requestSelectSnippet,
+    passcodeEnabled,
+  ]);
 
   const results = useMemo(() => {
     const q = query.trim();
