@@ -1260,6 +1260,51 @@ button.chip {
   padding: 18px;
   overflow-y: auto;
 }
+
+/* Keyboard shortcuts dialog (T11b) */
+.shortcuts-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.shortcuts-dialog__note {
+  margin: 0;
+}
+.shortcuts-dialog__group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shortcuts-dialog__heading {
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 0;
+}
+.shortcuts-dialog__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.shortcuts-dialog__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.shortcuts-dialog__row:last-child {
+  border-bottom: none;
+}
+.shortcuts-dialog__desc {
+  color: var(--text-2);
+  font-size: var(--text-body);
+}
 .modal__footer {
   display: flex;
   justify-content: flex-end;
@@ -1417,4 +1462,31 @@ button.chip {
 }
 .toast__dismiss:hover {
   color: var(--text);
+}
+/* "+N more" collapse toggle + expanded stack (T11b). */
+.toast__more {
+  align-self: flex-end;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--text-small);
+  box-shadow: var(--shadow-sm);
+}
+.toast__more:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+.toasts__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.toasts__expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100vh - var(--statusbar-height) - 160px);
+  overflow-y: auto;
 }

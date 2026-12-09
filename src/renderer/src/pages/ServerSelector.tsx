@@ -46,6 +46,7 @@ export function ServerSelector({
           compact
           icon={<Server size={22} />}
           title="No servers yet"
+          testId="server-selector-empty"
           body="Add a server to pick it here."
         />
       </div>
@@ -58,7 +59,7 @@ export function ServerSelector({
         <Search size={14} aria-hidden="true" />
         <Input
           type="search"
-          placeholder="Search servers…"
+          placeholder="Search…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label={`Search ${label.toLowerCase()}`}

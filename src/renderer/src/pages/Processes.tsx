@@ -98,6 +98,7 @@ export function Processes({ serverId }: { serverId?: string }) {
               <EmptyState
                 icon={<Activity size={36} />}
                 title="Choose a server to inspect processes"
+                testId="processes-server-empty"
                 body={
                   narrow
                     ? "Pick a server above to see its live process table."

@@ -61,7 +61,8 @@ export interface ModalState {
 /* -------------------------------------------------------------------------- */
 
 const SIDEBAR_KEY = "meridian.sidebarCollapsed";
-const MAX_TOASTS = 3;
+/** How many toasts the stack shows before collapsing the rest. */
+export const MAX_VISIBLE_TOASTS = 3;
 
 function readSidebar(): boolean {
   try {
@@ -77,6 +78,7 @@ interface UiState {
   route: Route;
   sidebarCollapsed: boolean;
   paletteOpen: boolean;
+  shortcutsOpen: boolean;
   toasts: Toast[];
   confirmRequest: ConfirmRequest | null;
   drawer: DrawerState | null;
@@ -102,6 +104,8 @@ interface UiState {
   openPalette: () => void;
   closePalette: () => void;
   togglePalette: () => void;
+  openShortcuts: () => void;
+  closeShortcuts: () => void;
 
   pushToast: (toast: ToastInput) => string;
   dismissToast: (id: string) => void;
@@ -131,6 +135,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   route: { name: "overview" },
   sidebarCollapsed: readSidebar(),
   paletteOpen: false,
+  shortcutsOpen: false,
   toasts: [],
   confirmRequest: null,
   drawer: null,
@@ -180,13 +185,21 @@ export const useUiStore = create<UiState>((set, get) => ({
   togglePalette() {
     set({ paletteOpen: !get().paletteOpen });
   },
+  openShortcuts() {
+    set({ shortcutsOpen: true });
+  },
+  closeShortcuts() {
+    set({ shortcutsOpen: false });
+  },
 
   pushToast(toast) {
     const id = `toast-${++toastSeq}`;
     const next: Toast = { id, ...toast };
     set((state) => ({
-      // Keep only the most recent MAX_TOASTS.
-      toasts: [...state.toasts, next].slice(-MAX_TOASTS),
+      // The store keeps every toast; the Toasts stack shows only the
+      // most recent MAX_TOASTS and collapses the rest into "+N more"
+      // (T11b), so older errors are never silently dropped.
+      toasts: [...state.toasts, next],
     }));
     return id;
   },

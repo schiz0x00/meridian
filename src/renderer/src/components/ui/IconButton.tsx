@@ -24,10 +24,17 @@ export function IconButton({
   type = "button",
   ...rest
 }: IconButtonProps) {
+  // Native `title` tooltip (T11b): icon-only buttons always carry both
+  // an accessible name and a tooltip. String tooltips use the native
+  // title (a caller-supplied `title` in rest still wins); non-string
+  // ReactNode tooltips keep the rich Tooltip wrapper.
+  const nativeTitle =
+    typeof tooltip === "string" ? tooltip : tooltip === null ? undefined : label;
   const button = (
     <button
       type={type}
       aria-label={label}
+      title={nativeTitle}
       className={cn(
         "icon-btn",
         `icon-btn--${size}`,
@@ -40,10 +47,13 @@ export function IconButton({
     </button>
   );
 
-  const tip = tooltip === undefined ? label : tooltip;
-  if (tip === null || rest.disabled) return button;
+  const customTip =
+    tooltip !== undefined && tooltip !== null && typeof tooltip !== "string"
+      ? tooltip
+      : null;
+  if (customTip === null || rest.disabled) return button;
   return (
-    <Tooltip content={tip} side={tooltipSide}>
+    <Tooltip content={customTip} side={tooltipSide}>
       {button}
     </Tooltip>
   );

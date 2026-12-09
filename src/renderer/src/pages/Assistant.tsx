@@ -686,6 +686,7 @@ export function Assistant() {
             <EmptyState
               icon={<Sparkles size={32} />}
               title="No provider configured"
+              testId="assistant-provider-empty"
               body="The assistant needs an AI provider: a wire format (Anthropic Messages or OpenAI chat-completions), a base URL, a model, and optionally an API key. Hosted and local providers both work. Nothing is sent anywhere until you add a provider and send a message."
               action={
                 <Button
@@ -1457,6 +1458,7 @@ export function Assistant() {
                           leftIcon={<Square size={14} />}
                           onClick={() => void stop(view.id)}
                           data-testid="stop-button"
+                          data-primary-action="true"
                         >
                           Stop
                         </Button>
@@ -1467,6 +1469,7 @@ export function Assistant() {
                           disabled={!composer.trim() || view.readOnly}
                           onClick={() => void handleSend()}
                           data-testid="send-button"
+                          data-primary-action="true"
                         >
                           Send
                         </Button>

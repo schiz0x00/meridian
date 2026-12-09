@@ -63,8 +63,15 @@ export function ContainerDrawer({ serverId, container, onClose }: Props) {
             value={tab}
             onChange={setTab}
             label="Container detail sections"
+            idPrefix="container-drawer-tabs"
           />
-          <div className="container-drawer__tabbody">
+          <div
+            className="container-drawer__tabbody"
+            role="tabpanel"
+            id={`container-drawer-tabs-panel-${tab}`}
+            aria-labelledby={`container-drawer-tabs-tab-${tab}`}
+            tabIndex={0}
+          >
             {tab === "logs" && <LogsTab serverId={serverId} container={container} />}
             {tab === "inspect" && (
               <InspectTab serverId={serverId} container={container} />

@@ -47,7 +47,7 @@ export function CardHeader({ title, eyebrow, actions, className }: CardHeaderPro
     <div className={cn("card__header", className)}>
       <div className="card__heading">
         {eyebrow && <span className="micro-label">{eyebrow}</span>}
-        <h3 className="card__title">{title}</h3>
+        <h2 className="card__title">{title}</h2>
       </div>
       {actions && <div className="card__actions">{actions}</div>}
     </div>

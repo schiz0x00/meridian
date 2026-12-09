@@ -79,6 +79,10 @@ export function ScriptCodeEditor({
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
+  const ariaLabelRef = useRef(ariaLabel);
+  useEffect(() => {
+    ariaLabelRef.current = ariaLabel;
+  }, [ariaLabel]);
   const initialValueRef = useRef(value);
   const settings = useAppStore((s) => s.snapshot?.settings);
   const dark = settings ? resolveTheme(settings.theme) === "dark" : true;
@@ -116,11 +120,15 @@ export function ScriptCodeEditor({
             onChangeRef.current(update.state.doc.toString());
           }
         }),
+        EditorView.contentAttributes.of({ "aria-label": ariaLabelRef.current }),
         EditorView.theme({
           "&": { height: "100%" },
           ".cm-scroller": { fontFamily: "var(--font-mono)", fontSize: "12.5px" },
           ".cm-content": { minHeight: "100%" },
           ".cm-placeholder": { color: "var(--muted)" },
+          /* oneDark's gutter colour fails contrast on dark surfaces. */
+          ".cm-gutters": { color: "var(--muted)", backgroundColor: "transparent" },
+          ".cm-lineNumbers .cm-gutterElement": { color: "var(--muted)" },
         }),
       ],
     });

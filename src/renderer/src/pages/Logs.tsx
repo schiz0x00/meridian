@@ -5,6 +5,7 @@ import { formatDateTime } from "@shared/format";
 import { api, toMeridianError } from "../api/client";
 import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
+import { SectionHeader } from "../components/ui/SectionHeader";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Select } from "../components/ui/Select";
@@ -24,7 +25,7 @@ const LEVEL_TONE: Record<LogLevel, BadgeTone> = {
   error: "red",
 };
 
-export function Logs() {
+export function Logs({ embedded = false }: { embedded?: boolean }) {
   const pushToast = useUiStore((s) => s.pushToast);
   const requestConfirm = useUiStore((s) => s.requestConfirm);
 
@@ -144,11 +145,13 @@ export function Logs() {
       onOpenFolder={() => void openFolder()}
       tab={tab}
       setTab={setTab}
+      embedded={embedded}
     />
   );
 }
 
 function LogsView(props: {
+  embedded: boolean;
   entries: LogEntry[];
   total: number;
   loading: boolean;
@@ -169,38 +172,72 @@ function LogsView(props: {
   const count = onAuditTab ? auditCount : props.total;
   return (
     <Page transitionKey="logs">
-      <PageHeader
-        eyebrow="Tools"
-        title="Logs"
-        subtitle={`${count} entr${count === 1 ? "y" : "ies"}`}
-        actions={
-          onAuditTab ? undefined : (
-            <>
-              <Button
-                variant="secondary"
-                leftIcon={<RefreshCw size={15} />}
-                onClick={props.onRefresh}
-              >
-                Refresh
-              </Button>
-              <Button
-                variant="secondary"
-                leftIcon={<FolderOpen size={15} />}
-                onClick={props.onOpenFolder}
-              >
-                Open folder
-              </Button>
-              <Button
-                variant="danger"
-                leftIcon={<Trash2 size={15} />}
-                onClick={props.onClear}
-              >
-                Clear
-              </Button>
-            </>
-          )
-        }
-      />
+      {props.embedded ? (
+        <SectionHeader
+          title="Logs"
+          subtitle={`${count} entr${count === 1 ? "y" : "ies"}`}
+          actions={
+            onAuditTab ? undefined : (
+              <>
+                <Button
+                  variant="secondary"
+                  leftIcon={<RefreshCw size={15} />}
+                  onClick={props.onRefresh}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  variant="secondary"
+                  leftIcon={<FolderOpen size={15} />}
+                  onClick={props.onOpenFolder}
+                >
+                  Open folder
+                </Button>
+                <Button
+                  variant="danger"
+                  leftIcon={<Trash2 size={15} />}
+                  onClick={props.onClear}
+                >
+                  Clear
+                </Button>
+              </>
+            )
+          }
+        />
+      ) : (
+        <PageHeader
+          eyebrow="Tools"
+          title="Logs"
+          subtitle={`${count} entr${count === 1 ? "y" : "ies"}`}
+          actions={
+            onAuditTab ? undefined : (
+              <>
+                <Button
+                  variant="secondary"
+                  leftIcon={<RefreshCw size={15} />}
+                  onClick={props.onRefresh}
+                >
+                  Refresh
+                </Button>
+                <Button
+                  variant="secondary"
+                  leftIcon={<FolderOpen size={15} />}
+                  onClick={props.onOpenFolder}
+                >
+                  Open folder
+                </Button>
+                <Button
+                  variant="danger"
+                  leftIcon={<Trash2 size={15} />}
+                  onClick={props.onClear}
+                >
+                  Clear
+                </Button>
+              </>
+            )
+          }
+        />
+      )}
       <div className="page__body">
         <Tabs
           label="Log type"
@@ -211,77 +248,86 @@ function LogsView(props: {
             { id: "audit", label: "Audit" },
           ]}
           className="logs-tabs"
+          idPrefix="logs-tabs"
         />
-        {props.tab === "audit" ? (
-          <AuditPanel />
-        ) : (
-          <Card padded={false}>
-            <div className="toolbar">
-              <Select
-                label="Level"
-                hideLabel
-                value={props.level}
-                onChange={props.setLevel}
-                options={[
-                  { value: "all", label: "All levels" },
-                  { value: "debug", label: "Debug" },
-                  { value: "info", label: "Info" },
-                  { value: "warn", label: "Warn" },
-                  { value: "error", label: "Error" },
-                ]}
-                className="toolbar__select"
-              />
-              <div className="toolbar__search">
-                <Input
-                  type="search"
-                  placeholder="Filter messages…"
-                  value={props.search}
-                  onChange={(e) => props.setSearch(e.target.value)}
-                  aria-label="Filter log messages"
+        <div
+          role="tabpanel"
+          id={`logs-tabs-panel-${props.tab}`}
+          aria-labelledby={`logs-tabs-tab-${props.tab}`}
+          tabIndex={0}
+        >
+          {props.tab === "audit" ? (
+            <AuditPanel />
+          ) : (
+            <Card padded={false}>
+              <div className="toolbar">
+                <Select
+                  label="Level"
+                  hideLabel
+                  value={props.level}
+                  onChange={props.setLevel}
+                  options={[
+                    { value: "all", label: "All levels" },
+                    { value: "debug", label: "Debug" },
+                    { value: "info", label: "Info" },
+                    { value: "warn", label: "Warn" },
+                    { value: "error", label: "Error" },
+                  ]}
+                  className="toolbar__select"
                 />
+                <div className="toolbar__search">
+                  <Input
+                    type="search"
+                    placeholder="Filter messages…"
+                    value={props.search}
+                    onChange={(e) => props.setSearch(e.target.value)}
+                    aria-label="Filter log messages"
+                  />
+                </div>
               </div>
-            </div>
 
-            {props.loading ? (
-              <div className="logs-loading">
-                <Skeleton lines={6} />
-              </div>
-            ) : props.entries.length === 0 ? (
-              <EmptyState
-                icon={<ScrollText size={28} />}
-                title="No log entries"
-                body="Logs from the app will appear here."
-              />
-            ) : (
-              <div className="logs-table-wrap" data-testid="logs-table">
-                <table className="logs-table">
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Level</th>
-                      <th>Message</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {props.entries.map((e) => {
-                      const isOpen = props.expanded.has(e.id);
-                      const hasContext = e.context && Object.keys(e.context).length > 0;
-                      return (
-                        <LogRow
-                          key={e.id}
-                          entry={e}
-                          isOpen={isOpen}
-                          hasContext={Boolean(hasContext)}
-                          onToggle={() => props.toggleExpand(e.id)}
-                        />
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-        )}
+              {props.loading ? (
+                <div className="logs-loading">
+                  <Skeleton lines={6} />
+                </div>
+              ) : props.entries.length === 0 ? (
+                <EmptyState
+                  icon={<ScrollText size={28} />}
+                  title="No log entries"
+                  body="Logs from the app will appear here."
+                />
+              ) : (
+                <div className="logs-table-wrap" data-testid="logs-table">
+                  <table className="logs-table">
+                    <thead>
+                      <tr>
+                        <th>Time</th>
+                        <th>Level</th>
+                        <th>Message</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {props.entries.map((e) => {
+                        const isOpen = props.expanded.has(e.id);
+                        const hasContext =
+                          e.context && Object.keys(e.context).length > 0;
+                        return (
+                          <LogRow
+                            key={e.id}
+                            entry={e}
+                            isOpen={isOpen}
+                            hasContext={Boolean(hasContext)}
+                            onToggle={() => props.toggleExpand(e.id)}
+                          />
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
       </div>
     </Page>
   );

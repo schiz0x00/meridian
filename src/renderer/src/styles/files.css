@@ -274,13 +274,56 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
-  min-width: 200px;
+  gap: 2px;
+  min-width: 220px;
   background: var(--surface-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 8px;
+  padding: 6px;
+}
+
+/* Uniform menu items in the More overflow menu (T11b). */
+.files-more-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+.files-more-menu__item:hover:not(:disabled),
+.files-more-menu__item:focus-visible {
+  background: var(--surface-3);
+}
+.files-more-menu__item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: calc(var(--focus-ring-width) * -1);
+}
+.files-more-menu__item:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+}
+.files-more-menu__item--danger {
+  color: var(--red);
+}
+.files-more-menu__item--danger:hover:not(:disabled),
+.files-more-menu__item--danger:focus-visible {
+  background: color-mix(in srgb, var(--red) 14%, var(--surface-2));
+}
+.files-more-menu__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.files-more-menu__item--danger .files-more-menu__icon {
+  color: var(--red);
 }
 
 .files-path-star {

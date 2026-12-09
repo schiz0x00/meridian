@@ -87,6 +87,7 @@ export function Containers({ serverId }: { serverId?: string }) {
             <EmptyState
               icon={<Server size={36} />}
               title="No servers yet"
+              testId="containers-servers-empty"
               body="Add a server with containers enabled to manage its runtime here."
               action={
                 <Button
@@ -122,6 +123,7 @@ export function Containers({ serverId }: { serverId?: string }) {
                   <EmptyState
                     icon={<Container size={36} />}
                     title="Choose a server"
+                    testId="containers-server-empty"
                     body="Pick a server on the left to inspect its containers."
                   />
                 </Card>
@@ -165,7 +167,7 @@ function ServerPicker({
         <Search size={14} aria-hidden="true" />
         <Input
           type="search"
-          placeholder="Search servers…"
+          placeholder="Search…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="Search servers"
@@ -281,23 +283,25 @@ function ServerWorkbench({
             {overview?.available ? ` · ${headerCounts}` : ""}
           </p>
         </div>
-        <div className="containers-header__actions">
-          <Switch
-            checked={autoRefresh}
-            onChange={setAutoRefresh}
-            label="Auto-refresh"
-            aria-label="Auto-refresh containers"
-          />
-          <Button
-            variant="secondary"
-            leftIcon={<RefreshCw size={15} />}
-            loading={loading}
-            data-testid="containers-refresh"
-            onClick={() => void loadOverview(server.id, { force: true })}
-          >
-            Refresh
-          </Button>
-        </div>
+        {!disabled && (
+          <div className="containers-header__actions">
+            <Switch
+              checked={autoRefresh}
+              onChange={setAutoRefresh}
+              label="Auto-refresh"
+              aria-label="Auto-refresh containers"
+            />
+            <Button
+              variant="secondary"
+              leftIcon={<RefreshCw size={15} />}
+              loading={loading}
+              data-testid="containers-refresh"
+              onClick={() => void loadOverview(server.id, { force: true })}
+            >
+              Refresh
+            </Button>
+          </div>
+        )}
       </div>
 
       {disabled ? (
@@ -333,8 +337,20 @@ function ServerWorkbench({
         </Card>
       ) : (
         <Card>
-          <Tabs items={TABS} value={tab} onChange={setTab} label="Container sections" />
-          <div className="containers-tabbody">
+          <Tabs
+            items={TABS}
+            value={tab}
+            onChange={setTab}
+            label="Container sections"
+            idPrefix="containers-tabs"
+          />
+          <div
+            className="containers-tabbody"
+            role="tabpanel"
+            id={`containers-tabs-panel-${tab}`}
+            aria-labelledby={`containers-tabs-tab-${tab}`}
+            tabIndex={0}
+          >
             {tab === "containers" && <ContainerPanel serverId={server.id} />}
             {tab === "images" && (
               <ImagesTab serverId={server.id} setDialogOpen={setDialogOpenLocal} />

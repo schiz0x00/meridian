@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Track a CSS media query. */
 export function useMediaQuery(query: string): boolean {
@@ -147,10 +147,14 @@ export function useFocusTrap(
   }, [ref, active]);
 }
 
-/** Restore focus to a previously-focused element on unmount. */
+/**
+ * Restore focus to the element focused before `active` became true.
+ * Uses a layout effect so it captures the opener before any sibling
+ * useFocusTrap (passive effect) moves focus into the layer.
+ */
 export function useRestoreFocus(active: boolean): void {
   const previous = useRef<HTMLElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (active) {
       previous.current = document.activeElement as HTMLElement | null;
       return () => {

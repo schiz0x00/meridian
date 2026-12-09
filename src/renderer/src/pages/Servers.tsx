@@ -380,7 +380,7 @@ export function Servers() {
             <Search size={14} aria-hidden="true" />
             <Input
               type="search"
-              placeholder="Search servers…"
+              placeholder="Search…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search servers"
@@ -572,6 +572,7 @@ export function Servers() {
             <EmptyState
               icon={<Server size={32} />}
               title="No servers yet"
+              testId="servers-empty"
               body="Add an SSH server to start managing it from Meridian."
               action={
                 <Button
@@ -596,6 +597,7 @@ export function Servers() {
               empty={
                 <EmptyState
                   compact
+                  testId="servers-table-empty"
                   title="No servers match"
                   body="Try a different search or clear the filters."
                   action={
@@ -617,6 +619,7 @@ export function Servers() {
           <Card>
             <EmptyState
               icon={<Search size={28} />}
+              testId="servers-cards-empty"
               title="No servers match"
               body="Try a different search or clear the filters."
               action={

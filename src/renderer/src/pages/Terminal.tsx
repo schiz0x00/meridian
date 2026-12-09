@@ -181,6 +181,7 @@ export function Terminal({ serverId }: { serverId?: string }) {
           <EmptyState
             icon={<Server size={36} />}
             title="No servers yet"
+            testId="terminal-servers-empty"
             body="Add a server to open an SSH terminal session."
             action={
               <Button
@@ -196,6 +197,7 @@ export function Terminal({ serverId }: { serverId?: string }) {
           <EmptyState
             icon={<TerminalIcon size={36} />}
             title="No sessions yet"
+            testId="terminal-empty"
             body="Choose a server and open a session, or use a server's Terminal button."
             action={
               <div className="term-empty-picker">

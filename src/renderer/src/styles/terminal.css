@@ -213,7 +213,7 @@
   padding: 3px var(--space-2);
 }
 .term-pane__search-input:focus-visible {
-  outline: var(--focus-ring);
+  box-shadow: var(--focus-ring);
 }
 .term-pane__search-info {
   font-size: var(--text-micro);
@@ -385,7 +385,7 @@
   border-color: var(--line-strong);
 }
 .term-quickkey:focus-visible {
-  outline: var(--focus-ring);
+  box-shadow: var(--focus-ring);
 }
 .term-quickkey--active {
   color: var(--accent-ink);

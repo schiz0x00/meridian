@@ -12,6 +12,8 @@ export interface EmptyStateProps {
   className?: string;
   /** compact inline variant */
   compact?: boolean;
+  /** stable test hook; page-level empty states use a `*-empty` id */
+  testId?: string;
 }
 
 export function EmptyState({
@@ -22,15 +24,19 @@ export function EmptyState({
   secondaryAction,
   className,
   compact,
+  testId,
 }: EmptyStateProps) {
   return (
-    <div className={cn("empty-state", compact && "empty-state--compact", className)}>
+    <div
+      className={cn("empty-state", compact && "empty-state--compact", className)}
+      data-testid={testId}
+    >
       {icon && (
         <div className="empty-state__icon" aria-hidden="true">
           {icon}
         </div>
       )}
-      <h3 className="empty-state__title">{title}</h3>
+      <h2 className="empty-state__title">{title}</h2>
       {body && <p className="empty-state__body">{body}</p>}
       {(action || secondaryAction) && (
         <div className="empty-state__actions">

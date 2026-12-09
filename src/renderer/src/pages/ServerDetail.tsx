@@ -370,9 +370,13 @@ export function ServerDetail({ id }: { id: string }) {
                 value={tab}
                 onChange={setTab}
                 label="Server sections"
+                idPrefix="server-detail-tabs"
               />
               <div className="server-detail__tabbody">
-                <TabPanel id={`panel-${tab}`}>
+                <TabPanel
+                  id={`server-detail-tabs-panel-${tab}`}
+                  labelledBy={`server-detail-tabs-tab-${tab}`}
+                >
                   {tab === "containers" && server.containersEnabled && (
                     <div data-testid="detail-containers-tab">
                       <ContainerPanel serverId={server.id} />
@@ -932,7 +936,7 @@ function ChartBlock({
   const last = series[0]?.values[series[0].values.length - 1];
   return (
     <div className="detail-chart" data-testid={testId}>
-      <h3 className="detail-chart__title">{title}</h3>
+      <h2 className="detail-chart__title">{title}</h2>
       <AreaChart
         series={series}
         xLabels={xLabels}

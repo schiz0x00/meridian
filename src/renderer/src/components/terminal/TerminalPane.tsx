@@ -445,6 +445,7 @@ export function TerminalPane({
             data-testid="pane-search-case"
             aria-pressed={caseSensitive}
             aria-label="Case sensitive search"
+            title="Case sensitive search"
             onClick={() => {
               const next = !caseSensitive;
               setCaseSensitive(next);

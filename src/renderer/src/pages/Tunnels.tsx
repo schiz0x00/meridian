@@ -470,6 +470,7 @@ export function Tunnels() {
               <EmptyState
                 icon={<Cable size={32} />}
                 title="No tunnels"
+                testId="tunnels-empty"
                 body="Create a tunnel to forward ports through a server — reach a database, open a web admin UI, or run a local SOCKS proxy."
                 action={
                   <Button

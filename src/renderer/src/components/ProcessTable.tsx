@@ -360,6 +360,7 @@ export function ProcessTable({
                   triggerRefs.current.set(p.pid, el);
                 }}
                 aria-label={`Signal process ${p.pid} (${p.command})`}
+                title={`Signal process ${p.pid} (${p.command})`}
                 aria-haspopup="menu"
                 aria-expanded={open}
                 data-testid={`process-actions-${p.pid}`}
@@ -515,7 +516,7 @@ export function ProcessTable({
         <Search size={14} aria-hidden="true" />
         <Input
           type="search"
-          placeholder="Search processes…"
+          placeholder="Search…"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           aria-label="Search processes"

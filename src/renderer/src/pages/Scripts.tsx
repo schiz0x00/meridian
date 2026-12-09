@@ -723,6 +723,7 @@ export function Scripts() {
                 label="Scripts view"
                 value={mainView}
                 onChange={(id) => setMainView(id as "compose" | "results")}
+                idPrefix="scripts-view-tabs"
                 items={[
                   { id: "compose", label: "Compose" },
                   {
@@ -735,11 +736,18 @@ export function Scripts() {
             </div>
 
             {mainView === "compose" && (
-              <>
+              <div
+                className="scripts-tabpanel"
+                role="tabpanel"
+                id="scripts-view-tabs-panel-compose"
+                aria-labelledby="scripts-view-tabs-tab-compose"
+                tabIndex={0}
+              >
                 <Tabs
                   label="Script mode"
                   value={mode}
                   onChange={(id) => void switchMode(id as "snippet" | "quick")}
+                  idPrefix="scripts-mode-tabs"
                   items={[
                     { id: "snippet", label: "Snippet editor" },
                     { id: "quick", label: "Quick command" },
@@ -747,7 +755,12 @@ export function Scripts() {
                 />
 
                 {mode === "snippet" ? (
-                  <Card>
+                  <Card
+                    role="tabpanel"
+                    id={`scripts-mode-tabs-panel-${mode}`}
+                    aria-labelledby={`scripts-mode-tabs-tab-${mode}`}
+                    tabIndex={0}
+                  >
                     <SectionHeader
                       eyebrow="Editor"
                       title={selectedSnippet ? selectedSnippet.name : "New snippet"}
@@ -867,7 +880,12 @@ export function Scripts() {
                     </form>
                   </Card>
                 ) : (
-                  <Card>
+                  <Card
+                    role="tabpanel"
+                    id={`scripts-mode-tabs-panel-${mode}`}
+                    aria-labelledby={`scripts-mode-tabs-tab-${mode}`}
+                    tabIndex={0}
+                  >
                     <SectionHeader eyebrow="Ad-hoc" title="Quick command" />
                     <div className="scripts-form" data-testid="quick-command-card">
                       <Field label="Command">
@@ -1049,12 +1067,18 @@ export function Scripts() {
                     )}
                   </div>
                 </Card>
-              </>
+              </div>
             )}
 
             {/* ------- Batch results ------- */}
             {mainView === "results" && (
-              <>
+              <div
+                className="scripts-tabpanel"
+                role="tabpanel"
+                id="scripts-view-tabs-panel-results"
+                aria-labelledby="scripts-view-tabs-tab-results"
+                tabIndex={0}
+              >
                 <div className="scripts-editor__actions">
                   <Button
                     variant="secondary"
@@ -1097,7 +1121,7 @@ export function Scripts() {
                     />
                   </Card>
                 )}
-              </>
+              </div>
             )}
           </div>
         </div>

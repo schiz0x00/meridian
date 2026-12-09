@@ -209,6 +209,9 @@ export function FileEditor() {
             },
           },
         ]),
+        EditorView.contentAttributes.of({
+          "aria-label": `Editor for ${baseName(edPath)}`,
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             useFilesStore.getState().setEditorContent(update.state.doc.toString());
@@ -218,6 +221,8 @@ export function FileEditor() {
           "&": { height: "100%" },
           ".cm-scroller": { fontFamily: "var(--font-mono)", fontSize: "12.5px" },
           ".cm-content": { minHeight: "100%" },
+          ".cm-gutters": { color: "var(--muted)", backgroundColor: "transparent" },
+          ".cm-lineNumbers .cm-gutterElement": { color: "var(--muted)" },
         }),
         ...(language ? [language] : []),
       ],

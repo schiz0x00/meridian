@@ -266,11 +266,51 @@ export function Files({ serverId }: { serverId?: string }) {
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
+    /* Move focus into the menu (first enabled item) on open. */
+    morePanelRef.current
+      ?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')
+      ?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
   }, [moreOpen]);
+
+  const onMorePanelKeyDown = (event: React.KeyboardEvent): void => {
+    const panel = morePanelRef.current;
+    if (!panel) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setMoreOpen(false);
+      moreButtonRef.current
+        ?.querySelector<HTMLButtonElement>("button")
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    const items = Array.from(
+      panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])'),
+    );
+    if (items.length === 0) return;
+    event.preventDefault();
+    const active = document.activeElement as HTMLButtonElement | null;
+    const idx = active ? items.indexOf(active) : -1;
+    let next: HTMLButtonElement | undefined;
+    if (event.key === "ArrowDown")
+      next = items[(idx + 1 + items.length) % items.length];
+    else if (event.key === "ArrowUp")
+      next = items[(idx - 1 + items.length) % items.length];
+    else if (event.key === "Home") next = items[0];
+    else next = items[items.length - 1];
+    next?.focus({ preventScroll: true });
+  };
 
   const onPlacesKeyDown = (event: React.KeyboardEvent): void => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -1377,6 +1417,148 @@ export function Files({ serverId }: { serverId?: string }) {
     </>
   );
 
+  /* Uniform menu items for the "More" overflow menu (T11b): same actions
+     as the toolbar buttons, rendered as menuitems in one visual style. */
+  const selectionMenuItems = (done: () => void): React.ReactNode => (
+    <>
+      <button
+        type="button"
+        role="menuitem"
+        className="files-more-menu__item"
+        disabled={selectedEntries.length !== 1}
+        title="Rename"
+        data-testid="files-rename"
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openNameDialog("rename", selectedEntries[0]);
+        }}
+      >
+        <span className="files-more-menu__icon" aria-hidden="true">
+          <Pencil size={15} />
+        </span>
+        Rename
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="files-more-menu__item files-more-menu__item--danger"
+        disabled={selectedEntries.length === 0}
+        title="Delete"
+        data-testid="files-delete"
+        onClick={() => {
+          done();
+          void deleteEntries(selectedEntries);
+        }}
+      >
+        <span className="files-more-menu__icon" aria-hidden="true">
+          <Trash2 size={15} />
+        </span>
+        Delete{selectedEntries.length > 1 ? ` (${selectedEntries.length})` : ""}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="files-more-menu__item"
+        disabled={selectedEntries.length !== 1}
+        title="Permissions"
+        data-testid="files-permissions"
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openPermissions(selectedEntries[0]);
+        }}
+      >
+        <span className="files-more-menu__icon" aria-hidden="true">
+          <Lock size={15} />
+        </span>
+        Permissions
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="files-more-menu__item"
+        disabled={
+          selectedEntries.length === 0 ||
+          selectedEntries.every(
+            (e) =>
+              e.type === "directory" || isSymlinkToDirectory(e) || isBrokenSymlink(e),
+          )
+        }
+        title="Download"
+        data-testid="files-download"
+        onClick={() => {
+          done();
+          void downloadEntries(selectedEntries);
+        }}
+      >
+        <span className="files-more-menu__icon" aria-hidden="true">
+          <Download size={15} />
+        </span>
+        Download
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="files-more-menu__item"
+        disabled={
+          selectedEntries.length !== 1 ||
+          selectedEntries[0]?.type === "directory" ||
+          (selectedEntries[0] ? isSymlinkToDirectory(selectedEntries[0]) : false)
+        }
+        title="Preview (Space)"
+        data-testid="files-preview"
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openPreview(selectedEntries[0]);
+        }}
+      >
+        <span className="files-more-menu__icon" aria-hidden="true">
+          <Eye size={15} />
+        </span>
+        Preview
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="files-more-menu__item"
+        disabled={selectedEntries.length !== 1}
+        title={
+          selectedEntries[0] &&
+          (selectedEntries[0].type === "directory" ||
+            isSymlinkToDirectory(selectedEntries[0]))
+            ? "Folders cannot be copied — choose a single file"
+            : "Copy to another server"
+        }
+        data-testid="files-copy-to-server"
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openCopyDialog(selectedEntries[0]);
+        }}
+      >
+        <span className="files-more-menu__icon" aria-hidden="true">
+          <Copy size={15} />
+        </span>
+        Copy to…
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="files-more-menu__item"
+        disabled={selectedEntries.length !== 1}
+        title="Copy path"
+        data-testid="files-copy-path"
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) void handleCopyPath(selectedEntries[0]);
+        }}
+      >
+        <span className="files-more-menu__icon" aria-hidden="true">
+          <Copy size={15} />
+        </span>
+        Copy path
+      </button>
+    </>
+  );
+
   const aggregate = aggregateTransfers(transfers);
   const authOrHostKeyError =
     browser?.error &&
@@ -1426,6 +1608,7 @@ export function Files({ serverId }: { serverId?: string }) {
                 <EmptyState
                   icon={<Folder size={36} />}
                   title="Choose a server to browse files"
+                  testId="files-server-empty"
                   body={
                     narrow
                       ? "Pick a server above to browse its files over SFTP."
@@ -1911,8 +2094,9 @@ export function Files({ serverId }: { serverId?: string }) {
                         role="menu"
                         aria-label="Selection actions"
                         data-testid="files-more-panel"
+                        onKeyDown={onMorePanelKeyDown}
                       >
-                        {selectionButtons(() => setMoreOpen(false))}
+                        {selectionMenuItems(() => setMoreOpen(false))}
                       </div>
                     ) : null}
                   </div>

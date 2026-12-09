@@ -24,13 +24,14 @@ import {
   Info,
   Network,
   History,
+  Keyboard,
   Radio,
 } from "lucide-react";
 import { useAppStore } from "../../state/app";
 import { useScriptsStore } from "../../state/scripts";
 import { useLockStore } from "../../state/lock";
 import { useUiStore } from "../../state/ui";
-import { useFocusTrap } from "../../lib/hooks";
+import { useFocusTrap, useRestoreFocus } from "../../lib/hooks";
 import { fuzzyMatch, highlightSegments } from "../../lib/fuzzy";
 import { SETTINGS_SECTIONS, navigate, type Route } from "../../lib/router";
 import { nextThemeMode } from "../../lib/theme";
@@ -57,6 +58,7 @@ const SECTION_ICON: Record<string, React.ReactNode> = {
   security: <Shield size={15} />,
   notifications: <Bell size={15} />,
   network: <Network size={15} />,
+  assistant: <Sparkles size={15} />,
   data: <Database size={15} />,
   logs: <ScrollText size={15} />,
   about: <Info size={15} />,
@@ -92,6 +94,7 @@ export function CommandPalette() {
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useFocusTrap(dialogRef, open);
+  useRestoreFocus(open);
 
   const items = useMemo<PaletteItem[]>(() => {
     const list: PaletteItem[] = [];
@@ -176,6 +179,14 @@ export function CommandPalette() {
     });
 
     // Actions
+    list.push({
+      id: "action-shortcuts",
+      group: "Actions",
+      label: "Keyboard shortcuts",
+      hint: "?",
+      icon: <Keyboard size={15} />,
+      run: () => useUiStore.getState().openShortcuts(),
+    });
     list.push({
       id: "action-refresh",
       group: "Actions",

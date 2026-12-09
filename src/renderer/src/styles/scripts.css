@@ -15,6 +15,14 @@
   min-width: 0;
 }
 
+/* Tab panel wrapper replicating .scripts-main stacking (T11b). */
+.scripts-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
 .scripts-side {
   display: flex;
   flex-direction: column;
@@ -75,7 +83,7 @@
 }
 
 .scripts-snippet-item:focus-visible {
-  outline: var(--focus-ring);
+  box-shadow: var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -270,7 +278,7 @@
 }
 
 .scripts-run-row:focus-visible {
-  outline: var(--focus-ring);
+  box-shadow: var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -383,7 +391,7 @@
 }
 
 .scripts-history-item:focus-visible {
-  outline: var(--focus-ring);
+  box-shadow: var(--focus-ring);
   outline-offset: 1px;
 }
 

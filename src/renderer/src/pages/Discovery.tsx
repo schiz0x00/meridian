@@ -415,6 +415,7 @@ export function Discovery() {
               <EmptyState
                 icon={<Radio size={28} />}
                 title="No scan results yet"
+                testId="discovery-empty"
                 body="Pick a local network (or type a CIDR) and start a scan. Results appear here as hosts respond."
               />
             )

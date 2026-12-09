@@ -137,6 +137,9 @@ export function Overview() {
   const [density, setDensity] = useDensity();
   const [firstRunDismissed, setFirstRunDismissed] = useState(isFirstRunDismissed);
   const wide = useMediaQuery("(min-width: 1400px)");
+  /* Short windows: shrink the pulse chart so the first server card
+     starts in the first screen (T11b R1). */
+  const shortViewport = useMediaQuery("(max-height: 760px)");
 
   const servers = useMemo(() => snapshot?.servers ?? [], [snapshot?.servers]);
   const groups = useMemo(() => snapshot?.groups ?? [], [snapshot?.groups]);
@@ -315,13 +318,8 @@ export function Overview() {
                 <div className="stat-tile__head">
                   <span className="micro-label">Monitoring</span>
                 </div>
-                <div className="stat-tile__value mono">{monitoringLabel}</div>
-                <div className="stat-tile__caption">
-                  {monitoring?.active
-                    ? `${monitoring.intervalSeconds}s interval · ${monitoring.serversMonitored} monitored`
-                    : "not collecting"}
-                </div>
-                <div className="fleet-monitoring-actions">
+                <div className="monitoring-value-row">
+                  <div className="stat-tile__value mono">{monitoringLabel}</div>
                   {monitoring?.paused ? (
                     <Button
                       variant="secondary"
@@ -345,7 +343,14 @@ export function Overview() {
                       {pausedBusy ? "Pausing…" : "Pause"}
                     </Button>
                   )}
-                  <span className="muted small" data-testid="monitoring-state-text">
+                </div>
+                <div className="stat-tile__caption">
+                  {monitoring?.active
+                    ? `${monitoring.intervalSeconds}s interval · ${monitoring.serversMonitored} monitored`
+                    : "not collecting"}
+                  {/* State text for tests/AT; the visible value above
+                      (On/Off/Paused) already conveys the same state. */}
+                  <span data-testid="monitoring-state-text" className="sr-only">
                     {monitoring?.active
                       ? monitoring.paused
                         ? "Monitoring paused"
@@ -377,7 +382,7 @@ export function Overview() {
               <div className="fleet-pulse__body" data-testid="fleet-pulse">
                 {pulse.length > 0 ? (
                   <AreaChart
-                    height={160}
+                    height={shortViewport ? 96 : 160}
                     domain={[0, pulseDomainMax]}
                     formatValue={(v) => formatPercent(v, 0)}
                     summary={`Average fleet CPU: last ${formatPercent(pulse[pulse.length - 1]!.cpu, 1)}, ${pulse.length} samples.`}
@@ -417,7 +422,7 @@ export function Overview() {
                     <Search size={14} aria-hidden="true" />
                     <Input
                       type="search"
-                      placeholder="Search servers…"
+                      placeholder="Search…"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       aria-label="Search servers"
@@ -674,6 +679,7 @@ export function Overview() {
                 <EmptyState
                   icon={<Search size={28} />}
                   title="No servers match"
+                  testId="overview-filter-empty"
                   body="Try a different search or clear filters."
                   action={
                     <Button

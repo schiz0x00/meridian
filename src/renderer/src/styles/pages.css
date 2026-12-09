@@ -609,7 +609,8 @@
   flex-wrap: nowrap;
 }
 .filter-bar--single .filter-bar__search {
-  min-width: 120px;
+  /* Keep the placeholder readable at ~1000px instead of clipping it. */
+  min-width: 170px;
 }
 @media (max-width: 1100px) {
   .filter-bar--single {
@@ -778,12 +779,19 @@
 }
 .server-detail {
   display: flex;
+  /* Explicit row: .page__body sets column, which otherwise wins at
+     every width and stacks the inspector under a shrink-wrapped main
+     column (T11b R1). */
+  flex-direction: row;
   gap: var(--space-4);
   align-items: flex-start;
 }
 .server-detail__main {
   flex: 1;
   min-width: 0;
+  /* The hero grid follows this column's width, not the viewport: the
+     column is narrower whenever the inspector sits beside it. */
+  container: detail-main / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -804,8 +812,20 @@
 
 .hero-metrics {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-4);
+}
+/* Four across only while each tile keeps about 250px; otherwise 2x2
+   filling the column, and a single column when very narrow. */
+@container detail-main (max-width: 999px) {
+  .hero-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container detail-main (max-width: 479px) {
+  .hero-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .hero-metric {
   display: flex;
@@ -919,6 +939,7 @@
 .server-picker__search .input {
   padding-left: 28px;
   height: 30px;
+  min-width: 0;
 }
 .server-picker__section {
   display: flex;
@@ -1119,6 +1140,16 @@
   flex-direction: column;
   gap: 16px;
 }
+/* Single-value controls stay a readable width on wide cards (T11b),
+   matching the Security section's existing 420px cap. */
+.settings-form .field__control {
+  max-width: 420px;
+}
+.settings-form .input,
+.settings-form .select,
+.settings-form textarea {
+  max-width: 420px;
+}
 .settings-row {
   display: flex;
   align-items: center;
@@ -1286,11 +1317,11 @@
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);
   }
-  .hero-metrics {
-    grid-template-columns: repeat(2, 1fr);
-  }
   .server-detail {
     flex-direction: column;
+    /* Column direction: children must stretch to full width, or the
+       main column shrink-wraps to its widest card (T11b R1). */
+    align-items: stretch;
   }
   .inspector {
     width: 100%;
@@ -1319,9 +1350,6 @@
   }
   .nav-collapse {
     display: none;
-  }
-  .hero-metrics {
-    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -1377,9 +1405,6 @@
     --gutter: 14px;
   }
   .kpi-grid {
-    grid-template-columns: 1fr;
-  }
-  .hero-metrics {
     grid-template-columns: 1fr;
   }
   .server-grid {
@@ -1766,22 +1791,37 @@ details.form-section > .form-stack {
 .kpi-grid.fleet-summary-grid {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   margin-bottom: var(--space-4);
+  /* Equal-height tiles in a row (T11b R1): default stretch. Compactness
+     comes from the tiles' content (short captions), not ragged heights. */
 }
 .fleet-summary-grid .stat-tile {
-  padding: 14px;
+  padding: 12px 14px;
   min-width: 0;
+  gap: 6px;
 }
 .fleet-summary-grid .stat-tile__value {
   font-size: 20px;
   overflow-wrap: anywhere;
 }
-.fleet-summary-grid .fleet-monitoring-actions {
-  margin-bottom: 0;
+/* Monitoring tile: Pause/Resume sits inline with the value. */
+.monitoring-value-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
   flex-wrap: wrap;
 }
-.fleet-summary-grid .fleet-monitoring-actions .btn {
-  min-width: 0;
-  flex: 1 1 auto;
+.monitoring-value-row .stat-tile__value {
+  /* Never break the short status word mid-letter; the button wraps
+     under it on very narrow tiles instead. */
+  flex: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.monitoring-value-row .btn {
+  flex: none;
+  white-space: nowrap;
 }
 @media (max-width: 799px) {
   .kpi-grid.fleet-summary-grid {
@@ -1789,6 +1829,22 @@ details.form-section > .form-stack {
   }
   .fleet-summary-grid > :last-child {
     grid-column: span 2;
+  }
+}
+/* Short windows (T11b R1): tighten the vertical stack above the first
+   server card so content starts in the first screen at 1000x700. */
+@media (max-height: 760px) {
+  .overview-main {
+    gap: 10px;
+  }
+  .kpi-grid.fleet-summary-grid {
+    margin-bottom: 0;
+  }
+  .page-header {
+    padding-bottom: 8px;
+  }
+  .page__body {
+    gap: 10px;
   }
 }
 .core-grid {

@@ -39,6 +39,7 @@ import { ProviderManager } from "../components/assistant/ProviderManager";
 import { SkillsCard } from "../components/assistant/SkillsCard";
 import { ProxyProfiles } from "../components/settings/ProxyProfiles";
 import { useAssistantStore } from "../state/assistant";
+import { useUiStore } from "../state/ui";
 import { Sparkles } from "lucide-react";
 import { Logs } from "./Logs";
 
@@ -825,7 +826,7 @@ function DataSection() {
 /* -------------------------------------------------------------------------- */
 
 function LogsSection() {
-  return <Logs />;
+  return <Logs embedded />;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -869,6 +870,16 @@ function AboutSection() {
           Meridian is a local-first server operations console. No telemetry. Secrets are
           encrypted at rest and never sent to the renderer.
         </p>
+        <div className="settings-actions">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="about-shortcuts"
+            onClick={() => useUiStore.getState().openShortcuts()}
+          >
+            Keyboard shortcuts
+          </Button>
+        </div>
       </div>
     </Card>
   );

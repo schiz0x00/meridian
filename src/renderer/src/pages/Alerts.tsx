@@ -423,6 +423,7 @@ export function Alerts() {
           label="Alert sections"
           value={tab}
           onChange={setTab}
+          idPrefix="alerts-tabs"
           items={[
             {
               id: "history",
@@ -438,7 +439,14 @@ export function Alerts() {
         />
 
         {tab === "history" && (
-          <div className="alerts-tab-panel" data-testid="alerts-history-panel">
+          <div
+            className="alerts-tab-panel"
+            data-testid="alerts-history-panel"
+            role="tabpanel"
+            id="alerts-tabs-panel-history"
+            aria-labelledby="alerts-tabs-tab-history"
+            tabIndex={0}
+          >
             <div className="alerts-toolbar">
               <div className="toolbar__search">
                 <Search size={14} aria-hidden="true" />
@@ -524,6 +532,7 @@ export function Alerts() {
                 <EmptyState
                   icon={<BellOff size={28} />}
                   title="No alerts yet"
+                  testId="alerts-empty"
                   body="Alerts appear here when a rule fires. Create a rule to start monitoring thresholds."
                   action={
                     <Button variant="primary" onClick={() => setTab("rules")}>
@@ -564,7 +573,14 @@ export function Alerts() {
         )}
 
         {tab === "rules" && (
-          <div className="alerts-tab-panel" data-testid="alerts-rules-panel">
+          <div
+            className="alerts-tab-panel"
+            data-testid="alerts-rules-panel"
+            role="tabpanel"
+            id="alerts-tabs-panel-rules"
+            aria-labelledby="alerts-tabs-tab-rules"
+            tabIndex={0}
+          >
             <Card>
               {showInitialLoading ? (
                 <div data-testid="rules-loading">

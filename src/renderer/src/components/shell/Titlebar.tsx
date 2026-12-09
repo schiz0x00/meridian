@@ -65,6 +65,7 @@ export function WindowDots() {
         type="button"
         className="window-dot window-dot--close"
         aria-label="Close window"
+        title="Close window"
         onClick={close}
       >
         <span className="window-dot__glyph" aria-hidden="true">
@@ -75,6 +76,7 @@ export function WindowDots() {
         type="button"
         className="window-dot window-dot--minimize"
         aria-label="Minimize window"
+        title="Minimize window"
         onClick={minimize}
       >
         <span className="window-dot__glyph" aria-hidden="true">
@@ -85,6 +87,7 @@ export function WindowDots() {
         type="button"
         className="window-dot window-dot--maximize"
         aria-label={maximized ? "Restore window" : "Maximize window"}
+        title={maximized ? "Restore window" : "Maximize window"}
         onClick={toggleMaximize}
       >
         <span className="window-dot__glyph" aria-hidden="true">
@@ -178,6 +181,7 @@ export function Titlebar() {
       ref={bellButtonRef}
       className="icon-btn"
       aria-label={bellLabel}
+      title="Notifications"
       aria-haspopup="dialog"
       aria-expanded={bellOpen}
       data-testid="notifications-bell"

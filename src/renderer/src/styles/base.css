@@ -89,6 +89,14 @@ h4 {
   border-radius: var(--radius-xs);
 }
 
+/* CodeMirror's content surface removes outlines; draw the ring inside
+   the editor frame instead (T11b: keyboard tab stops need a visible
+   indicator). */
+.cm-editor.cm-focused .cm-content {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: calc(var(--focus-ring-width) * -1);
+}
+
 /* Scrollbars */
 ::-webkit-scrollbar {
   width: var(--scrollbar-size);

@@ -51,6 +51,7 @@ export function Select({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const selected = options.find((o) => o.value === value);
   const showSearch = options.length > searchThreshold;
@@ -83,17 +84,22 @@ export function Select({
     if (open && showSearch) searchRef.current?.focus();
   }, [open, showSearch]);
 
+  const closeListbox = (restoreFocus: boolean): void => {
+    setOpen(false);
+    setQuery("");
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+  };
+
   const commit = (opt: SelectOption): void => {
     if (opt.disabled) return;
     onChange(opt.value);
-    setOpen(false);
-    setQuery("");
+    closeListbox(true);
   };
 
   const onKeyDown = (event: React.KeyboardEvent): void => {
     if (event.key === "Escape") {
       event.preventDefault();
-      setOpen(false);
+      closeListbox(true);
       return;
     }
     if (!open) {
@@ -132,6 +138,7 @@ export function Select({
       </label>
       <button
         type="button"
+        ref={triggerRef}
         id={triggerId}
         className="select__trigger"
         disabled={disabled}

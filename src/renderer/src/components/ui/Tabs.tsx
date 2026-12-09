@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
 
@@ -17,10 +17,25 @@ export interface TabsProps {
   /** Accessible label for the tablist. */
   label: string;
   className?: string;
+  /**
+   * Deterministic id prefix so pages can wire TabPanel elements with
+   * matching ids (`${idPrefix}-panel-${tab}` / `-tab-${tab}`). Additive:
+   * defaults to a generated id when omitted.
+   */
+  idPrefix?: string;
 }
 
-export function Tabs({ items, value, onChange, label, className }: TabsProps) {
-  const baseId = useId();
+export function Tabs({
+  items,
+  value,
+  onChange,
+  label,
+  className,
+  idPrefix,
+}: TabsProps) {
+  const generatedId = useId();
+  const baseId = idPrefix ?? generatedId;
+  const tabRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   const onKeyDown = (event: React.KeyboardEvent): void => {
     const enabled = items.filter((t) => !t.disabled);
@@ -36,7 +51,11 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
     if (next !== null) {
       event.preventDefault();
       const target = enabled[next];
-      if (target) onChange(target.id);
+      if (target) {
+        onChange(target.id);
+        /* Roving tabindex: focus follows the newly selected tab. */
+        tabRefs.current.get(target.id)?.focus({ preventScroll: true });
+      }
     }
   };
 
@@ -53,6 +72,9 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
           <button
             key={item.id}
             type="button"
+            ref={(el) => {
+              tabRefs.current.set(item.id, el);
+            }}
             role="tab"
             id={`${baseId}-tab-${item.id}`}
             aria-selected={selected}
@@ -76,14 +98,21 @@ export function Tabs({ items, value, onChange, label, className }: TabsProps) {
 
 export interface TabPanelProps {
   id: string;
-  /** matching Tabs baseId; usually unnecessary for our usage */
+  /** id of the owning tab element; wires aria-labelledby (APG pattern). */
+  labelledBy?: string;
   children: ReactNode;
   className?: string;
 }
 
-export function TabPanel({ id, children, className }: TabPanelProps) {
+export function TabPanel({ id, labelledBy, children, className }: TabPanelProps) {
   return (
-    <div role="tabpanel" id={id} className={cn("tabpanel", className)} tabIndex={0}>
+    <div
+      role="tabpanel"
+      id={id}
+      aria-labelledby={labelledBy}
+      className={cn("tabpanel", className)}
+      tabIndex={0}
+    >
       {children}
     </div>
   );
