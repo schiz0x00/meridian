@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   AiProviderInput,
   AssistantCreateConversationInput,
+  AssistantSkillInput,
   AssistantUpdateConversationInput,
 } from "@shared/schemas";
 import type {
@@ -9,6 +10,7 @@ import type {
   AiProviderTestResult,
   AssistantConversationSummary,
   AssistantConversationView,
+  AssistantSkill,
   AssistantToolCall,
   AssistantTurnStatus,
   AssistantUsage,
@@ -34,6 +36,8 @@ export interface LiveTurn {
 
 interface AssistantState {
   providers: AiProviderSnapshot[];
+  /* Assistant skills (T11a). */
+  skills: AssistantSkill[];
   conversations: AssistantConversationSummary[];
   openId: string | null;
   view: AssistantConversationView | null;
@@ -45,6 +49,13 @@ interface AssistantState {
 
   load: () => Promise<void>;
   applyProviders: (providers: AiProviderSnapshot[]) => void;
+  applySkills: (skills: AssistantSkill[]) => void;
+  saveSkill: (
+    input: AssistantSkillInput,
+    id?: string,
+    options?: { quiet?: boolean },
+  ) => Promise<AssistantSkill | null>;
+  deleteSkill: (id: string) => Promise<boolean>;
   applyConversations: (conversations: AssistantConversationSummary[]) => void;
   applyConversationView: (view: AssistantConversationView) => void;
   applyDelta: (
@@ -138,6 +149,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
 
   return {
     providers: [],
+    skills: [],
     conversations: [],
     openId: null,
     view: null,
@@ -151,11 +163,27 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       if (get().loading) return;
       set({ loading: true });
       try {
-        const [providers, conversations] = await Promise.all([
+        // Skills (T11a) load alongside, but a skills failure must not block
+        // providers/conversations; fall back to whatever is already loaded.
+        const [providers, conversations, skills] = await Promise.all([
           api.listProviders(),
           api.listConversations(),
+          api.listSkills().catch(() => get().skills),
         ]);
-        set({ providers, conversations, loading: false, loaded: true, error: null });
+        set((s) => {
+          // Preserve conversations created locally while this load was in
+          // flight (the fetched list predates them).
+          const fetchedIds = new Set(conversations.map((c) => c.id));
+          const localExtras = s.conversations.filter((c) => !fetchedIds.has(c.id));
+          return {
+            providers,
+            conversations: [...conversations, ...localExtras],
+            skills,
+            loading: false,
+            loaded: true,
+            error: null,
+          };
+        });
       } catch (error) {
         set({ loading: false, error: toMeridianError(error).message });
       }
@@ -163,6 +191,48 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
 
     applyProviders(providers) {
       set({ providers, loaded: true });
+    },
+    applySkills(skills) {
+      set({ skills });
+    },
+    async saveSkill(input, id, options) {
+      set((s) => ({ busy: { ...s.busy, saveSkill: true }, error: null }));
+      try {
+        const saved = await api.saveSkill(input, id);
+        set((s) => ({
+          skills: s.skills.some((sk) => sk.id === saved.id)
+            ? s.skills.map((sk) => (sk.id === saved.id ? saved : sk))
+            : [...s.skills, saved],
+          busy: { ...s.busy, saveSkill: false },
+        }));
+        return saved;
+      } catch (error) {
+        set((s) => ({
+          busy: { ...s.busy, saveSkill: false },
+          error: toMeridianError(error).message,
+        }));
+        // Form callers pass `quiet` and show the error inline next to the
+        // form instead of a toast (which would linger over other pages).
+        if (options?.quiet !== true) fail("Couldn't save skill", error);
+        return null;
+      }
+    },
+    async deleteSkill(id) {
+      set((s) => ({ busy: { ...s.busy, [id]: true }, error: null }));
+      try {
+        await api.deleteSkill(id);
+        set((s) => ({
+          skills: s.skills.filter((sk) => sk.id !== id),
+          busy: { ...s.busy, [id]: false },
+        }));
+        return true;
+      } catch (error) {
+        set((s) => ({
+          busy: { ...s.busy, [id]: false },
+          error: toMeridianError(error).message,
+        }));
+        return fail("Couldn't delete skill", error);
+      }
     },
     applyConversations(conversations) {
       set({ conversations });

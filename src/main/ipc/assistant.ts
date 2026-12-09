@@ -5,7 +5,9 @@ import {
   aiProviderSaveSchema,
   assistantConversationIdSchema,
   assistantCreateConversationSchema,
+  assistantDeleteSkillSchema,
   assistantResolveToolSchema,
+  assistantSaveSkillSchema,
   assistantSendSchema,
   assistantStopSchema,
   assistantUpdateConversationSchema,
@@ -111,6 +113,25 @@ export function registerAssistantIpc(
     IPC.assistantResolveTool,
     assistantResolveToolSchema,
     ({ requestId, decision, note }) => assistant.resolveTool(requestId, decision, note),
+    { logger },
+  );
+
+  /* Assistant skills (T11a) */
+  registerHandler(IPC.assistantListSkills, voidSchema, () => assistant.listSkills(), {
+    logger,
+  });
+
+  registerHandler(
+    IPC.assistantSaveSkill,
+    assistantSaveSkillSchema,
+    ({ input, id }) => assistant.saveSkill(input, id),
+    { logger },
+  );
+
+  registerHandler(
+    IPC.assistantDeleteSkill,
+    assistantDeleteSkillSchema,
+    ({ id }) => assistant.deleteSkill(id),
     { logger },
   );
 }

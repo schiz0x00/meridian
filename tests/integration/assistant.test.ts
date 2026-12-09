@@ -1076,3 +1076,103 @@ it("persistence across a new service instance; API keys never appear in store or
   expect(JSON.stringify(events)).not.toContain(ANTHROPIC_KEY);
   expect(JSON.stringify(events)).not.toContain(OPENAI_KEY);
 }, 60_000);
+
+/* Assistant skills (T11a): save/list/delete, duplicate CONFLICT, and a send
+ * that expands the prompt and records the skill on the user entry. */
+describe("assistant skills (T11a)", () => {
+  it("save/list/update/delete with duplicate-name CONFLICT", async () => {
+    const skill = assistant.saveSkill({
+      name: "skills-disk",
+      description: "disk report",
+      prompt: "Report disks on {{servers}}. {{input}}",
+    });
+    expect(skill.id).toBeTruthy();
+    expect(
+      assistant.listSkills().find((s) => s.name === "skills-disk")?.prompt,
+    ).toContain("{{servers}}");
+
+    // Duplicate name (different record) conflicts.
+    expect(() =>
+      assistant.saveSkill({
+        name: "skills-disk",
+        description: "again",
+        prompt: "again",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "CONFLICT" }));
+
+    // Invalid name is a validation error.
+    expect(() =>
+      assistant.saveSkill({ name: "Bad_Name", description: "", prompt: "x" }),
+    ).toThrowError(expect.objectContaining({ code: "VALIDATION" }));
+
+    // Update in place keeps the id; deleting twice is NOT_FOUND.
+    const updated = assistant.saveSkill(
+      { name: "skills-disk", description: "updated", prompt: "new prompt" },
+      skill.id,
+    );
+    expect(updated.id).toBe(skill.id);
+    expect(updated.description).toBe("updated");
+    expect(assistant.deleteSkill(skill.id)).toEqual({
+      deleted: true,
+      name: "skills-disk",
+    });
+    expect(assistant.listSkills().some((s) => s.id === skill.id)).toBe(false);
+    expect(() => assistant.deleteSkill(skill.id)).toThrowError(
+      expect.objectContaining({ code: "NOT_FOUND" }),
+    );
+  }, 60_000);
+
+  it("send with a skill records expanded text and the skill name", async () => {
+    const skill = assistant.saveSkill({
+      name: "skills-report",
+      description: "report",
+      prompt: "Inspect disks on {{servers}}. Focus: {{input}}",
+    });
+    const conversationId = newConversation("anthropic");
+    steps = [textStep("anthropic", "skill answer")];
+    const reqMark = requests.length;
+    const { turn } = await sendAndWait(
+      conversationId,
+      "/skills-report the /var partition",
+    );
+    expect(turn.status).toBe("done");
+
+    const view = assistant.getConversation(conversationId);
+    const userEntry = view.transcript.find((t) => t.kind === "user");
+    expect(userEntry?.skillName).toBe("skills-report");
+    const scopedNames = env.store.data.servers
+      .filter((s) => view.serverIds.includes(s.id))
+      .map((s) => s.name);
+    expect(userEntry?.text).toContain("Focus: the /var partition");
+    for (const name of scopedNames) expect(userEntry?.text).toContain(name);
+
+    // The provider received the expanded prompt, not the slash command.
+    const sentBody = requests.slice(reqMark)[0]!.bodyText;
+    expect(sentBody).toContain("Focus: the /var partition");
+    expect(sentBody).not.toContain("/skills-report");
+
+    assistant.deleteSkill(skill.id);
+  }, 60_000);
+
+  it("a plan-mode skill withholds run_command for that turn only", async () => {
+    const skill = assistant.saveSkill({
+      name: "skills-plan",
+      description: "plan only",
+      prompt: "Inspect {{servers}} and propose changes. {{input}}",
+      planMode: true,
+    });
+    const conversationId = newConversation("anthropic", false);
+    steps = [textStep("anthropic", "plan answer")];
+    const reqMark = requests.length;
+    const { turn } = await sendAndWait(conversationId, "/skills-plan carefully");
+    expect(turn.status).toBe("done");
+    const tools = (requests[reqMark]!.json?.tools ?? []) as Array<{
+      name?: string;
+    }>;
+    expect(tools.map((t) => t.name)).not.toContain("run_command");
+    // The conversation's stored planMode is untouched by the skill turn.
+    expect(assistant.getConversation(conversationId).planMode).toBe(false);
+
+    assistant.deleteSkill(skill.id);
+  }, 60_000);
+});

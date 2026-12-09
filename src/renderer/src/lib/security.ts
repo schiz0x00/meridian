@@ -211,6 +211,8 @@ const AUDIT_LABELS: Record<string, string> = {
   "assistant.toolApproval": "Assistant tool decision",
   "assistant.saveProvider": "Assistant provider saved",
   "assistant.deleteProvider": "Assistant provider deleted",
+  "assistant.saveSkill": "Assistant skill saved",
+  "assistant.deleteSkill": "Assistant skill deleted",
   "lock.setPasscode": "Passcode set",
   "lock.removePasscode": "Passcode removed",
   "lock.unlockFailed": "Unlock failed",
@@ -451,6 +453,7 @@ const BACKUP_COUNT_LABELS: Record<keyof BackupCounts, string> = {
   knownHosts: "Known hosts",
   secrets: "Stored secrets",
   bookmarks: "Bookmarks",
+  assistantSkills: "Assistant skills",
 };
 
 const BACKUP_COUNT_NOUNS: Record<
@@ -469,6 +472,7 @@ const BACKUP_COUNT_NOUNS: Record<
   knownHosts: { singular: "known host", plural: "known hosts" },
   secrets: { singular: "stored secret", plural: "stored secrets" },
   bookmarks: { singular: "bookmark", plural: "bookmarks" },
+  assistantSkills: { singular: "assistant skill", plural: "assistant skills" },
 };
 
 /** Ordered rows describing what a backup contains (zero counts included). */

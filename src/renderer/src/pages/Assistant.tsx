@@ -15,7 +15,12 @@ import {
   Trash2,
 } from "lucide-react";
 import Markdown from "react-markdown";
-import type { AssistantToolCall, AssistantTranscriptEntry } from "@shared/types";
+import { expandSkillPrompt, parseSkillCommand } from "@shared/skills";
+import type {
+  AssistantSkill,
+  AssistantToolCall,
+  AssistantTranscriptEntry,
+} from "@shared/types";
 import { api } from "../api/client";
 import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -387,6 +392,7 @@ function ThinkingBlock({ text }: { text: string }) {
 
 export function Assistant() {
   const providers = useAssistantStore((s) => s.providers);
+  const skills = useAssistantStore((s) => s.skills);
   const conversations = useAssistantStore((s) => s.conversations);
   const openId = useAssistantStore((s) => s.openId);
   const view = useAssistantStore((s) => s.view);
@@ -406,6 +412,7 @@ export function Assistant() {
   const servers = useAppStore((s) => s.snapshot?.servers ?? []);
   const settings = useAppStore((s) => s.snapshot?.settings);
   const requestConfirm = useUiStore((s) => s.requestConfirm);
+  const navigateTo = useUiStore((s) => s.navigate);
   const pendingAssistantServerId = useUiStore((s) => s.pendingAssistantServerId);
   const pendingNewAssistant = useUiStore((s) => s.pendingNewAssistant);
   const clearPendingAssistant = useUiStore((s) => s.clearPendingAssistant);
@@ -422,6 +429,11 @@ export function Assistant() {
   const [pendingSendText, setPendingSendText] = useState<string | null>(null);
   const [stickBottom, setStickBottom] = useState(true);
   const [listOpen, setListOpen] = useState(false);
+  /* Skills (T11a) composer state. */
+  const [skillDismissed, setSkillDismissed] = useState(false);
+  const [activeSkillIndex, setActiveSkillIndex] = useState(0);
+  const [skillPreviewOpen, setSkillPreviewOpen] = useState(false);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const handledPendingRef = useRef(false);
@@ -517,18 +529,82 @@ export function Assistant() {
   const doSend = async (text: string): Promise<void> => {
     if (!openId) return;
     setComposer("");
+    setSkillDismissed(false);
+    setSkillPreviewOpen(false);
     await send(openId, text);
   };
 
-  const handleSend = (): void => {
+  /* Skills (T11a): suggestion list while the composer is a leading `/word`
+   * with no space yet, plus the expanded preview for a known skill. */
+  const skillQueryMatch = /^\/([a-z0-9-]*)$/i.exec(composer);
+  const skillQuery = skillQueryMatch ? skillQueryMatch[1]!.toLowerCase() : null;
+  const filteredSkills: AssistantSkill[] =
+    skillQuery === null
+      ? []
+      : skills.filter(
+          (s) => s.name.startsWith(skillQuery) || s.name.includes(skillQuery),
+        );
+  const suggestionOpen = skillQuery !== null && !skillDismissed;
+  const clampedActive =
+    filteredSkills.length === 0
+      ? 0
+      : Math.min(activeSkillIndex, filteredSkills.length - 1);
+  const acceptSkill = (skill: AssistantSkill): void => {
+    setComposer(`/${skill.name} `);
+    setSkillDismissed(true);
+    setSkillPreviewOpen(false);
+    composerRef.current?.focus();
+  };
+  const parsedComposerSkill = parseSkillCommand(composer);
+  const composerSkill =
+    parsedComposerSkill !== null
+      ? skills.find((s) => s.name === parsedComposerSkill.name)
+      : undefined;
+  const scopedServerNames = view
+    ? servers.filter((s) => view.serverIds.includes(s.id)).map((s) => s.name)
+    : [];
+  const composerSkillPreview =
+    composerSkill !== undefined && parsedComposerSkill !== null
+      ? expandSkillPrompt(
+          composerSkill.prompt,
+          scopedServerNames,
+          parsedComposerSkill.input,
+        )
+      : null;
+  const activeSkillId =
+    suggestionOpen && filteredSkills[clampedActive]
+      ? filteredSkills[clampedActive]!.id
+      : null;
+  // Keep the active suggestion visible when arrow-keying through a list
+  // longer than the visible area ("nearest" is a no-op when already shown,
+  // and instant rather than smooth, so reduced-motion is unaffected).
+  useEffect(() => {
+    if (!activeSkillId) return;
+    document
+      .getElementById(`skill-option-${activeSkillId}`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [activeSkillId]);
+
+  const handleSend = async (): Promise<void> => {
     const text = composer.trim();
     if (!text || !openId || !view) return;
+    // Unknown `/word`: ask before sending as plain text.
+    const parsed = parseSkillCommand(text);
+    if (parsed !== null && !skills.some((s) => s.name === parsed.name)) {
+      const ok = await requestConfirm({
+        title: `No skill named /${parsed.name}`,
+        message: `No skill named /${parsed.name} — send as plain text?`,
+        confirmLabel: "Send as plain text",
+        cancelLabel: "Cancel",
+      });
+      if (!ok) return;
+    }
     if (!privacySeen(view.providerId)) {
       setPendingSendText(text);
       setPrivacyOpen(true);
       return;
     }
-    void doSend(text);
+    await doSend(text);
   };
 
   const confirmPrivacy = (): void => {
@@ -831,6 +907,7 @@ export function Assistant() {
                           id="assistant-title-input"
                           name="title"
                           defaultValue={view.title}
+                          placeholder="New conversation"
                           key={`${view.id}-${view.title}`}
                           className="assistant-title-input"
                           data-testid="conversation-title"
@@ -990,97 +1067,61 @@ export function Assistant() {
                     </div>
                   )}
 
-                  <div
-                    className="assistant-chat__thread"
-                    ref={scrollRef}
-                    onScroll={onScroll}
-                    data-testid="chat-thread"
-                    aria-live="polite"
-                  >
-                    {blocks.length === 0 && !live?.text && (
-                      <EmptyState
-                        icon={<Sparkles size={28} />}
-                        title="No messages yet"
-                        body="Ask the assistant a question. It can only touch servers in scope, and commands always need your approval."
-                      />
-                    )}
-                    {blocks.map((block) => {
-                      if (block.type === "user") {
-                        return (
-                          <div
-                            key={block.entry.id}
-                            className="msg msg--user"
-                            data-testid="msg-user"
-                          >
-                            <div className="msg__body">{block.entry.text}</div>
-                          </div>
-                        );
-                      }
-                      if (block.type === "error") {
-                        return (
-                          <div
-                            key={block.entry.id}
-                            className="msg msg--error"
-                            role="alert"
-                            data-testid="msg-error"
-                          >
-                            {block.entry.text ?? block.entry.error}
-                          </div>
-                        );
-                      }
-                      if (block.type === "tool") {
-                        const tool = enrichTool(toolViewFromEntry(block.entry), live);
-                        return (
-                          <div key={block.entry.id} className="msg msg--assistant">
-                            <ToolCard
-                              tool={tool}
-                              denyNote={denyNotes[tool.requestId ?? ""] ?? ""}
-                              onDenyNoteChange={(v) =>
-                                setDenyNotes((n) => ({
-                                  ...n,
-                                  [tool.requestId ?? ""]: v,
-                                }))
-                              }
-                              onApprove={() =>
-                                tool.requestId &&
-                                void resolveTool(tool.requestId, "approve")
-                              }
-                              onDeny={() =>
-                                tool.requestId &&
-                                void resolveTool(
-                                  tool.requestId,
-                                  "deny",
-                                  denyNotes[tool.requestId] || undefined,
-                                )
-                              }
-                              busy={Boolean(
-                                tool.requestId && assistantBusy[tool.requestId],
-                              )}
-                            />
-                          </div>
-                        );
-                      }
-                      return (
-                        <div
-                          key={block.entry.id}
-                          className="msg msg--assistant"
-                          data-testid="msg-assistant"
-                        >
-                          {block.entry.thinking && (
-                            <ThinkingBlock text={block.entry.thinking} />
-                          )}
-                          {block.entry.text && <MarkdownBody text={block.entry.text} />}
-                          {block.entry.stopped && (
-                            <p className="msg__stopped muted">(stopped)</p>
-                          )}
-                          {block.entry.truncated && (
-                            <p className="msg__stopped muted">(truncated)</p>
-                          )}
-                          {block.tools.map((t) => {
-                            const tool = enrichTool(toolViewFromEntry(t), live);
-                            return (
+                  <div className="assistant-thread-wrap">
+                    <div
+                      className="assistant-chat__thread"
+                      ref={scrollRef}
+                      onScroll={onScroll}
+                      data-testid="chat-thread"
+                      aria-live="polite"
+                    >
+                      {blocks.length === 0 && !live?.text && (
+                        <EmptyState
+                          icon={<Sparkles size={28} />}
+                          title="No messages yet"
+                          body="Ask the assistant a question. It can only touch servers in scope, and commands always need your approval."
+                        />
+                      )}
+                      {blocks.map((block) => {
+                        if (block.type === "user") {
+                          return (
+                            <div
+                              key={block.entry.id}
+                              className="msg msg--user"
+                              data-testid="msg-user"
+                            >
+                              <div className="msg__body">
+                                {block.entry.skillName && (
+                                  <span
+                                    className="skill-chip mono"
+                                    data-testid="skill-chip"
+                                    title={`Sent via skill /${block.entry.skillName}`}
+                                  >
+                                    /{block.entry.skillName}
+                                  </span>
+                                )}
+                                {block.entry.text}
+                              </div>
+                            </div>
+                          );
+                        }
+                        if (block.type === "error") {
+                          return (
+                            <div
+                              key={block.entry.id}
+                              className="msg msg--error"
+                              role="alert"
+                              data-testid="msg-error"
+                            >
+                              {block.entry.text ?? block.entry.error}
+                            </div>
+                          );
+                        }
+                        if (block.type === "tool") {
+                          const tool = enrichTool(toolViewFromEntry(block.entry), live);
+                          return (
+                            <div key={block.entry.id} className="msg msg--assistant">
                               <ToolCard
-                                key={t.id}
                                 tool={tool}
                                 denyNote={denyNotes[tool.requestId ?? ""] ?? ""}
                                 onDenyNoteChange={(v) =>
@@ -1105,64 +1146,115 @@ export function Assistant() {
                                   tool.requestId && assistantBusy[tool.requestId],
                                 )}
                               />
-                            );
-                          })}
-                        </div>
-                      );
-                    })}
+                            </div>
+                          );
+                        }
+                        return (
+                          <div
+                            key={block.entry.id}
+                            className="msg msg--assistant"
+                            data-testid="msg-assistant"
+                          >
+                            {block.entry.thinking && (
+                              <ThinkingBlock text={block.entry.thinking} />
+                            )}
+                            {block.entry.text && (
+                              <MarkdownBody text={block.entry.text} />
+                            )}
+                            {block.entry.stopped && (
+                              <p className="msg__stopped muted">(stopped)</p>
+                            )}
+                            {block.entry.truncated && (
+                              <p className="msg__stopped muted">(truncated)</p>
+                            )}
+                            {block.tools.map((t) => {
+                              const tool = enrichTool(toolViewFromEntry(t), live);
+                              return (
+                                <ToolCard
+                                  key={t.id}
+                                  tool={tool}
+                                  denyNote={denyNotes[tool.requestId ?? ""] ?? ""}
+                                  onDenyNoteChange={(v) =>
+                                    setDenyNotes((n) => ({
+                                      ...n,
+                                      [tool.requestId ?? ""]: v,
+                                    }))
+                                  }
+                                  onApprove={() =>
+                                    tool.requestId &&
+                                    void resolveTool(tool.requestId, "approve")
+                                  }
+                                  onDeny={() =>
+                                    tool.requestId &&
+                                    void resolveTool(
+                                      tool.requestId,
+                                      "deny",
+                                      denyNotes[tool.requestId] || undefined,
+                                    )
+                                  }
+                                  busy={Boolean(
+                                    tool.requestId && assistantBusy[tool.requestId],
+                                  )}
+                                />
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
 
-                    {!live?.committed &&
-                      (live?.text ||
-                        live?.thinking ||
-                        liveToolsNotInTranscript.length > 0) && (
-                        <div className="msg msg--assistant" data-testid="msg-live">
-                          {live?.thinking && <ThinkingBlock text={live.thinking} />}
-                          {live?.text && <MarkdownBody text={live.text} />}
-                          {liveToolsNotInTranscript.map((call) => (
-                            <ToolCard
-                              key={call.requestId}
-                              tool={toolViewFromCall(call)}
-                              denyNote={denyNotes[call.requestId] ?? ""}
-                              onDenyNoteChange={(v) =>
-                                setDenyNotes((n) => ({ ...n, [call.requestId]: v }))
-                              }
-                              onApprove={() =>
-                                void resolveTool(call.requestId, "approve")
-                              }
-                              onDeny={() =>
-                                void resolveTool(
-                                  call.requestId,
-                                  "deny",
-                                  denyNotes[call.requestId] || undefined,
-                                )
-                              }
-                              busy={Boolean(assistantBusy[call.requestId])}
-                            />
-                          ))}
-                          {isRunning && !live?.text && (
-                            <p className="muted" data-testid="turn-running">
-                              Assistant is thinking…
-                            </p>
-                          )}
-                        </div>
-                      )}
+                      {!live?.committed &&
+                        (live?.text ||
+                          live?.thinking ||
+                          liveToolsNotInTranscript.length > 0) && (
+                          <div className="msg msg--assistant" data-testid="msg-live">
+                            {live?.thinking && <ThinkingBlock text={live.thinking} />}
+                            {live?.text && <MarkdownBody text={live.text} />}
+                            {liveToolsNotInTranscript.map((call) => (
+                              <ToolCard
+                                key={call.requestId}
+                                tool={toolViewFromCall(call)}
+                                denyNote={denyNotes[call.requestId] ?? ""}
+                                onDenyNoteChange={(v) =>
+                                  setDenyNotes((n) => ({ ...n, [call.requestId]: v }))
+                                }
+                                onApprove={() =>
+                                  void resolveTool(call.requestId, "approve")
+                                }
+                                onDeny={() =>
+                                  void resolveTool(
+                                    call.requestId,
+                                    "deny",
+                                    denyNotes[call.requestId] || undefined,
+                                  )
+                                }
+                                busy={Boolean(assistantBusy[call.requestId])}
+                              />
+                            ))}
+                            {isRunning && !live?.text && (
+                              <p className="muted" data-testid="turn-running">
+                                Assistant is thinking…
+                              </p>
+                            )}
+                          </div>
+                        )}
+                    </div>
+
+                    {!stickBottom && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="assistant-jump"
+                        leftIcon={<ArrowDown size={14} />}
+                        onClick={() => {
+                          setStickBottom(true);
+                          scrollToBottom();
+                        }}
+                        data-testid="jump-to-latest"
+                      >
+                        Jump to latest
+                      </Button>
+                    )}
                   </div>
-
-                  {!stickBottom && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="assistant-jump"
-                      leftIcon={<ArrowDown size={14} />}
-                      onClick={() => {
-                        setStickBottom(true);
-                        scrollToBottom();
-                      }}
-                      data-testid="jump-to-latest"
-                    >
-                      Jump to latest
-                    </Button>
-                  )}
 
                   {live?.status === "error" && (
                     <div
@@ -1210,42 +1302,176 @@ export function Assistant() {
                     </div>
                   )}
 
-                  <div className="assistant-composer">
-                    <Textarea
-                      aria-label="Message"
-                      placeholder="Message the assistant… (Enter to send, Shift+Enter for a new line)"
-                      value={composer}
-                      disabled={isRunning || view.readOnly}
-                      onChange={(e) => setComposer(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          handleSend();
-                        }
-                      }}
-                      rows={2}
-                      data-testid="composer-input"
-                    />
-                    {isRunning ? (
-                      <Button
-                        variant="danger"
-                        leftIcon={<Square size={14} />}
-                        onClick={() => void stop(view.id)}
-                        data-testid="stop-button"
+                  <div className="assistant-composer-wrap">
+                    {suggestionOpen && (
+                      <div
+                        className="skill-suggestions"
+                        role="listbox"
+                        id="skill-suggestions"
+                        aria-label="Skills"
+                        data-testid="skill-suggestions"
                       >
-                        Stop
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        leftIcon={<Send size={15} />}
-                        disabled={!composer.trim() || view.readOnly}
-                        onClick={handleSend}
-                        data-testid="send-button"
-                      >
-                        Send
-                      </Button>
+                        {filteredSkills.map((skill, i) => (
+                          <button
+                            key={skill.id}
+                            type="button"
+                            role="option"
+                            id={`skill-option-${skill.id}`}
+                            aria-selected={i === clampedActive}
+                            className={`skill-suggestion ${i === clampedActive ? "skill-suggestion--active" : ""}`}
+                            data-testid={`skill-suggestion-${skill.name}`}
+                            onMouseEnter={() => setActiveSkillIndex(i)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              acceptSkill(skill);
+                            }}
+                          >
+                            <span className="skill-suggestion__name mono">
+                              /{skill.name}
+                            </span>
+                            {skill.description && (
+                              <span className="skill-suggestion__desc">
+                                {skill.description}
+                              </span>
+                            )}
+                            {skill.planMode && <Badge tone="blue">Plan mode</Badge>}
+                          </button>
+                        ))}
+                        {filteredSkills.length === 0 && (
+                          <p className="skill-suggestions__empty muted">
+                            No skills match.
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          className="skill-suggestion skill-suggestion--manage"
+                          data-testid="skill-manage"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            navigateTo({ name: "settings", section: "assistant" });
+                          }}
+                        >
+                          Manage skills…
+                        </button>
+                      </div>
                     )}
+                    {composerSkillPreview !== null && (
+                      <div className="skill-preview" data-testid="skill-preview">
+                        <span className="skill-preview__label muted">
+                          Will send via /{composerSkill!.name}:
+                        </span>
+                        {skillPreviewOpen ? (
+                          <pre
+                            className="skill-preview__full mono"
+                            data-testid="skill-preview-full"
+                          >
+                            {composerSkillPreview}
+                          </pre>
+                        ) : (
+                          <span className="skill-preview__line">
+                            {composerSkillPreview.split("\n")[0]}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="skill-preview__toggle"
+                          aria-expanded={skillPreviewOpen}
+                          onClick={() => setSkillPreviewOpen((o) => !o)}
+                          data-testid="skill-preview-toggle"
+                        >
+                          {skillPreviewOpen ? "Hide full prompt" : "View full prompt"}
+                        </button>
+                      </div>
+                    )}
+                    <div className="assistant-composer">
+                      <Textarea
+                        ref={composerRef}
+                        aria-label="Message"
+                        placeholder="Message the assistant… (Enter to send, Shift+Enter for a new line)"
+                        value={composer}
+                        disabled={isRunning || view.readOnly}
+                        role="combobox"
+                        aria-expanded={suggestionOpen}
+                        aria-controls="skill-suggestions"
+                        aria-activedescendant={
+                          suggestionOpen && filteredSkills[clampedActive]
+                            ? `skill-option-${filteredSkills[clampedActive]!.id}`
+                            : undefined
+                        }
+                        autoComplete="off"
+                        onChange={(e) => {
+                          setComposer(e.target.value);
+                          setSkillDismissed(false);
+                          setActiveSkillIndex(0);
+                        }}
+                        onKeyDown={(e) => {
+                          if (suggestionOpen) {
+                            if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              if (filteredSkills.length > 0)
+                                setActiveSkillIndex(
+                                  (i) => (i + 1) % filteredSkills.length,
+                                );
+                              return;
+                            }
+                            if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              if (filteredSkills.length > 0)
+                                setActiveSkillIndex(
+                                  (i) =>
+                                    (i - 1 + filteredSkills.length) %
+                                    filteredSkills.length,
+                                );
+                              return;
+                            }
+                            if (
+                              (e.key === "Enter" || e.key === "Tab") &&
+                              filteredSkills[clampedActive]
+                            ) {
+                              e.preventDefault();
+                              acceptSkill(filteredSkills[clampedActive]!);
+                              return;
+                            }
+                            if (e.key === "Escape") {
+                              e.preventDefault();
+                              setSkillDismissed(true);
+                              return;
+                            }
+                          }
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSend();
+                          }
+                        }}
+                        rows={2}
+                        data-testid="composer-input"
+                      />
+                      {composerSkill?.planMode && (
+                        <span className="skill-plan-note" data-testid="skill-plan-mode">
+                          <Badge tone="blue">Plan mode</Badge> for this turn
+                        </span>
+                      )}
+                      {isRunning ? (
+                        <Button
+                          variant="danger"
+                          leftIcon={<Square size={14} />}
+                          onClick={() => void stop(view.id)}
+                          data-testid="stop-button"
+                        >
+                          Stop
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          leftIcon={<Send size={15} />}
+                          disabled={!composer.trim() || view.readOnly}
+                          onClick={() => void handleSend()}
+                          data-testid="send-button"
+                        >
+                          Send
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </>
               ) : (

@@ -70,6 +70,7 @@ export function createDefaultState(): PersistedState {
     assistant: {
       providers: [],
       conversations: [],
+      skills: [],
     },
     window: { ...DEFAULT_WINDOW_STATE },
   };

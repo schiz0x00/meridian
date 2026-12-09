@@ -977,3 +977,209 @@ test("assistant openai journey (core path)", async () => {
     rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test("assistant skills journey (T11a)", async () => {
+  test.setTimeout(600_000);
+  expect(existsSync(findFixtureKey())).toBe(true);
+  const userData = mkdtempSync(join(tmpdir(), "meridian-assistant-skills-"));
+  const workDir = mkdtempSync(join(tmpdir(), "meridian-assistant-skills-work-"));
+  const fake = await startFake(workDir);
+  let app: ElectronApplication | null = null;
+  try {
+    const launched = await launch(userData);
+    app = launched.app;
+    const page = launched.page;
+
+    const serverId = await addFixtureServer(page);
+    fake.fixtureServerId = serverId;
+
+    await addProviderViaUI(
+      page,
+      fake.url,
+      "provider-preset-custom-anthropic",
+      "claude-opus-5-5",
+    );
+    await page.getByRole("button", { name: "Close", exact: true }).first().click();
+    await expect(page.getByTestId("provider-manager")).toHaveCount(0, {
+      timeout: 10_000,
+    });
+
+    // Settings → Assistant → Skills: add the starter skills, then a custom
+    // plan-mode skill through the form.
+    await gotoHash(page, "#/settings/assistant");
+    await expect(page.getByTestId("skills-card")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("add-starter-skills").click();
+    await expect(page.getByTestId("skill-item-disk-report")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("skill-item-security-updates")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    await page.getByTestId("add-skill-button").click();
+    await page.getByTestId("skill-name-input").fill("plan-check");
+    await page.getByTestId("skill-description-input").fill("plan only check");
+    await page
+      .getByTestId("skill-prompt-input")
+      .fill(
+        "Inspect the servers in scope: {{servers}}. Propose changes but do not run anything. {{input}}",
+      );
+    await expect(page.getByTestId("skill-form-preview")).toContainText(SERVER_NAME);
+    await page.getByTestId("skill-plan-mode").check();
+    await page.getByTestId("skill-save").click();
+    await expect(page.getByTestId("skill-item-plan-check")).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // Duplicate name: inline form error only; editing the name clears it.
+    await page.getByTestId("add-skill-button").click();
+    await page.getByTestId("skill-name-input").fill("disk-report");
+    await page.getByTestId("skill-prompt-input").fill("duplicate");
+    await page.getByTestId("skill-save").click();
+    await expect(page.getByTestId("skill-form-error")).toContainText("already exists", {
+      timeout: 10_000,
+    });
+    await page.getByTestId("skill-name-input").fill("disk-report-2");
+    await expect(page.getByTestId("skill-form-error")).toHaveCount(0);
+    await page.getByTestId("skill-cancel").click();
+    await expect(page.getByTestId("skill-form")).toHaveCount(0);
+
+    // Assistant composer: /dis filters, keyboard accepts disk-report.
+    await gotoHash(page, "#/assistant");
+    await newConversation(page);
+    await setScopeToFixture(page);
+
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("/dis");
+    await expect(page.getByTestId("skill-suggestion-disk-report")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(composer).toHaveValue("/disk-report ");
+    await expect(page.getByTestId("skill-preview")).toContainText(
+      "Give a disk usage report",
+    );
+    await expect(page.getByTestId("skill-preview")).toContainText(SERVER_NAME);
+
+    await page.getByTestId("send-button").click();
+    const privacyConfirm = page.getByTestId("privacy-confirm");
+    if (await privacyConfirm.isVisible().catch(() => false)) {
+      await privacyConfirm.click();
+    }
+    await waitTurnDone(page);
+    await expect(page.getByTestId("skill-chip").first()).toContainText("/disk-report");
+    await expect
+      .poll(
+        () =>
+          fake.requests.some((r) =>
+            JSON.stringify(r.json ?? {}).includes(
+              "Give a disk usage report for the servers in scope: " + SERVER_NAME,
+            ),
+          ),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+
+    // Unknown /word asks before sending as plain text.
+    await composer.fill("/nope");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Send as plain text" })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator("body")).toContainText(
+      "No skill named /nope — send as plain text?",
+    );
+    await page.getByRole("button", { name: "Send as plain text" }).click();
+    await waitTurnDone(page);
+    await expect
+      .poll(
+        () => fake.requests.some((r) => JSON.stringify(r.json ?? {}).includes("/nope")),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+
+    // Plan-mode skill: note next to Send, and no run_command tool offered.
+    await composer.fill("/plan-check");
+    await expect(page.getByTestId("skill-suggestion-plan-check")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.keyboard.press("Enter");
+    await expect(composer).toHaveValue("/plan-check ");
+    await expect(page.getByTestId("skill-plan-mode")).toBeVisible({
+      timeout: 10_000,
+    });
+    const reqMark = fake.requests.length;
+    await page.getByTestId("send-button").click();
+    await waitTurnDone(page);
+    const planReq = fake.requests[reqMark]!;
+    const tools = (planReq.json?.tools ?? []) as Array<Record<string, unknown>>;
+    const names = tools.map((t) => String(t.name ?? ""));
+    expect(names).not.toContain("run_command");
+    expect(JSON.stringify(planReq.json ?? {})).toContain(SERVER_NAME);
+
+    // Jump-to-latest must stay inside the transcript area, clear of the
+    // skill preview row and the composer, at 1000x700 with a scrolled
+    // transcript and a preview showing.
+    await page.setViewportSize({ width: 1000, height: 700 });
+    for (let i = 1; i <= 3; i++) {
+      await composer.fill(`filler message ${i}`);
+      await page.getByTestId("send-button").click();
+      await waitTurnDone(page);
+    }
+    await composer.fill("/disk-report ");
+    await expect(page.getByTestId("skill-preview")).toBeVisible({ timeout: 10_000 });
+    const thread = page.getByTestId("chat-thread");
+    await thread.hover();
+    await page.mouse.wheel(0, -5000);
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="chat-thread"]');
+      if (el) {
+        el.scrollTop = 0;
+        el.dispatchEvent(new Event("scroll"));
+      }
+    });
+    await expect(page.getByTestId("jump-to-latest")).toBeVisible({ timeout: 10_000 });
+    const boxes = await page.evaluate(() => {
+      const rect = (sel: string) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+      };
+      const intersects = (
+        a: { top: number; bottom: number; left: number; right: number } | null,
+        b: { top: number; bottom: number; left: number; right: number } | null,
+      ) =>
+        !!a &&
+        !!b &&
+        a.left < b.right &&
+        a.right > b.left &&
+        a.top < b.bottom &&
+        a.bottom > b.top;
+      const jump = rect('[data-testid="jump-to-latest"]');
+      const preview = rect('[data-testid="skill-preview"]');
+      const composerEl = rect('[data-testid="composer-input"]');
+      const threadEl = rect('[data-testid="chat-thread"]');
+      return {
+        jump,
+        preview,
+        composerEl,
+        threadEl,
+        hitsPreview: intersects(jump, preview),
+        hitsComposer: intersects(jump, composerEl),
+      };
+    });
+    expect(boxes.jump).not.toBeNull();
+    expect(boxes.hitsPreview).toBe(false);
+    expect(boxes.hitsComposer).toBe(false);
+    // Fully inside the transcript area.
+    expect(boxes.jump!.bottom).toBeLessThanOrEqual(boxes.threadEl!.bottom + 1);
+    expect(boxes.jump!.top).toBeGreaterThanOrEqual(boxes.threadEl!.top - 1);
+  } finally {
+    await app?.close().catch(() => undefined);
+    await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+    rmSync(userData, { recursive: true, force: true });
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});

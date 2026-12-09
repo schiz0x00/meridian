@@ -264,7 +264,10 @@ describe("audit store", () => {
 describe("backup review model", () => {
   it("rows include every collection with its label and value", () => {
     const rows = backupCountsRows(counts);
-    expect(rows).toHaveLength(12);
+    expect(rows).toHaveLength(13);
+    expect(rows.find((r) => r.key === "assistantSkills")?.label).toBe(
+      "Assistant skills",
+    );
     expect(rows.find((r) => r.key === "servers")).toEqual({
       key: "servers",
       label: "Servers",

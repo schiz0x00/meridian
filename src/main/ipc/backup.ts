@@ -149,6 +149,10 @@ export function resolveEncryptedBackupService(ctx: IpcContext): EncryptedBackupS
         type: "settings:changed",
         settings: ctx.store.data.settings,
       });
+      broadcast({
+        type: "assistant:skills",
+        skills: ctx.store.data.assistant.skills ?? [],
+      });
       if (ctx.tunnelService) {
         broadcast({ type: "tunnels:changed", tunnels: ctx.tunnelService.list() });
         await ctx.tunnelService.startAutoStart().catch(() => undefined);

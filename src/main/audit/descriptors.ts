@@ -429,6 +429,20 @@ export const AUDIT_DESCRIPTORS: AuditDescriptor[] = [
     action: "assistant.deleteProvider",
     target: (p) => short(str(rec(p).id)),
   }),
+  /* Assistant skills (T11a): name only, never the prompt. */
+  d({
+    channel: IPC.assistantSaveSkill,
+    action: "assistant.saveSkill",
+    target: (p) => short(str(inputRec(p).name)),
+    detail: (p) => (inputRec(p).planMode === true ? "plan mode" : undefined),
+  }),
+  d({
+    channel: IPC.assistantDeleteSkill,
+    action: "assistant.deleteSkill",
+    /* Prefer the deleted skill's name from the handler result (the record
+       no longer exists by the time the audit runs); fall back to the id. */
+    target: (p, ctx) => short(str(rec(ctx.result).name) ?? str(rec(p).id)),
+  }),
   /* App lock: set/remove always; unlock only failures (incl. lockout). */
   d({
     channel: IPC.lockSetPasscode,

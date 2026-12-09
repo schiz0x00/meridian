@@ -36,6 +36,7 @@ import { PasscodeSettings } from "../components/security/PasscodeSettings";
 import { QuickKeyEditor } from "../components/terminal/QuickKeyEditor";
 import { BackupSettings } from "../components/security/BackupSettings";
 import { ProviderManager } from "../components/assistant/ProviderManager";
+import { SkillsCard } from "../components/assistant/SkillsCard";
 import { ProxyProfiles } from "../components/settings/ProxyProfiles";
 import { useAssistantStore } from "../state/assistant";
 import { Sparkles } from "lucide-react";
@@ -746,60 +747,63 @@ function AssistantSection() {
   const defaultProviderId = settings.assistant.defaultProviderId ?? "";
 
   return (
-    <Card>
-      <SectionHeader eyebrow="Assistant" title="AI providers" />
-      <div className="settings-form">
-        <p className="muted small" data-testid="assistant-privacy-note">
-          When you send a message, the provider you selected receives your messages in
-          this conversation, tool results you approve (such as command output and file
-          contents), and the names of the servers in scope. Nothing is sent to the
-          provider until you send a message, and commands and file reads always need
-          your approval before they run.
-        </p>
-        <Field
-          label="Default provider"
-          help="Used when a new conversation does not choose one. You can also set it from each provider in the manager."
-        >
-          {(p) => (
-            <span data-testid="assistant-default-provider">
-              <Select
-                {...p}
-                label="Default provider"
-                hideLabel
-                value={defaultProviderId}
-                onChange={(v) =>
-                  void push({
-                    assistant: { defaultProviderId: v === "" ? null : v },
-                  })
-                }
-                options={[
-                  { value: "", label: "None (choose per conversation)" },
-                  ...providers.map((provider) => ({
-                    value: provider.id,
-                    label: provider.name,
-                    description: provider.enabled ? provider.model : "disabled",
-                  })),
-                ]}
-              />
-            </span>
-          )}
-        </Field>
-        <div>
-          <Button
-            variant="secondary"
-            leftIcon={<Sparkles size={15} />}
-            onClick={() => setProvidersOpen(true)}
-            data-testid="settings-providers-button"
+    <>
+      <Card>
+        <SectionHeader eyebrow="Assistant" title="AI providers" />
+        <div className="settings-form">
+          <p className="muted small" data-testid="assistant-privacy-note">
+            When you send a message, the provider you selected receives your messages in
+            this conversation, tool results you approve (such as command output and file
+            contents), and the names of the servers in scope. Nothing is sent to the
+            provider until you send a message, and commands and file reads always need
+            your approval before they run.
+          </p>
+          <Field
+            label="Default provider"
+            help="Used when a new conversation does not choose one. You can also set it from each provider in the manager."
           >
-            Manage AI providers
-          </Button>
-          <ProviderManager
-            open={providersOpen}
-            onClose={() => setProvidersOpen(false)}
-          />
+            {(p) => (
+              <span data-testid="assistant-default-provider">
+                <Select
+                  {...p}
+                  label="Default provider"
+                  hideLabel
+                  value={defaultProviderId}
+                  onChange={(v) =>
+                    void push({
+                      assistant: { defaultProviderId: v === "" ? null : v },
+                    })
+                  }
+                  options={[
+                    { value: "", label: "None (choose per conversation)" },
+                    ...providers.map((provider) => ({
+                      value: provider.id,
+                      label: provider.name,
+                      description: provider.enabled ? provider.model : "disabled",
+                    })),
+                  ]}
+                />
+              </span>
+            )}
+          </Field>
+          <div>
+            <Button
+              variant="secondary"
+              leftIcon={<Sparkles size={15} />}
+              onClick={() => setProvidersOpen(true)}
+              data-testid="settings-providers-button"
+            >
+              Manage AI providers
+            </Button>
+            <ProviderManager
+              open={providersOpen}
+              onClose={() => setProvidersOpen(false)}
+            />
+          </div>
         </div>
-      </div>
-    </Card>
+      </Card>
+      <SkillsCard />
+    </>
   );
 }
 

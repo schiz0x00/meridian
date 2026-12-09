@@ -50,6 +50,7 @@ import type {
   AiProviderTestResult,
   AssistantConversationSummary,
   AssistantConversationView,
+  AssistantSkill,
 } from "@shared/types";
 import type {
   AuditListInput,
@@ -82,6 +83,7 @@ import type {
   WolWakeInputPayload,
   AiProviderInput,
   AssistantCreateConversationInput,
+  AssistantSkillInput,
   AssistantUpdateConversationInput,
   ProxyProfileInput,
   ProxyTestInput,
@@ -799,6 +801,16 @@ export const api = {
     note?: string,
   ): Promise<void> {
     return call(() => bridge().assistant.resolveTool(requestId, decision, note));
+  },
+  /* assistant skills (T11a) */
+  listSkills(): Promise<AssistantSkill[]> {
+    return call(() => bridge().assistant.listSkills());
+  },
+  saveSkill(input: AssistantSkillInput, id?: string): Promise<AssistantSkill> {
+    return call(() => bridge().assistant.saveSkill(input, id));
+  },
+  deleteSkill(id: string): Promise<{ deleted: true; name: string }> {
+    return call(() => bridge().assistant.deleteSkill(id));
   },
 
   /* proxy profiles (T10e) */

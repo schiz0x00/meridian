@@ -551,6 +551,20 @@ export interface AiMessage {
   role: AiRole;
   content: string;
   createdAt: IsoTimestamp;
+  /* Assistant skills (T11a, additive optional): skill name when the user
+   * message was produced by invoking `/name`. */
+  skillName?: string;
+}
+
+/** A reusable assistant prompt invoked as `/name` (T11a). */
+export interface AssistantSkill {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  planMode?: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
 }
 
 /* Assistant (T8a, additive transcript / view types) ------------------------ */
@@ -571,6 +585,9 @@ export interface AssistantUsage {
 export interface AssistantTranscriptEntry {
   id: string;
   kind: "user" | "assistant" | "tool" | "error";
+  /* Assistant skills (T11a, additive optional): skill name for user entries
+   * produced by invoking `/name`. */
+  skillName?: string;
   text?: string;
   thinking?: string;
   /** Assistant entries partially streamed when the turn was stopped. */
@@ -1042,6 +1059,9 @@ export interface WindowState {
 export interface AssistantState {
   providers: AiProvider[];
   conversations: AiConversation[];
+  /* Assistant skills (T11a, additive optional): absent in older stored
+   * data (treated as none). */
+  skills?: AssistantSkill[];
 }
 
 export interface PersistedState {

@@ -30,6 +30,7 @@ import type {
   AiProviderInput,
   AlertRuleInput,
   AssistantCreateConversationInput,
+  AssistantSkillInput,
   AssistantUpdateConversationInput,
   ContainerTemplateInput,
   ProxyProfileInput,
@@ -529,6 +530,11 @@ const api: MeridianApi = {
         IPC.assistantResolveTool,
         note === undefined ? { requestId, decision } : { requestId, decision, note },
       ),
+    /* Assistant skills (T11a) */
+    listSkills: () => invoke(IPC.assistantListSkills, undefined),
+    saveSkill: (input: AssistantSkillInput, id?: string) =>
+      invoke(IPC.assistantSaveSkill, id === undefined ? { input } : { input, id }),
+    deleteSkill: (id: string) => invoke(IPC.assistantDeleteSkill, { id }),
   },
   /* Proxy profiles (T10e) */
   proxies: {

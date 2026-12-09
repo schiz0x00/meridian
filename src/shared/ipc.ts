@@ -2,6 +2,7 @@ import type {
   AiProviderInput,
   AlertRuleInput,
   AssistantCreateConversationInput,
+  AssistantSkillInput,
   AssistantUpdateConversationInput,
   ContainerTemplateInput,
   DiscoveryScanInput,
@@ -26,6 +27,7 @@ import type {
   AlertRule,
   AssistantConversationSummary,
   AssistantConversationView,
+  AssistantSkill,
   AssistantToolCall,
   AssistantTurnStatus,
   AssistantUsage,
@@ -222,6 +224,10 @@ export const IPC = {
   assistantSend: "assistant:send",
   assistantStop: "assistant:stop",
   assistantResolveTool: "assistant:resolveTool",
+  /* Assistant skills (T11a) */
+  assistantListSkills: "assistant:listSkills",
+  assistantSaveSkill: "assistant:saveSkill",
+  assistantDeleteSkill: "assistant:deleteSkill",
   /* Security backend (T8c): app lock */
   lockStatus: "lock:status",
   lockSetPasscode: "lock:setPasscode",
@@ -388,6 +394,8 @@ export type MeridianEvent =
       usage?: AssistantUsage;
     }
   | { type: "assistant:conversation"; conversation: AssistantConversationView }
+  /* Assistant skills (T11a) */
+  | { type: "assistant:skills"; skills: AssistantSkill[] }
   /* Security backend (T8c) */
   | { type: "lock:state"; status: LockStatus }
   | { type: "audit:appended"; entry: AuditEntry }
@@ -458,6 +466,8 @@ export interface BackupImportCounts {
   /* Assistant (T8a, additive optional). */
   assistantProviders?: number;
   assistantConversations?: number;
+  /* Assistant skills (T11a, additive optional). */
+  assistantSkills?: number;
 }
 
 export interface BackupImportResult {
@@ -485,6 +495,8 @@ export interface BackupCounts {
   secrets: number;
   /** Files extras (T10c r1, additive optional): bookmark count. */
   bookmarks?: number;
+  /** Assistant skills (T11a, additive optional): skill count. */
+  assistantSkills?: number;
 }
 
 export interface BackupExportEncryptedResult {
@@ -825,6 +837,10 @@ export interface MeridianApi {
       decision: "approve" | "deny",
       note?: string,
     ): Promise<void>;
+    /* Assistant skills (T11a) */
+    listSkills(): Promise<AssistantSkill[]>;
+    saveSkill(input: AssistantSkillInput, id?: string): Promise<AssistantSkill>;
+    deleteSkill(id: string): Promise<{ deleted: true; name: string }>;
   };
   /* Proxy profiles (T10e) */
   readonly proxies: {

@@ -163,6 +163,10 @@ export function subscribeEvents(): () => void {
         useAssistantStore.getState().applyProviders(event.providers);
         break;
       }
+      case "assistant:skills": {
+        useAssistantStore.getState().applySkills(event.skills);
+        break;
+      }
       case "assistant:conversations": {
         useAssistantStore.getState().applyConversations(event.conversations);
         break;

@@ -325,6 +325,8 @@ export const backupDataSchema = z.object({
   /* Assistant (T8a): additive optional collections (secret refs stripped). */
   assistantProviders: z.array(backupRecordSchema).max(5000).optional(),
   assistantConversations: z.array(backupRecordSchema).max(5000).optional(),
+  /* Assistant skills (T11a): additive optional (older files omit it). */
+  assistantSkills: z.array(backupRecordSchema).max(5000).optional(),
   /* Encrypted backup (T8c, additive): assistant providers + known-hosts. */
   providers: z.array(backupRecordSchema).max(5000).optional(),
   knownHosts: z
@@ -1381,6 +1383,32 @@ export const assistantResolveToolSchema = z.object({
   decision: z.enum(["approve", "deny"]),
   note: z.string().max(2000).optional(),
 });
+
+/* Assistant skills (T11a) */
+export const assistantSkillNameSchema = z
+  .string()
+  .regex(
+    /^[a-z0-9][a-z0-9-]{0,31}$/,
+    "Skill name must be 1–32 lowercase letters, digits or hyphens, starting with a letter or digit",
+  );
+
+export const assistantSkillInputSchema = z.object({
+  name: assistantSkillNameSchema,
+  description: z.string().trim().max(200),
+  prompt: z.string().min(1).max(8000),
+  planMode: z.boolean().optional(),
+});
+
+export const assistantSaveSkillSchema = z.object({
+  input: assistantSkillInputSchema,
+  id: idSchema.optional(),
+});
+
+export const assistantDeleteSkillSchema = z.object({ id: idSchema });
+
+export type AssistantSkillInput = z.infer<typeof assistantSkillInputSchema>;
+export type AssistantSaveSkillInput = z.infer<typeof assistantSaveSkillSchema>;
+export type AssistantDeleteSkillInput = z.infer<typeof assistantDeleteSkillSchema>;
 
 export type AiProviderInput = z.infer<typeof aiProviderInputSchema>;
 export type AiProviderSaveInput = z.infer<typeof aiProviderSaveSchema>;

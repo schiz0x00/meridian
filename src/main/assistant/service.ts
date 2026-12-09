@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { MeridianError } from "../../shared/ipc";
 import type { MeridianEvent } from "../../shared/ipc";
+import { expandSkillPrompt, parseSkillCommand } from "../../shared/skills";
 import {
   aiProviderInputSchema,
   assistantCreateConversationSchema,
+  assistantSkillInputSchema,
   assistantUpdateConversationSchema,
 } from "../../shared/schemas";
 import type {
   AiProviderInput,
   AssistantCreateConversationInput,
+  AssistantSkillInput,
   AssistantUpdateConversationInput,
 } from "../../shared/schemas";
 import type {
@@ -19,6 +22,7 @@ import type {
   AiProviderTestResult,
   AssistantConversationSummary,
   AssistantConversationView,
+  AssistantSkill,
   AssistantToolCall,
   AssistantToolStatus,
   AssistantTranscriptEntry,
@@ -120,6 +124,8 @@ interface RunningTurn {
   pending: Map<string, PendingApproval>;
   stopped: boolean;
   promise: Promise<void>;
+  /** Effective plan mode for this turn only (skill planMode may force it). */
+  effectivePlanMode: boolean;
 }
 
 export function toAiProviderSnapshot(provider: AiProvider): AiProviderSnapshot {
@@ -459,6 +465,90 @@ export class AssistantService {
       type: "assistant:providers",
       providers: this.providers().map(toAiProviderSnapshot),
     });
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Skills (T11a)                                                           */
+  /* ---------------------------------------------------------------------- */
+
+  private storedSkills(): AssistantSkill[] {
+    return this.store.data.assistant?.skills ?? [];
+  }
+
+  private emitSkills(): void {
+    this.emitSafe({ type: "assistant:skills", skills: clone(this.storedSkills()) });
+  }
+
+  listSkills(): AssistantSkill[] {
+    this.assertOpen();
+    return clone(this.storedSkills()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  saveSkill(input: AssistantSkillInput, id?: string): AssistantSkill {
+    this.assertOpen();
+    const parsed = assistantSkillInputSchema.safeParse(input);
+    if (!parsed.success) {
+      throw invalidInput(
+        "Invalid skill input",
+        parsed.error.issues.map((i) => ({
+          path: i.path.join("."),
+          message: i.message,
+        })),
+      );
+    }
+    const value = parsed.data;
+    const existing =
+      id !== undefined ? this.storedSkills().find((s) => s.id === id) : undefined;
+    if (id !== undefined && existing === undefined) {
+      throw new MeridianError("NOT_FOUND", `Skill '${id}' was not found`);
+    }
+    const clash = this.storedSkills().find(
+      (s) => s.name === value.name && s.id !== existing?.id,
+    );
+    if (clash) {
+      throw new MeridianError(
+        "CONFLICT",
+        `A skill named '/${value.name}' already exists`,
+      );
+    }
+    const now = nowIso();
+    const skill: AssistantSkill = {
+      id: existing?.id ?? randomUUID(),
+      name: value.name,
+      description: value.description,
+      prompt: value.prompt,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      ...(value.planMode !== undefined ? { planMode: value.planMode } : {}),
+    };
+    this.store.update((draft) => {
+      draft.assistant ??= { providers: [], conversations: [], skills: [] };
+      draft.assistant.skills ??= [];
+      const index = draft.assistant.skills.findIndex((s) => s.id === skill.id);
+      if (index >= 0) draft.assistant.skills[index] = skill;
+      else draft.assistant.skills.push(skill);
+    });
+    this.store.flush();
+    this.emitSkills();
+    return clone(skill);
+  }
+
+  deleteSkill(id: string): { deleted: true; name: string } {
+    this.assertOpen();
+    const existing = this.storedSkills().find((s) => s.id === id);
+    if (!existing) {
+      throw new MeridianError("NOT_FOUND", `Skill '${id}' was not found`);
+    }
+    this.store.update((draft) => {
+      draft.assistant.skills = (draft.assistant.skills ?? []).filter(
+        (s) => s.id !== id,
+      );
+    });
+    this.store.flush();
+    this.emitSkills();
+    // The name rides along so the audit descriptor can record it (the
+    // payload only carries the id, and the record is gone by audit time).
+    return { deleted: true, name: existing.name };
   }
 
   private emitConversations(): void {
@@ -875,8 +965,26 @@ export class AssistantService {
 
     const turnId = randomUUID();
     const trimmed = text.trim();
-    const preamble = this.contextPreamble(conversation);
-    const apiText = `${preamble}\n\n${trimmed}`;
+    // Skills (T11a): a leading `/name` that matches a stored skill expands
+    // to its prompt; anything else is sent as plain text. Expansion happens
+    // here (main) with the conversation's scope; the stored transcript
+    // keeps the expanded text plus the skill name.
+    const parsedSkill = parseSkillCommand(trimmed);
+    const skill =
+      parsedSkill !== null
+        ? this.storedSkills().find((s) => s.name === parsedSkill.name)
+        : undefined;
+    const scopedServerNames = this.store.data.servers
+      .filter((s) => (conversation.serverIds ?? []).includes(s.id))
+      .map((s) => s.name);
+    const userText =
+      skill !== undefined
+        ? expandSkillPrompt(skill.prompt, scopedServerNames, parsedSkill!.input)
+        : trimmed;
+    const effectivePlanMode =
+      (conversation.planMode ?? false) || skill?.planMode === true;
+    const preamble = this.contextPreamble(conversation, effectivePlanMode);
+    const apiText = `${preamble}\n\n${userText}`;
     const resolved = this.resolveStoredProvider(provider);
     const adapter = this.createAdapter(resolved);
 
@@ -888,19 +996,21 @@ export class AssistantService {
         c.apiMessages = this.rebuildApiMessages(c, resolved.format);
       }
       c.format = resolved.format;
-      if (c.title.length === 0) c.title = trimmed.slice(0, 60);
+      if (c.title.length === 0) c.title = userText.split("\n")[0]!.slice(0, 60);
       c.lastTurnStatus = "running";
       c.transcript.push({
         id: randomUUID(),
         kind: "user",
-        text: trimmed,
+        text: userText,
+        ...(skill !== undefined ? { skillName: skill.name } : {}),
         createdAt: nowIso(),
       });
       c.messages ??= [];
       c.messages.push({
         id: randomUUID(),
         role: "user",
-        content: trimmed,
+        content: userText,
+        ...(skill !== undefined ? { skillName: skill.name } : {}),
         createdAt: nowIso(),
       });
       c.apiMessages.push(adapter.encodeUserMessage(apiText));
@@ -923,6 +1033,7 @@ export class AssistantService {
       pending: new Map(),
       stopped: false,
       promise: Promise.resolve(),
+      effectivePlanMode,
     };
     this.running.set(conversationId, running);
     running.promise = this.runTurn(running).catch((error: unknown) => {
@@ -936,7 +1047,11 @@ export class AssistantService {
     return { turnId };
   }
 
-  private contextPreamble(conversation: AiConversation): string {
+  private contextPreamble(
+    conversation: AiConversation,
+    planModeOverride?: boolean,
+  ): string {
+    const planMode = planModeOverride ?? conversation.planMode ?? false;
     const servers = this.store.data.servers.filter((s) =>
       (conversation.serverIds ?? []).includes(s.id),
     );
@@ -944,7 +1059,7 @@ export class AssistantService {
       servers.length > 0
         ? servers.map((s) => `${s.name} (${s.id})`).join(", ")
         : "none";
-    return `[Context: ${nowIso()} | Servers in scope: ${scope} | Plan mode: ${conversation.planMode ? "on" : "off"}]`;
+    return `[Context: ${nowIso()} | Servers in scope: ${scope} | Plan mode: ${planMode ? "on" : "off"}]`;
   }
 
   async stop(conversationId: string): Promise<void> {
@@ -1030,6 +1145,7 @@ export class AssistantService {
     turnId: string;
     running: RunningTurn;
     calls: NormalizedToolCall[];
+    planMode: boolean;
   }): Promise<ToolOutcome[]> {
     const { conversation, turnId, running } = params;
     const scopedServers = new Set(conversation.serverIds ?? []);
@@ -1088,7 +1204,7 @@ export class AssistantService {
         errorOutcome(`Unknown tool '${call.name}'`, "error");
         return;
       }
-      if (conversation.planMode && call.name === "run_command") {
+      if (params.planMode && call.name === "run_command") {
         errorOutcome("run_command is not available in plan mode.", "error");
         return;
       }
@@ -1364,10 +1480,10 @@ export class AssistantService {
         });
 
         const result = await adapter.streamTurn({
-          system: buildSystemPrompt(conversation.planMode ?? false),
+          system: buildSystemPrompt(running.effectivePlanMode),
           apiMessages,
           tools: offeredToolSpecs(
-            conversation.planMode ?? false,
+            running.effectivePlanMode,
             conversation.toolsUnavailable ?? false,
           ),
           signal: running.controller.signal,
@@ -1480,6 +1596,7 @@ export class AssistantService {
               turnId,
               running,
               calls: result.toolCalls,
+              planMode: running.effectivePlanMode,
             });
             if (running.stopped || running.controller.signal.aborted) {
               // Roll back the in-flight assistant segment (handled in catch

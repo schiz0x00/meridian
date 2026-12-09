@@ -1,7 +1,14 @@
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+} from "node:crypto";
 import { MeridianError } from "../../shared/ipc";
 import type { BackupCounts, BackupRestoreEncryptedResult } from "../../shared/ipc";
 import {
+  assistantSkillInputSchema,
   encryptedBackupFileSchema,
   encryptedBackupPayloadSchema,
   settingsSchema,
@@ -103,6 +110,7 @@ const EMPTY_COUNTS: BackupCounts = {
   knownHosts: 0,
   secrets: 0,
   bookmarks: 0,
+  assistantSkills: 0,
 };
 
 function authFailed(): MeridianError {
@@ -268,6 +276,8 @@ export function buildBackupPayload(
     alertRules: structuredClone(state.alertRules),
     proxyProfiles: structuredClone(state.proxyProfiles),
     providers: structuredClone(state.assistant.providers),
+    /* Assistant skills (T11a): user data; older builds omit the field. */
+    assistantSkills: structuredClone(state.assistant.skills ?? []),
     /* Files extras (T10c r1): bookmarks are user data; recents are not backed up. */
     sftpBookmarks: structuredClone(state.sftpBookmarks ?? []),
     knownHosts: structuredClone(state.knownHosts),
@@ -314,6 +324,7 @@ export function countBackupPayload(payload: EncryptedBackupPayload): BackupCount
     knownHosts: isRec(d.knownHosts) ? Object.keys(d.knownHosts).length : 0,
     secrets: Object.keys(payload.secrets).length,
     bookmarks: arr("sftpBookmarks"),
+    assistantSkills: arr("assistantSkills"),
   };
 }
 
@@ -655,6 +666,98 @@ export class EncryptedBackupService {
         }
         target.sftpBookmarks = applied;
       }
+    }
+
+    /* Assistant skills (T11a): merge by name (the slash command), replace
+       overwrites. Older backups lack the field and leave skills untouched.
+       Every incoming record is re-validated with the shared skill schema —
+       a backup file must not smuggle in names/prompts the IPC boundary
+       would reject. Invalid records are skipped (counted); only the
+       validated fields plus id/timestamps are stored, so unknown extra
+       properties are stripped. A missing/non-string timestamp becomes the
+       restore time. */
+    if (Array.isArray(incoming.assistantSkills)) {
+      const restoreTime = new Date(this.nowFn()).toISOString();
+      const timestampOf = (value: unknown): string =>
+        typeof value === "string" && value.length > 0 ? value : restoreTime;
+      const incomingSkills: Rec[] = [];
+      for (const raw of incoming.assistantSkills as unknown[]) {
+        if (!isRec(raw)) {
+          skipped.assistantSkills = (skipped.assistantSkills ?? 0) + 1;
+          continue;
+        }
+        const parsed = assistantSkillInputSchema.safeParse({
+          name: raw.name,
+          description: raw.description,
+          prompt: raw.prompt,
+          ...(raw.planMode !== undefined ? { planMode: raw.planMode } : {}),
+        });
+        if (!parsed.success) {
+          skipped.assistantSkills = (skipped.assistantSkills ?? 0) + 1;
+          continue;
+        }
+        const value = parsed.data;
+        const record: Rec = {
+          ...(typeof raw.id === "string" && raw.id.length > 0 ? { id: raw.id } : {}),
+          name: value.name,
+          description: value.description,
+          prompt: value.prompt,
+          ...(value.planMode !== undefined ? { planMode: value.planMode } : {}),
+          createdAt: timestampOf(raw.createdAt),
+          updatedAt: timestampOf(raw.updatedAt),
+        };
+        incomingSkills.push(record);
+      }
+      const assistant = (target.assistant ?? {}) as Rec;
+      const existing = Array.isArray(assistant.skills)
+        ? (assistant.skills as Rec[])
+        : [];
+      const withFreshIds = (records: Rec[]): Rec[] => {
+        const usedIds = new Set(existing.map((s) => recordId(s)));
+        return records.map((record) => {
+          const copy = structuredClone(record) as Rec;
+          const id = recordId(copy);
+          if (id === undefined || usedIds.has(id)) copy.id = randomUUID();
+          else usedIds.add(id);
+          return copy;
+        });
+      };
+      if (mode === "replace") {
+        const applied = withFreshIds(incomingSkills);
+        assistant.skills = applied;
+        imported.assistantSkills = applied.length;
+        // Duplicate names inside the backup keep the first occurrence.
+        const seenNames = new Set<string>();
+        assistant.skills = applied.filter((s) => {
+          const name = String(s.name);
+          if (seenNames.has(name)) {
+            imported.assistantSkills = (imported.assistantSkills ?? 0) - 1;
+            skipped.assistantSkills = (skipped.assistantSkills ?? 0) + 1;
+            return false;
+          }
+          seenNames.add(name);
+          return true;
+        });
+      } else {
+        const applied = [...existing];
+        const presentNames = new Set(
+          applied
+            .map((s) => (typeof s.name === "string" ? s.name : undefined))
+            .filter((v): v is string => v !== undefined),
+        );
+        for (const record of withFreshIds(incomingSkills)) {
+          const name = String(record.name);
+          if (presentNames.has(name)) {
+            skipped.assistantSkills = (skipped.assistantSkills ?? 0) + 1;
+            continue;
+          }
+          applied.push(record);
+          presentNames.add(name);
+          imported.assistantSkills = (imported.assistantSkills ?? 0) + 1;
+        }
+        assistant.skills = applied;
+      }
+      target.assistant = assistant;
     }
 
     /* Settings: deep-merge over current, then validate (throws pre-swap). */
