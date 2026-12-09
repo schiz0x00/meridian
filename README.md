@@ -22,6 +22,20 @@ and a Playwright Electron smoke test. The full renderer UI is a follow-up slice.
 - Vitest 5 (unit) + Playwright 1.65 (Electron E2E)
 - Inter Variable + JetBrains Mono Variable (self-hosted)
 
+## Setup
+
+```sh
+npm ci
+```
+
+Recent npm versions hold back dependency install scripts until they are approved, which
+leaves Electron without its binary (`node_modules/electron/dist` is missing and the app
+and E2E tests cannot start). Approve the script as npm suggests, or run the step once:
+
+```sh
+node node_modules/electron/install.js
+```
+
 ## Scripts
 
 | Script                 | What it does                                                      |
