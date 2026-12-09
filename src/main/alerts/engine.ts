@@ -119,8 +119,12 @@ export class AlertEngine {
         this.handleSnapshot(snapshot);
       });
     }
+    // Called through the source, never detached: the metrics service's
+    // `isPaused` is a method that reads `this`.
     this.isMonitoringPausedFn =
-      deps.isMonitoringPaused ?? deps.isPaused ?? metricsSource?.isPaused;
+      deps.isMonitoringPaused ??
+      deps.isPaused ??
+      (metricsSource?.isPaused ? () => metricsSource.isPaused?.() ?? false : undefined);
     this.clearIntervalFn =
       deps.clearIntervalFn ??
       ((handle: unknown) => {

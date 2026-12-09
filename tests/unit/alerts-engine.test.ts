@@ -148,6 +148,8 @@ function makeEngine(
   options: {
     notifyDesktop?: boolean;
     isMonitoringPaused?: () => boolean;
+    /** Give the metrics source its own `isPaused` method (as the real service has). */
+    sourcePause?: { paused: boolean };
     setIntervalFn?: (callback: () => void, ms: number) => unknown;
     clearIntervalFn?: (handle: unknown) => void;
   } = {},
@@ -177,6 +179,15 @@ function makeEngine(
   const events: MeridianEvent[] = [];
   const notifications: AlertNotification[] = [];
   const metrics = fakeMetrics();
+  if (options.sourcePause) {
+    // A method that reads `this`, like MetricsService.isPaused().
+    Object.assign(metrics, {
+      pauseState: options.sourcePause,
+      isPaused(this: { pauseState: { paused: boolean } }): boolean {
+        return this.pauseState.paused;
+      },
+    });
+  }
   const engine = new AlertEngine({
     store,
     emit: (e) => events.push(e),
@@ -408,6 +419,38 @@ describe("AlertEngine", () => {
     // Second dispose is a no-op for the timer.
     engine.dispose();
     expect(cleared).toEqual([handle]);
+  });
+
+  it("asks the metrics source whether monitoring is paused without detaching the method", () => {
+    // Regression: the engine used to keep `metrics.isPaused` unbound, so the
+    // real service threw on every tick and timed re-evaluation never ran.
+    const sourcePause = { paused: false };
+    let tick: (() => void) | null = null;
+    const { engine, metrics } = makeEngine({
+      sourcePause,
+      setIntervalFn: (callback) => {
+        tick = callback;
+        return { unref() {} };
+      },
+    });
+    engine.createRule(
+      ruleInput({
+        metric: "offline",
+        operator: "gte",
+        threshold: 1,
+        durationSeconds: 60,
+      }),
+    );
+    metrics.push(offlineSnapshot());
+    vi.setSystemTime(new Date("2026-01-01T00:01:05Z"));
+
+    sourcePause.paused = true;
+    expect(() => tick!()).not.toThrow();
+    expect(engine.list()).toHaveLength(0);
+
+    sourcePause.paused = false;
+    expect(() => tick!()).not.toThrow();
+    expect(engine.list()).toHaveLength(1);
   });
 
   it("caps persisted alerts at 500, newest first", () => {
