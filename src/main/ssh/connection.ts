@@ -1191,7 +1191,11 @@ export class SshConnection {
       tryKeyboard: true,
       keepaliveInterval: Math.max(0, this.server.keepaliveSeconds) * 1000,
       readyTimeout: this.connectTimeoutMs,
-      agentForward: Boolean(this.server.agentForwarding),
+      // ssh2 refuses to connect with agentForward set and no agent, so the
+      // option is only sent when a local agent socket exists.
+      ...(this.server.agentForwarding && process.env.SSH_AUTH_SOCK
+        ? { agent: process.env.SSH_AUTH_SOCK, agentForward: true }
+        : {}),
       ...(auth.password !== undefined ? { password: auth.password } : {}),
       ...(auth.privateKey !== undefined ? { privateKey: auth.privateKey } : {}),
       ...(auth.passphrase !== undefined ? { passphrase: auth.passphrase } : {}),
