@@ -653,7 +653,9 @@ test("toasts: five raises collapse to three + '+2 more'; stack never covers the 
         ).length;
       });
 
-    // Let setup-flow toasts expire so the region starts empty.
+    // Let setup-flow toasts expire so the region starts empty. Hovering a
+    // toast pauses its timer, so park the pointer away from the stack first.
+    await page.mouse.move(4, 4);
     await expect.poll(async () => visibleToastCount(), { timeout: 15_000 }).toBe(0);
     // Five raises in quick succession (success or error depending on the
     // headless clipboard; the collapse behaviour is identical).
