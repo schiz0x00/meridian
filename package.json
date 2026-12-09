@@ -29,6 +29,7 @@
   },
   "type": "commonjs",
   "main": "out/main/index.js",
+  "desktopName": "meridian.desktop",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",

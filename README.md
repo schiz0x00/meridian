@@ -21,9 +21,9 @@ Meridian connects to your servers over plain SSH and reads what a shell account 
 already see (`/proc`, `df`, `ps`, `docker`). There is no agent to deploy and nothing
 leaves your machine except the connections you set up yourself.
 
-> **Status: early release (0.1).** Meridian is built and tested on Linux. The macOS and
-> Windows code paths are in place but have not been run on those systems yet, and there
-> are no prebuilt downloads: you run it from source. See [Known gaps](#known-gaps).
+> **Status: early release.** Meridian is built and tested on Linux. The macOS and
+> Windows builds are produced automatically but have not been run by hand on those
+> systems yet. See [Known gaps](#known-gaps).
 
 ## What it does
 
@@ -127,7 +127,31 @@ You can also track your own numbers: each server can have up to eight custom met
 each a one-line command whose output is a number, with a label, a unit and optional
 warning and critical thresholds.
 
-## Setup
+## Install
+
+Installers for each release are on the
+[Releases page](https://github.com/schiz0x00/meridian/releases):
+
+| System  | File                                                             |
+| ------- | ---------------------------------------------------------------- |
+| macOS   | `Meridian-<version>-mac-universal.dmg` (Intel and Apple silicon) |
+| Windows | `Meridian-<version>-windows-x64-setup.exe` or `-arm64-setup.exe` |
+| Linux   | `.AppImage`, `.deb` or `.rpm`, each for x64 and arm64            |
+
+There are no 32-bit builds: Electron no longer publishes any.
+
+The installers are **not code-signed** yet, so the system will warn you the first time:
+
+- **macOS**: right-click the app and choose Open, or run
+  `xattr -dr com.apple.quarantine /Applications/Meridian.app` once.
+- **Windows**: SmartScreen shows "Windows protected your PC"; choose More info, then
+  Run anyway.
+- **Linux**: `sudo apt install ./Meridian-*.deb`, `sudo dnf install ./Meridian-*.rpm`,
+  or `chmod +x Meridian-*.AppImage` and run it.
+
+Each release includes `SHA256SUMS.txt` so you can check a download.
+
+## Run from source
 
 You need [Node.js](https://nodejs.org) 22 or newer.
 
@@ -151,18 +175,18 @@ For development with live reload, use `npm run dev`.
 
 ## Development
 
-| Command                    | What it does                                             |
-| -------------------------- | -------------------------------------------------------- |
-| `npm run dev`              | Run the app with live reload                             |
-| `npm run build`            | Build main, preload and renderer into `out/`             |
-| `npm start`                | Launch the built app                                     |
-| `npm run typecheck`        | TypeScript, strict, for both processes                   |
-| `npm run lint`             | ESLint                                                   |
-| `npm run format`           | Prettier (`format:check` to verify only)                 |
-| `npm run test:unit`        | Unit tests (Vitest)                                      |
-| `npm run test:integration` | Tests against a real local SSH server                    |
-| `npm run test:e2e`         | Build, then drive the real app with Playwright           |
-| `npm run package`          | Unpacked build with electron-builder (not yet a release) |
+| Command                    | What it does                                   |
+| -------------------------- | ---------------------------------------------- |
+| `npm run dev`              | Run the app with live reload                   |
+| `npm run build`            | Build main, preload and renderer into `out/`   |
+| `npm start`                | Launch the built app                           |
+| `npm run typecheck`        | TypeScript, strict, for both processes         |
+| `npm run lint`             | ESLint                                         |
+| `npm run format`           | Prettier (`format:check` to verify only)       |
+| `npm run test:unit`        | Unit tests (Vitest)                            |
+| `npm run test:integration` | Tests against a real local SSH server          |
+| `npm run test:e2e`         | Build, then drive the real app with Playwright |
+| `npm run package`          | Unpacked build of the app for this machine     |
 
 The integration tests need the throwaway SSH server that ships with the repository. It
 listens on `127.0.0.1:2222`, needs no root, and accepts only a key it generates:
@@ -185,8 +209,8 @@ Built with Electron, React, TypeScript, [ssh2](https://github.com/mscdex/ssh2),
 
 - **macOS and Windows are untested.** The window chrome, keychain storage and
   shortcuts have platform-specific code that has only been exercised on Linux.
-- **No installers yet.** There is no signed build, auto-update or package for any
-  platform.
+- **Installers are unsigned and do not update themselves.** There is no code-signing
+  certificate and no auto-update; you install a new version by hand.
 - **Login prompts have only been tested against a test server**, not a real PAM
   two-factor setup. Background monitoring never opens a prompt: a server that needs a
   code shows "Sign-in needed" until you sign in, and each new pooled connection asks

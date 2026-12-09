@@ -12,8 +12,8 @@ npm ci
 npm run dev
 ```
 
-If Electron does not start after `npm ci`, see the note under Setup in the
-[README](README.md#setup).
+If Electron does not start after `npm ci`, see the note under Run from source in the
+[README](README.md#run-from-source).
 
 ## Before you open a pull request
 
@@ -62,6 +62,21 @@ npm run test:e2e
 React UI and `src/shared` the types and schemas both sides use. More detail is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
+
+## Releasing
+
+A release is cut by changing the version, nothing else:
+
+1. Set the new `version` in `package.json` and move the entries under "Unreleased" in
+   `CHANGELOG.md` to a heading for that version.
+2. Merge to `main`.
+
+The Release workflow sees a version with no `v<version>` tag, builds the installers on
+Linux, macOS and Windows runners, tags the commit and publishes a GitHub release with
+the installers, checksums and that changelog section as its notes. A version containing
+a hyphen (`1.2.0-beta.1`) is published as a pre-release. To build the installers without
+releasing, run the workflow by hand from the Actions tab and leave "publish" off; they
+are attached to the run. What gets built is defined in `electron-builder.yml`.
 
 ## Reporting security problems
 

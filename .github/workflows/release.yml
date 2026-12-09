@@ -1,0 +1,163 @@
+name: Release
+
+# Builds installers and publishes a GitHub release when the version in
+# package.json changes on main (that is: when no tag v<version> exists yet).
+# Run it by hand to build the installers without releasing them.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release for the current version (off = build only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          WANT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          tag="v${version}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+            exists=true
+          else
+            exists=false
+          fi
+
+          if [ "$EVENT" = "push" ]; then
+            # A push releases only a version that has not been released yet.
+            if [ "$exists" = "true" ]; then build=false; publish=false; else build=true; publish=true; fi
+          else
+            build=true
+            publish="${WANT_PUBLISH:-false}"
+            if [ "$publish" = "true" ] && [ "$exists" = "true" ]; then
+              echo "::error::Tag ${tag} already exists. Change the version in package.json first."
+              exit 1
+            fi
+          fi
+
+          {
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "build=${build}"
+            echo "publish=${publish}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version ${version}: tag exists=${exists}, build=${build}, publish=${publish}" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Installers (${{ matrix.name }})
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each runner builds every architecture of its platform; the list of
+          # targets and architectures lives in electron-builder.yml.
+          - name: Linux
+            os: ubuntu-latest
+            flag: --linux
+          - name: macOS
+            os: macos-latest
+            flag: --mac
+          - name: Windows
+            os: windows-latest
+            flag: --win
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install rpm tooling
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
+      - run: npm ci
+      - run: npm run build
+      - name: Build installers
+        run: npx electron-builder ${{ matrix.flag }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+
+  release:
+    name: Publish release
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: dist
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          # The section for this version from CHANGELOG.md, if there is one.
+          awk -v v="$VERSION" '
+            /^## \[/ { on = (index($0, "## [" v "]") == 1) ; next }
+            /^\[[^]]+\]: / { on = 0 }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "No changelog entry for ${VERSION}." > notes.md
+          fi
+          cat >> notes.md <<'NOTES'
+
+          The installers are not code-signed. See "Install" in the README for
+          how to open them on macOS and Windows. `SHA256SUMS.txt` lists a
+          checksum for every file.
+          NOTES
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$TAG" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Meridian ${VERSION}" \
+            --notes-file notes.md \
+            $prerelease

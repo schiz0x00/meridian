@@ -14,6 +14,8 @@ All notable changes to Meridian are recorded here. The format follows
   are shown in a dialog. Servers waiting for a code show "Sign-in needed".
 - Import of PKCS#8 private keys and PuTTY `.ppk` files (encrypted version 3 files
   excepted).
+- Installers built automatically for each release: macOS universal `.dmg`, Windows
+  setup for x64 and arm64, and Linux AppImage, `.deb` and `.rpm` for x64 and arm64.
 
 ### Changed
 

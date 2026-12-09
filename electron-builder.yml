@@ -1,0 +1,77 @@
+# Packaging for the installers built by .github/workflows/release.yml.
+appId: io.github.schiz0x00.meridian
+productName: Meridian
+copyright: Copyright © 2026 schiz0x00
+
+directories:
+  output: dist
+  buildResources: build
+
+# The main process loads only ssh2, socks and zod at runtime; everything else
+# in "dependencies" is bundled into out/renderer by Vite. ssh2's optional
+# native add-ons are left out: it falls back to its JavaScript and Node crypto
+# paths, which is how the app runs in development and in the test suite, and
+# it keeps every installer buildable without a compiler for the target.
+files:
+  - out/**
+  - package.json
+  - "!node_modules/**"
+  - node_modules/{ssh2,asn1,safer-buffer,bcrypt-pbkdf,tweetnacl,socks,ip-address,smart-buffer,zod}/**
+  - "!**/*.node"
+  - "!**/*.{md,markdown,map,ts,tsbuildinfo}"
+  - "!**/{test,tests,__tests__,examples,example,docs,.github}/**"
+npmRebuild: false
+asar: true
+
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
+  # No Developer ID certificate yet: sign ad hoc so the app starts on Apple
+  # silicon. Hardened runtime needs a real identity, so it is off.
+  identity: "-"
+  hardenedRuntime: false
+  darkModeSupport: true
+
+dmg:
+  sign: false
+
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+
+nsis:
+  # One installer per architecture rather than a combined one.
+  buildUniversalInstaller: false
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-${version}-windows-${arch}-setup.${ext}
+
+linux:
+  executableName: meridian
+  category: System
+  synopsis: Desktop console for SSH servers
+  description: Live metrics, terminals, files, containers, scripts and alerts for your SSH servers. No agent on the servers, no telemetry.
+  maintainer: schiz0x00 <165435375+schiz0x00@users.noreply.github.com>
+  vendor: schiz0x00
+  icon: build/icons
+  # Name the .desktop file after the app id Electron reports, so desktops link
+  # running windows to the launcher entry and its icon.
+  syncDesktopName: true
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+    - target: rpm
+      arch: [x64, arm64]
+
+# Releases are created by the workflow, not by electron-builder.
+publish: null
