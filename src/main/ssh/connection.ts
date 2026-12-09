@@ -1165,6 +1165,16 @@ export class SshConnection {
     const client = new Client();
     this.client = client;
 
+    // SSH traffic here is many small request/response writes. With Nagle's
+    // algorithm enabled every round trip can stall about 40 ms on the peer's
+    // delayed ACK (measured in the Electron main process: 44 ms per SFTP
+    // batch versus under 1 ms with TCP_NODELAY). ssh2 leaves Nagle on by
+    // default. Sockets that are not TCP (a jump-host channel) have no
+    // setNoDelay and are skipped by ssh2.
+    client.on("connect", () => {
+      client.setNoDelay(true);
+    });
+
     const keyboardPassword =
       config.password !== undefined ? String(config.password) : undefined;
 
