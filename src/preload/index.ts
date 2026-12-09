@@ -32,6 +32,8 @@ import type {
   AssistantCreateConversationInput,
   AssistantUpdateConversationInput,
   ContainerTemplateInput,
+  ProxyProfileInput,
+  ProxyTestInput,
   SnippetInput,
 } from "../shared/schemas";
 import type {
@@ -522,6 +524,22 @@ const api: MeridianApi = {
         IPC.assistantResolveTool,
         note === undefined ? { requestId, decision } : { requestId, decision, note },
       ),
+  },
+  /* Proxy profiles (T10e) */
+  proxies: {
+    list: () => invoke(IPC.proxiesList, undefined),
+    save: (
+      input: ProxyProfileInput,
+      id?: string,
+      options?: { clearPassword?: boolean },
+    ) =>
+      invoke(IPC.proxiesSave, {
+        input,
+        ...(id === undefined ? {} : { id }),
+        clearPassword: options?.clearPassword ?? false,
+      }),
+    remove: (id: string) => invoke(IPC.proxiesDelete, { id }),
+    test: (input: ProxyTestInput) => invoke(IPC.proxiesTest, input),
   },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {

@@ -7,6 +7,7 @@ import {
   isAdvancedServerField,
   parseTags,
   serverFormFromSnapshot,
+  serverProxyHelpText,
   toServerInput,
   toUpdateOptions,
   validateServerForm,
@@ -376,6 +377,58 @@ describe("firstInvalidServerField / advanced fields", () => {
     expect(isAdvancedServerField("failoverPort")).toBe(true);
     expect(isAdvancedServerField("name")).toBe(false);
     expect(isAdvancedServerField("password")).toBe(false);
+  });
+});
+
+describe("proxyId round-trip (T10e)", () => {
+  it("includes proxyId in the input when set and omits it when blank", () => {
+    expect(toServerInput(validPasswordForm({ proxyId: "proxy-1" })).proxyId).toBe(
+      "proxy-1",
+    );
+    expect(toServerInput(validPasswordForm({ proxyId: "" })).proxyId).toBeUndefined();
+    expect(toServerInput(validPasswordForm({ proxyId: "  " })).proxyId).toBeUndefined();
+  });
+
+  it("restores proxyId from a snapshot (and defaults blank without one)", () => {
+    expect(serverFormFromSnapshot(snapshot({ proxyId: "proxy-9" })).proxyId).toBe(
+      "proxy-9",
+    );
+    expect(serverFormFromSnapshot(snapshot()).proxyId).toBe("");
+    expect(createDefaultServerForm().proxyId).toBe("");
+  });
+
+  it("validates a proxyId through buildServerInput", () => {
+    const built = buildServerInput(validPasswordForm({ proxyId: "proxy-1" }));
+    expect(built.errors.proxyId).toBeUndefined();
+    expect(built.input?.proxyId).toBe("proxy-1");
+  });
+
+  it("classifies proxyId as an advanced field", () => {
+    expect(isAdvancedServerField("proxyId")).toBe(true);
+  });
+
+  it("states that a jump server takes precedence over a proxy", () => {
+    const neither = serverProxyHelpText(validPasswordForm());
+    expect(neither).toContain("jump server takes precedence over a proxy");
+    const both = serverProxyHelpText(
+      validPasswordForm({ jumpServerId: "jump-1", proxyId: "proxy-1" }),
+    );
+    expect(both).toContain("jump server will be used");
+    expect(both).toContain("proxy will not apply");
+    const proxyOnly = serverProxyHelpText(validPasswordForm({ proxyId: "proxy-1" }));
+    expect(proxyOnly).toContain("route through this SOCKS5 proxy");
+  });
+
+  it("mentions failover precedence when a failover host is set", () => {
+    const text = serverProxyHelpText(
+      validPasswordForm({
+        proxyId: "proxy-1",
+        failoverHost: "backup.example.com",
+        failoverPort: "22",
+      }),
+    );
+    expect(text).toContain("failover is tried once");
+    expect(text).toContain("otherwise this proxy still applies");
   });
 });
 

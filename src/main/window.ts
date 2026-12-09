@@ -170,6 +170,13 @@ export function createMainWindow(): BrowserWindow {
       persistTimer = null;
     }
     persistWindowState();
+    // Write it now: on quit the store's own flush has already run by the
+    // time this event fires, so a resize just before quitting was lost.
+    try {
+      windowStore?.flush();
+    } catch {
+      // Persistence must never block closing.
+    }
     // T10d M2: with "keep running in the tray" on, closing hides the window
     // and monitoring continues; a real quit (setAppQuitting) still closes.
     if (shouldHideOnClose()) {

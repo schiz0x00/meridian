@@ -25,7 +25,6 @@ import { Select } from "../components/ui/Select";
 import { Field } from "../components/ui/Field";
 import { Input } from "../components/ui/Input";
 import { Chip } from "../components/ui/Chip";
-import { EmptyState } from "../components/ui/EmptyState";
 import { useAppStore } from "../state/app";
 import {
   navigate,
@@ -36,6 +35,8 @@ import {
 import { PasscodeSettings } from "../components/security/PasscodeSettings";
 import { BackupSettings } from "../components/security/BackupSettings";
 import { ProviderManager } from "../components/assistant/ProviderManager";
+import { ProxyProfiles } from "../components/settings/ProxyProfiles";
+import { useAssistantStore } from "../state/assistant";
 import { Sparkles } from "lucide-react";
 import { Logs } from "./Logs";
 
@@ -69,6 +70,11 @@ const SECTION_META: Record<
     description: "Alert, script and desktop toggles.",
   },
   network: { label: "Network", icon: Network, description: "Proxy profiles." },
+  assistant: {
+    label: "Assistant",
+    icon: Sparkles,
+    description: "AI providers and privacy.",
+  },
   data: {
     label: "Data",
     icon: Database,
@@ -133,6 +139,7 @@ export function Settings({ section }: { section?: string }) {
           {activeSection === "security" && <SecuritySection />}
           {activeSection === "notifications" && <NotificationsSection />}
           {activeSection === "network" && <NetworkSection />}
+          {activeSection === "assistant" && <AssistantSection />}
           {activeSection === "data" && <DataSection />}
           {activeSection === "logs" && <LogsSection />}
           {activeSection === "about" && <AboutSection />}
@@ -381,8 +388,7 @@ function MonitoringSection() {
         <div className="settings-note muted small">
           Monitoring state:{" "}
           {monitoring?.active ? (monitoring.paused ? "paused" : "on") : "off"} ·{" "}
-          {monitoring?.serversMonitored ?? 0} servers monitored. SSH metrics collection
-          is wired in the next slice.
+          {monitoring?.serversMonitored ?? 0} servers monitored.
         </div>
       </div>
     </Card>
@@ -681,14 +687,81 @@ function NotificationsSection() {
 /* -------------------------------------------------------------------------- */
 
 function NetworkSection() {
+  return <ProxyProfiles />;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Assistant                                                                   */
+/* -------------------------------------------------------------------------- */
+
+function AssistantSection() {
+  const settings = useAppStore((s) => s.snapshot?.settings);
+  const providers = useAssistantStore((s) => s.providers);
+  const loadProviders = useAssistantStore((s) => s.load);
+  const { push } = useUpdate();
+  const [providersOpen, setProvidersOpen] = useState(false);
+
+  useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
+
+  if (!settings) return null;
+  const defaultProviderId = settings.assistant.defaultProviderId ?? "";
+
   return (
     <Card>
-      <SectionHeader eyebrow="Network" title="Proxy" />
-      <EmptyState
-        icon={<Network size={28} />}
-        title="No proxy profiles"
-        body="SOCKS5 / HTTP proxy profiles aren't in your configuration. Proxy management is wired in the next slice."
-      />
+      <SectionHeader eyebrow="Assistant" title="AI providers" />
+      <div className="settings-form">
+        <p className="muted small" data-testid="assistant-privacy-note">
+          When you send a message, the provider you selected receives your messages in
+          this conversation, tool results you approve (such as command output and file
+          contents), and the names of the servers in scope. Nothing is sent to the
+          provider until you send a message, and commands and file reads always need
+          your approval before they run.
+        </p>
+        <Field
+          label="Default provider"
+          help="Used when a new conversation does not choose one. You can also set it from each provider in the manager."
+        >
+          {(p) => (
+            <span data-testid="assistant-default-provider">
+              <Select
+                {...p}
+                label="Default provider"
+                hideLabel
+                value={defaultProviderId}
+                onChange={(v) =>
+                  void push({
+                    assistant: { defaultProviderId: v === "" ? null : v },
+                  })
+                }
+                options={[
+                  { value: "", label: "None (choose per conversation)" },
+                  ...providers.map((provider) => ({
+                    value: provider.id,
+                    label: provider.name,
+                    description: provider.enabled ? provider.model : "disabled",
+                  })),
+                ]}
+              />
+            </span>
+          )}
+        </Field>
+        <div>
+          <Button
+            variant="secondary"
+            leftIcon={<Sparkles size={15} />}
+            onClick={() => setProvidersOpen(true)}
+            data-testid="settings-providers-button"
+          >
+            Manage AI providers
+          </Button>
+          <ProviderManager
+            open={providersOpen}
+            onClose={() => setProvidersOpen(false)}
+          />
+        </div>
+      </div>
     </Card>
   );
 }
@@ -720,7 +793,6 @@ function LogsSection() {
 
 function AboutSection() {
   const snapshot = useAppStore((s) => s.snapshot);
-  const [providersOpen, setProvidersOpen] = useState(false);
   if (!snapshot) return null;
 
   const stack = [
@@ -745,6 +817,7 @@ function AboutSection() {
           <Stat label="Secrets mode" value={snapshot.secrets.mode} />
           <Stat label="Secrets locked" value={snapshot.secrets.locked ? "Yes" : "No"} />
           <Stat label="Servers" value={String(snapshot.servers.length)} />
+          <Stat label="Licence" value="MIT" />
         </div>
         <div className="stack-chips">
           {stack.map((s) => (
@@ -755,20 +828,6 @@ function AboutSection() {
           Meridian is a local-first server operations console. No telemetry. Secrets are
           encrypted at rest and never sent to the renderer.
         </p>
-        <div>
-          <Button
-            variant="secondary"
-            leftIcon={<Sparkles size={15} />}
-            onClick={() => setProvidersOpen(true)}
-            data-testid="settings-providers-button"
-          >
-            Manage AI providers
-          </Button>
-          <ProviderManager
-            open={providersOpen}
-            onClose={() => setProvidersOpen(false)}
-          />
-        </div>
       </div>
     </Card>
   );

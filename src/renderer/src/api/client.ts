@@ -40,6 +40,8 @@ import type {
   TerminalSession,
   TemplateDeployResult,
   ToastPayload,
+  ProxySnapshot,
+  ProxyTestResult,
   TunnelSnapshot,
   WolWakeResult,
   DiscoveryInterface,
@@ -80,6 +82,8 @@ import type {
   AiProviderInput,
   AssistantCreateConversationInput,
   AssistantUpdateConversationInput,
+  ProxyProfileInput,
+  ProxyTestInput,
 } from "@shared/schemas";
 import type { MeridianEvent } from "@shared/ipc";
 
@@ -787,6 +791,45 @@ export const api = {
     note?: string,
   ): Promise<void> {
     return call(() => bridge().assistant.resolveTool(requestId, decision, note));
+  },
+
+  /* proxy profiles (T10e) */
+  listProxies(): Promise<ProxySnapshot[]> {
+    return call(() => bridge().proxies.list());
+  },
+  saveProxy(
+    input: ProxyProfileInput,
+    id?: string,
+    options?: { clearPassword?: boolean },
+  ): Promise<ProxySnapshot> {
+    return call(() => bridge().proxies.save(input, id, options));
+  },
+  removeProxy(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().proxies.remove(id));
+  },
+  deleteProxy(id: string): Promise<{ deleted: true }> {
+    return call(() => bridge().proxies.remove(id));
+  },
+  testProxy(input: ProxyTestInput): Promise<ProxyTestResult> {
+    return call(() => bridge().proxies.test(input));
+  },
+  proxies: {
+    list(): Promise<ProxySnapshot[]> {
+      return call(() => bridge().proxies.list());
+    },
+    save(
+      input: ProxyProfileInput,
+      id?: string,
+      options?: { clearPassword?: boolean },
+    ): Promise<ProxySnapshot> {
+      return call(() => bridge().proxies.save(input, id, options));
+    },
+    remove(id: string): Promise<{ deleted: true }> {
+      return call(() => bridge().proxies.remove(id));
+    },
+    test(input: ProxyTestInput): Promise<ProxyTestResult> {
+      return call(() => bridge().proxies.test(input));
+    },
   },
 
   /* events */

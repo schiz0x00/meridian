@@ -29,6 +29,7 @@ function nonEmpty(value: string | undefined): boolean {
 
 export { toServerSnapshot } from "../services/inventory";
 import { toServerSnapshot } from "../services/inventory";
+import { toProxySnapshot } from "../services/proxies";
 
 function toProviderSnapshot(provider: {
   id: string;
@@ -138,6 +139,7 @@ function buildBootstrap(ctx: IpcContext): BootstrapSnapshot {
     window: { maximized: getMainWindow()?.isMaximized() ?? false },
     monitoring,
     secrets: secretsStatus(ctx),
+    proxyProfiles: state.proxyProfiles.map(toProxySnapshot),
   };
 }
 

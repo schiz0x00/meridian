@@ -241,6 +241,48 @@ export const proxySchema = z.object({
   password: z.string().max(4096).optional(),
 });
 
+/* Proxy profiles (T10e): save/test payloads. `authType` is accepted for
+ * compatibility with ProxyProfile but only SOCKS5 user/password (or no)
+ * auth is supported; the service rejects "key". A blank/absent `password`
+ * keeps the stored secret on update unless `clearPassword` is set. */
+export const proxyInputSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  host: hostSchema,
+  port: portSchema,
+  authType: authTypeSchema.optional(),
+  username: z.string().trim().max(128).optional(),
+  password: z.string().max(4096).optional(),
+});
+
+export const proxySaveSchema = z.object({
+  input: proxyInputSchema,
+  id: idSchema.optional(),
+  clearPassword: z.boolean().default(false),
+});
+
+export const proxyDeleteSchema = z.object({ id: idSchema });
+
+export const proxyTestSchema = z
+  .object({
+    id: idSchema.optional(),
+    input: proxyInputSchema.optional(),
+    clearPassword: z.boolean().optional(),
+    targetServerId: idSchema.optional(),
+    targetHost: hostSchema.optional(),
+    targetPort: portSchema.optional(),
+  })
+  .refine((v) => v.id !== undefined || v.input !== undefined, {
+    message: "Either a proxy id or proxy input is required",
+  })
+  .refine((v) => (v.targetHost === undefined) === (v.targetPort === undefined), {
+    message: "Target host and port must be provided together",
+  });
+
+export type ProxyProfileInput = z.infer<typeof proxyInputSchema>;
+export type ProxySaveInput = z.infer<typeof proxySaveSchema>;
+export type ProxyDeleteInput = z.infer<typeof proxyDeleteSchema>;
+export type ProxyTestInput = z.infer<typeof proxyTestSchema>;
+
 /* -------------------------------------------------------------------------- */
 /* Backup                                                                      */
 /* -------------------------------------------------------------------------- */

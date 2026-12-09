@@ -311,6 +311,41 @@ export interface ProxyProfile {
   updatedAt: IsoTimestamp;
 }
 
+/** Proxy record safe to send to the renderer (T10e): no secret or secret ref. */
+export interface ProxySnapshot {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  authType: AuthType;
+  username: string;
+  hasPassword: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+/** One stage of a staged proxy test (T10e). */
+export interface ProxyTestStage {
+  id: "tcp" | "greeting" | "connect";
+  label: string;
+  status: "ok" | "failed" | "skipped";
+  durationMs?: number;
+  message?: string;
+}
+
+/** Result of `proxies.test` (T10e): stage-by-stage SOCKS5 probe. */
+export interface ProxyTestResult {
+  ok: boolean;
+  reachable: boolean;
+  authenticated: boolean;
+  connected: boolean;
+  latencyMs: number;
+  target: { host: string; port: number };
+  proxy: { host: string; port: number };
+  stages: ProxyTestStage[];
+  error?: { code: string; message: string };
+}
+
 export interface HostKeyInfo {
   host: string;
   port: number;
@@ -1048,6 +1083,8 @@ export interface BootstrapSnapshot {
   appLocked?: boolean;
   /** T8c (additive): lock status when the normal snapshot is redacted. */
   lock?: LockStatus;
+  /** T10e (additive): redacted proxy profiles (absent on redacted snapshot). */
+  proxyProfiles?: ProxySnapshot[];
 }
 
 /* -------------------------------------------------------------------------- */

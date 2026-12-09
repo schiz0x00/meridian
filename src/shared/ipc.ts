@@ -13,6 +13,8 @@ import type {
   ServersCreateManyInput,
   SettingsPatch,
   TunnelInput,
+  ProxyProfileInput,
+  ProxyTestInput,
   SnippetInput,
   WindowAction,
   WolWakeInputPayload,
@@ -52,6 +54,8 @@ import type {
   MonitoringState,
   ProcessInfo,
   ProcessSignal,
+  ProxySnapshot,
+  ProxyTestResult,
   ServerRuntimeSnapshot,
   ServerSnapshot,
   ScriptBatch,
@@ -229,6 +233,11 @@ export const IPC = {
   /* Security backend (T8c): audit log */
   auditList: "audit:list",
   auditClear: "audit:clear",
+  /* Proxy profiles (T10e) */
+  proxiesList: "proxies:list",
+  proxiesSave: "proxies:save",
+  proxiesDelete: "proxies:delete",
+  proxiesTest: "proxies:test",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -379,6 +388,8 @@ export type MeridianEvent =
   /* Security backend (T8c) */
   | { type: "lock:state"; status: LockStatus }
   | { type: "audit:appended"; entry: AuditEntry }
+  /* Proxy profiles (T10e) */
+  | { type: "proxies:changed"; proxies: ProxySnapshot[] }
   /* Native shell (T10d): application-menu actions and notification clicks.
      Actions are handled by the renderer via its existing navigation/actions;
      `alertId`/`batchId` carry notification-click navigation targets. */
@@ -801,6 +812,17 @@ export interface MeridianApi {
       decision: "approve" | "deny",
       note?: string,
     ): Promise<void>;
+  };
+  /* Proxy profiles (T10e) */
+  readonly proxies: {
+    list(): Promise<ProxySnapshot[]>;
+    save(
+      input: ProxyProfileInput,
+      id?: string,
+      options?: { clearPassword?: boolean },
+    ): Promise<ProxySnapshot>;
+    remove(id: string): Promise<{ deleted: true }>;
+    test(input: ProxyTestInput): Promise<ProxyTestResult>;
   };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }

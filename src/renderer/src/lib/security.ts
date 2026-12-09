@@ -167,6 +167,8 @@ const AUDIT_LABELS: Record<string, string> = {
   "server.create": "Server created",
   "server.createMany": "Servers added in bulk",
   "server.update": "Server updated",
+  "proxy.save": "Proxy profile saved",
+  "proxy.delete": "Proxy profile deleted",
   "server.delete": "Server deleted",
   "key.generate": "Key generated",
   "key.import": "Key imported",

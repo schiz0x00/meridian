@@ -140,6 +140,17 @@ export const AUDIT_DESCRIPTORS: AuditDescriptor[] = [
     action: "key.install",
     target: (p) => joinParts(str(rec(p).keyId), str(rec(p).serverId)),
   }),
+  /* Proxy profiles (T10e): name only, never credentials */
+  d({
+    channel: IPC.proxiesSave,
+    action: "proxy.save",
+    target: (p) => short(str(inputRec(p).name) ?? str(inputRec(p).host)),
+  }),
+  d({
+    channel: IPC.proxiesDelete,
+    action: "proxy.delete",
+    target: (p) => short(str(rec(p).id)),
+  }),
   /* Host keys */
   d({
     channel: IPC.hostKeysAccept,

@@ -43,6 +43,8 @@ import { registerContainersIpc } from "./containers";
 import { ScriptsService } from "../scripts/service";
 import { registerScriptsIpc } from "./scripts";
 import { InventoryService } from "../services/inventory";
+import { ProxyService } from "../services/proxies";
+import { registerProxiesIpc } from "./proxies";
 import { KeyService } from "../services/keys";
 import { MetricsService } from "../metrics/service";
 import { registerMetricsIpc } from "./metrics";
@@ -75,6 +77,8 @@ export interface IpcContext {
   scriptsService?: ScriptsService;
   /* Assistant (T8a) */
   assistantService?: AssistantService;
+  /* Proxy profiles (T10e) */
+  proxyService?: ProxyService;
   /* Security backend (T8c) */
   lockService?: LockService;
   auditLog?: AuditLog;
@@ -631,6 +635,11 @@ export function registerAllIpc(ctx: IpcContext): void {
     });
   ctx.assistantService = assistant;
 
+  const proxies =
+    ctx.proxyService ??
+    new ProxyService({ store: ctx.store, secrets: ctx.secrets, emit: broadcast });
+  ctx.proxyService = proxies;
+  registerProxiesIpc(ctx, proxies);
   registerServersIpc(ctx, inventory, alerts, tunnels);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);

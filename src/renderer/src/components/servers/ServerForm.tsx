@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
-import type { Group, KeyMeta, ServerSnapshot, ServerTestResult } from "@shared/types";
+import type {
+  Group,
+  KeyMeta,
+  ProxySnapshot,
+  ServerSnapshot,
+  ServerTestResult,
+} from "@shared/types";
 import { api, toMeridianError } from "../../api/client";
 import {
   MAX_CUSTOM_METRICS,
@@ -10,11 +16,14 @@ import {
   firstInvalidServerField,
   isAdvancedServerField,
   serverFormFromSnapshot,
+  serverProxyHelpText,
   validateServerForm,
   visibleServerFieldErrors,
   type ServerFormErrors,
   type ServerFormState,
 } from "../../lib/server-form";
+import { navigate } from "../../lib/router";
+import { useAppStore } from "../../state/app";
 import { useUiStore } from "../../state/ui";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -33,6 +42,8 @@ export interface ServerFormProps {
   servers: ServerSnapshot[];
   groups: Group[];
   keys: KeyMeta[];
+  /** Proxy profiles for the Proxy select; falls back to the app snapshot. */
+  proxies?: ProxySnapshot[];
   /** Prefilled values for create (e.g. from Discovery "Add"). */
   initialValues?: Partial<ServerFormState> | null;
 }
@@ -51,6 +62,7 @@ const FIELD_TESTID: Record<string, string> = {
   tagsText: "server-tags",
   notes: "server-notes",
   jumpServerId: "server-jump-select",
+  proxyId: "server-proxy-select",
   failoverHost: "server-failover-host",
   failoverPort: "server-failover-port",
   failoverJumpServerId: "server-failover-jump-select",
@@ -73,6 +85,7 @@ const SELECT_FIELDS = new Set([
   "authType",
   "keyId",
   "jumpServerId",
+  "proxyId",
   "failoverJumpServerId",
   "containerRuntime",
 ]);
@@ -84,6 +97,7 @@ export function ServerForm({
   servers,
   groups,
   keys,
+  proxies: proxiesProp,
   initialValues,
 }: ServerFormProps) {
   const pushToast = useUiStore((s) => s.pushToast);
@@ -159,6 +173,37 @@ export function ServerForm({
       focus();
     }
   };
+
+  const storeProxies = useAppStore((s) => s.snapshot?.proxyProfiles);
+  const applyProxies = useAppStore((s) => s.applyProxies);
+  const [proxyLoadError, setProxyLoadError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || proxiesProp !== undefined) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await api.listProxies();
+        if (!cancelled) applyProxies(list);
+      } catch (error) {
+        if (!cancelled) setProxyLoadError(toMeridianError(error).message);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, proxiesProp, applyProxies]);
+
+  const proxyOptions = useMemo(
+    () => [
+      { value: "", label: "None" },
+      ...(proxiesProp ?? storeProxies ?? []).map((p) => ({
+        value: p.id,
+        label: p.name,
+        description: `${p.host}:${p.port}`,
+      })),
+    ],
+    [proxiesProp, storeProxies],
+  );
 
   const jumpOptions = useMemo(
     () => [
@@ -608,6 +653,51 @@ export function ServerForm({
                   />
                 )}
               </Field>
+            </div>
+            <div data-testid="server-proxy-select">
+              <Field
+                label="Proxy"
+                error={err("proxyId")}
+                help={
+                  proxyLoadError
+                    ? `Couldn’t load proxy profiles: ${proxyLoadError}`
+                    : serverProxyHelpText(form)
+                }
+              >
+                {(p) => (
+                  <Select
+                    {...p}
+                    label="Proxy"
+                    hideLabel
+                    value={form.proxyId}
+                    onChange={(v) => update({ proxyId: v })}
+                    options={proxyOptions}
+                  />
+                )}
+              </Field>
+              <p className="small">
+                <button
+                  type="button"
+                  className="link-button"
+                  data-testid="server-manage-proxies"
+                  onClick={() => {
+                    onClose();
+                    navigate({ name: "settings", section: "network" });
+                  }}
+                >
+                  Manage proxies…
+                </button>
+              </p>
+              {form.jumpServerId && form.proxyId && (
+                <p
+                  className="muted small"
+                  role="status"
+                  data-testid="server-proxy-precedence"
+                >
+                  Both a jump server and a proxy are set — the jump server will be used;
+                  the proxy will not apply to this hop.
+                </p>
+              )}
             </div>
             <div className="form-grid-2">
               <Field label="Failover host" error={err("failoverHost")}>

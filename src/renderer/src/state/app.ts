@@ -5,6 +5,7 @@ import type {
   Group,
   KeyMeta,
   KnownHostSnapshot,
+  ProxySnapshot,
   ServerSnapshot,
   Settings,
 } from "@shared/types";
@@ -26,6 +27,7 @@ interface AppState {
   applyGroups: (groups: Group[]) => void;
   applyKeys: (keys: KeyMeta[]) => void;
   applyKnownHosts: (knownHosts: KnownHostSnapshot[]) => void;
+  applyProxies: (proxies: ProxySnapshot[]) => void;
   applyAlertRules: (rules: AlertRule[]) => void;
   setSnapshot: (snapshot: BootstrapSnapshot) => void;
 }
@@ -131,6 +133,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyKnownHosts(knownHosts: KnownHostSnapshot[]) {
     const current = get().snapshot;
     if (current) set({ snapshot: { ...current, knownHosts } });
+  },
+
+  applyProxies(proxies: ProxySnapshot[]) {
+    const current = get().snapshot;
+    if (current) set({ snapshot: { ...current, proxyProfiles: proxies } });
   },
 
   applyAlertRules(rules: AlertRule[]) {

@@ -119,7 +119,7 @@ describe("round trip", () => {
 });
 
 describe("SETTINGS_SECTIONS", () => {
-  it("has all nine sections", () => {
+  it("has all ten sections", () => {
     expect(SETTINGS_SECTIONS).toEqual([
       "appearance",
       "monitoring",
@@ -127,6 +127,7 @@ describe("SETTINGS_SECTIONS", () => {
       "security",
       "notifications",
       "network",
+      "assistant",
       "data",
       "logs",
       "about",

@@ -32,6 +32,7 @@ export const SETTINGS_SECTIONS = [
   "security",
   "notifications",
   "network",
+  "assistant",
   "data",
   "logs",
   "about",

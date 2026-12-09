@@ -151,6 +151,10 @@ export function subscribeEvents(): () => void {
         useAppStore.getState().applyKnownHosts(event.knownHosts);
         break;
       }
+      case "proxies:changed": {
+        useAppStore.getState().applyProxies(event.proxies);
+        break;
+      }
       case "sftp:transfer": {
         useFilesStore.getState().applyTransfer(event.transfer);
         break;

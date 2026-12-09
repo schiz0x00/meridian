@@ -47,7 +47,7 @@ export interface ServerFormState {
   wolMac: string;
   wolBroadcast: string;
   terminalType: TerminalType;
-  /** Preserved from an existing snapshot; not edited in this form. */
+  /** SOCKS5 proxy profile id ("" = none). Edited in the Advanced section. */
   proxyId: string;
   defaultInterface: string;
   hiddenDisks: string[];
@@ -449,6 +449,7 @@ function formFieldForPath(path: string[]): string | null {
   }
   if (path[0] === "tags") return "tagsText";
   if (path[0] === "jumpServerId") return "jumpServerId";
+  if (path[0] === "proxyId") return "proxyId";
   return path[0] ?? null;
 }
 
@@ -470,6 +471,7 @@ export const SERVER_FORM_FIELD_ORDER = [
   "tagsText",
   "notes",
   "jumpServerId",
+  "proxyId",
   "failoverHost",
   "failoverPort",
   "failoverJumpServerId",
@@ -486,6 +488,7 @@ export type ServerFormField = (typeof SERVER_FORM_FIELD_ORDER)[number];
 /** Fields rendered inside the collapsible "Advanced" section. */
 export const ADVANCED_SERVER_FORM_FIELDS: readonly ServerFormField[] = [
   "jumpServerId",
+  "proxyId",
   "failoverHost",
   "failoverPort",
   "failoverJumpServerId",
@@ -535,6 +538,37 @@ export function visibleServerFieldErrors(
     if (isTouched && message) visible[field] = message;
   }
   return visible;
+}
+
+/**
+ * Inline precedence help for the Proxy field, mirroring
+ * `SshConnection.resolveSocket` in the main process: a jump server takes
+ * precedence over a SOCKS5 proxy; only when no jump server is set does the
+ * proxy apply. On a network/timeout failure of the primary target the
+ * failover target is tried once — its own jump server (if set) takes
+ * precedence there too, otherwise this server's proxy still applies.
+ */
+export function serverProxyHelpText(state: ServerFormState): string {
+  const hasJump = Boolean(state.jumpServerId.trim());
+  const hasProxy = Boolean(state.proxyId.trim());
+  let text: string;
+  if (hasJump && hasProxy) {
+    text =
+      "Both a jump server and a proxy are set: the jump server will be used and the proxy will not apply to this hop — a jump server takes precedence over a proxy.";
+  } else if (hasProxy) {
+    text =
+      "Connections route through this SOCKS5 proxy. A jump server, if set, takes precedence over the proxy.";
+  } else if (hasJump) {
+    text = "A jump server takes precedence over a proxy when both are set.";
+  } else {
+    text =
+      "Optional SOCKS5 proxy profile. A jump server takes precedence over a proxy when both are set.";
+  }
+  if (state.failoverHost.trim()) {
+    text +=
+      " If the primary target fails, the failover is tried once; its jump server (if set) takes precedence, otherwise this proxy still applies.";
+  }
+  return text;
 }
 
 /**

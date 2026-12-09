@@ -42,12 +42,26 @@ test("window size persists across relaunch with the same user-data dir (T10d M1)
   try {
     app = await _electron.launch({ args: ["."], env });
     await firstWindow(app);
-    await app.evaluate(({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows()[0]!;
-      win.setSize(1100, 760);
-    });
-    // Debounced persist (250ms) + store flush on close writes the bounds.
-    await expect.poll(async () => (await windowSize(app!)).width).toBe(1100);
+    // Resize only once the window is shown: a resize that lands before the
+    // first show is overwritten by the creation size when the window maps
+    // (seen as an intermittent 1440 under xvfb). A person cannot resize a
+    // window that is not on screen yet, so this is the realistic order.
+    await expect
+      .poll(() =>
+        app!.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]!.isVisible(),
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(async () => {
+        await app!.evaluate(({ BrowserWindow }) => {
+          BrowserWindow.getAllWindows()[0]!.setSize(1100, 760);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return (await windowSize(app!)).width;
+      })
+      .toBe(1100);
     await app.close();
     app = null;
 
