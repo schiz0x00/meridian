@@ -1,6 +1,6 @@
 {
   "name": "meridian",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A desktop console for your SSH servers: live metrics, terminals, files, containers, scripts and alerts. No agent on the servers, no telemetry.",
   "author": "schiz0x00",

@@ -6,6 +6,8 @@ All notable changes to Meridian are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - Passphrase protection for stored credentials on desktops without an OS keychain:
@@ -51,5 +53,6 @@ First public release. Built and tested on Linux; macOS and Windows are untested.
 - **Desktop**: native window controls per platform, tray icon, application menu,
   command palette, keyboard shortcuts, light and dark themes.
 
-[Unreleased]: https://github.com/schiz0x00/meridian/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/schiz0x00/meridian/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/schiz0x00/meridian/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/schiz0x00/meridian/releases/tag/v0.1.0
