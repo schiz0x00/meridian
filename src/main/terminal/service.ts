@@ -270,6 +270,7 @@ export class TerminalService {
       // Pool placement + channel-open retry live in the manager; the
       // returned lease names the exact connection holding this shell.
       const opened = await this.connectionManager.openShell(server.id, {
+        interactive: true,
         term: TERMINAL_TYPE,
         cols: input.cols,
         rows: input.rows,

@@ -29,6 +29,7 @@ import type {
   AssistantConversationView,
   AssistantSkill,
   AssistantToolCall,
+  AuthPromptRequest,
   AssistantTurnStatus,
   AssistantUsage,
   AuditEntry,
@@ -253,6 +254,10 @@ export const IPC = {
   proxiesSave: "proxies:save",
   proxiesDelete: "proxies:delete",
   proxiesTest: "proxies:test",
+  /* Interactive sign-in prompts (T12b) */
+  authRespond: "auth:respond",
+  authCancel: "auth:cancel",
+  authSignIn: "auth:signIn",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -415,6 +420,9 @@ export type MeridianEvent =
   /* Native shell (T10d): application-menu actions and notification clicks.
      Actions are handled by the renderer via its existing navigation/actions;
      `alertId`/`batchId` carry notification-click navigation targets. */
+  /* Interactive sign-in prompts (T12b): server text only, never secrets. */
+  | ({ type: "auth:prompt" } & AuthPromptRequest)
+  | { type: "auth:done"; requestId: string }
   | {
       type: "menu:action";
       action: MenuActionId;
@@ -872,6 +880,12 @@ export interface MeridianApi {
     ): Promise<ProxySnapshot>;
     remove(id: string): Promise<{ deleted: true }>;
     test(input: ProxyTestInput): Promise<ProxyTestResult>;
+  };
+  /* Interactive sign-in prompts (T12b). Answers go main-only, never logged. */
+  readonly auth: {
+    respond(requestId: string, answers: string[]): Promise<void>;
+    cancel(requestId: string): Promise<void>;
+    signIn(serverId: string): Promise<{ signedIn: true }>;
   };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }

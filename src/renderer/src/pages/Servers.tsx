@@ -32,6 +32,7 @@ import { BatchAddDialog } from "../components/BatchAddDialog";
 import { WakeServerButton } from "../components/WakeServerButton";
 import { api, toMeridianError } from "../api/client";
 import { HealthBadge } from "../components/HealthBadge";
+import { SignInControl } from "../components/security/SignInControl";
 import { useAppStore } from "../state/app";
 import { useMetricsStore } from "../state/metrics";
 import { useUiStore } from "../state/ui";
@@ -465,107 +466,108 @@ export function Servers() {
           </div>
         </div>
 
-        {servers.length > 0 && (
-          <div
-            className="filter-bar"
-            role="group"
-            aria-label="Server group and tag filters"
-          >
-            {groups.length > 0 && (
-              <div className="filter-bar__chips" aria-label="Group filter">
-                {groups.map((g) => (
-                  <Chip
-                    key={g.id}
-                    active={activeGroups.includes(g.id)}
-                    onClick={() =>
-                      setActiveGroups((prev) =>
-                        prev.includes(g.id)
-                          ? prev.filter((x) => x !== g.id)
-                          : [...prev, g.id],
-                      )
-                    }
-                  >
-                    {g.name}
-                  </Chip>
-                ))}
-              </div>
-            )}
-            {allTags.length > 0 && (
-              <div className="filter-bar__chips" aria-label="Tag filter">
-                {allTags.map((t) => (
-                  <Chip
-                    key={t}
-                    active={activeTags.includes(t)}
-                    onClick={() =>
-                      setActiveTags((prev) =>
-                        prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
-                      )
-                    }
-                  >
-                    {t}
-                  </Chip>
-                ))}
-              </div>
-            )}
-            {hasActiveFilters && (
-              <>
-                <div
-                  className="filter-bar__chips"
-                  aria-label="Active filters"
-                  data-testid="servers-active-filters"
-                >
-                  {query.trim() && (
-                    <Chip onRemove={() => setQuery("")} removeLabel="Clear search">
-                      “{query.trim()}”
+        {servers.length > 0 &&
+          (groups.length > 0 || allTags.length > 0 || hasActiveFilters) && (
+            <div
+              className="filter-bar"
+              role="group"
+              aria-label="Server group and tag filters"
+            >
+              {groups.length > 0 && (
+                <div className="filter-bar__chips" aria-label="Group filter">
+                  {groups.map((g) => (
+                    <Chip
+                      key={g.id}
+                      active={activeGroups.includes(g.id)}
+                      onClick={() =>
+                        setActiveGroups((prev) =>
+                          prev.includes(g.id)
+                            ? prev.filter((x) => x !== g.id)
+                            : [...prev, g.id],
+                        )
+                      }
+                    >
+                      {g.name}
                     </Chip>
-                  )}
-                  {activeGroups.map((gid) => {
-                    const g = groups.find((x) => x.id === gid);
-                    return g ? (
-                      <Chip
-                        key={gid}
-                        onRemove={() =>
-                          setActiveGroups((prev) => prev.filter((x) => x !== gid))
-                        }
-                        removeLabel={`Remove group filter ${g.name}`}
-                      >
-                        {g.name}
-                      </Chip>
-                    ) : null;
-                  })}
-                  {activeTags.map((t) => (
+                  ))}
+                </div>
+              )}
+              {allTags.length > 0 && (
+                <div className="filter-bar__chips" aria-label="Tag filter">
+                  {allTags.map((t) => (
                     <Chip
                       key={t}
-                      onRemove={() =>
-                        setActiveTags((prev) => prev.filter((x) => x !== t))
+                      active={activeTags.includes(t)}
+                      onClick={() =>
+                        setActiveTags((prev) =>
+                          prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
+                        )
                       }
-                      removeLabel={`Remove tag filter ${t}`}
                     >
                       {t}
                     </Chip>
                   ))}
-                  {statusFilter !== "all" && (
-                    <Chip
-                      onRemove={() => setStatusFilter("all")}
-                      removeLabel="Clear status filter"
-                    >
-                      {statusOptions.find((o) => o.value === statusFilter)?.label ??
-                        statusFilter}
-                    </Chip>
-                  )}
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-testid="servers-clear-filters"
-                  onClick={clearFilters}
-                >
-                  Clear filters
-                </Button>
-              </>
-            )}
-          </div>
-        )}
+              )}
+              {hasActiveFilters && (
+                <>
+                  <div
+                    className="filter-bar__chips"
+                    aria-label="Active filters"
+                    data-testid="servers-active-filters"
+                  >
+                    {query.trim() && (
+                      <Chip onRemove={() => setQuery("")} removeLabel="Clear search">
+                        “{query.trim()}”
+                      </Chip>
+                    )}
+                    {activeGroups.map((gid) => {
+                      const g = groups.find((x) => x.id === gid);
+                      return g ? (
+                        <Chip
+                          key={gid}
+                          onRemove={() =>
+                            setActiveGroups((prev) => prev.filter((x) => x !== gid))
+                          }
+                          removeLabel={`Remove group filter ${g.name}`}
+                        >
+                          {g.name}
+                        </Chip>
+                      ) : null;
+                    })}
+                    {activeTags.map((t) => (
+                      <Chip
+                        key={t}
+                        onRemove={() =>
+                          setActiveTags((prev) => prev.filter((x) => x !== t))
+                        }
+                        removeLabel={`Remove tag filter ${t}`}
+                      >
+                        {t}
+                      </Chip>
+                    ))}
+                    {statusFilter !== "all" && (
+                      <Chip
+                        onRemove={() => setStatusFilter("all")}
+                        removeLabel="Clear status filter"
+                      >
+                        {statusOptions.find((o) => o.value === statusFilter)?.label ??
+                          statusFilter}
+                      </Chip>
+                    )}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-testid="servers-clear-filters"
+                    onClick={clearFilters}
+                  >
+                    Clear filters
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
 
         {servers.length === 0 ? (
           <Card>
@@ -748,6 +750,16 @@ function ServerStatusCell({ server }: { server: ServerSnapshot }) {
     return (
       <span data-testid={`server-status-${server.id}`}>
         <StatusDot status="connecting" label="Connecting" />
+      </span>
+    );
+  }
+  if (runtime.needsSignIn) {
+    return (
+      <span className="needs-sign-in-cell" data-testid={`server-status-${server.id}`}>
+        <Badge tone="amber" dot>
+          Sign-in needed
+        </Badge>
+        <SignInControl serverId={server.id} />
       </span>
     );
   }

@@ -21,6 +21,7 @@ import {
 } from "../../lib/shortcuts";
 import { navigate } from "../../lib/router";
 import { useLockStore } from "../../state/lock";
+import { AuthPromptDialog } from "../security/AuthPromptDialog";
 
 export interface AppShellProps {
   children: ReactNode;
@@ -178,6 +179,7 @@ export function AppShell({ children }: AppShellProps) {
       </div>
       <StatusBar />
       <CommandPalette />
+      <AuthPromptDialog />
       <ShortcutsDialog />
       <Toasts />
       <GlobalLayer />

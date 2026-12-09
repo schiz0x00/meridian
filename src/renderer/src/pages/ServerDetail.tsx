@@ -77,6 +77,7 @@ import {
   type HistoryRange,
 } from "../lib/fleet";
 import { api, toMeridianError } from "../api/client";
+import { SignInControl } from "../components/security/SignInControl";
 import { buildServerInput, serverFormFromSnapshot } from "../lib/server-form";
 import { Checkbox } from "../components/ui/Checkbox";
 import { Select } from "../components/ui/Select";
@@ -257,6 +258,21 @@ export function ServerDetail({ id }: { id: string }) {
         }
       />
 
+      {runtime?.needsSignIn && !(isError && !server.containersEnabled) && (
+        <Card data-testid="detail-needs-sign-in">
+          <span className="needs-sign-in-cell">
+            <Badge tone="amber" dot>
+              Sign-in needed
+            </Badge>
+            <SignInControl serverId={server.id} />
+          </span>
+          <p className="muted small">
+            This server asked a sign-in question that background monitoring cannot
+            answer.
+          </p>
+        </Card>
+      )}
+
       <div className="page__body server-detail">
         <div className="server-detail__main">
           <section className="hero-metrics" aria-label="Live metrics">
@@ -338,17 +354,29 @@ export function ServerDetail({ id }: { id: string }) {
                 role="alert"
                 data-testid="detail-error"
               >
-                <HealthBadge state={runtime.health.state} />
-                <p className="runtime-error__code mono">
-                  {runtime.lastError?.code ?? "ERROR"}
-                </p>
-                <p>{runtime.lastError?.message ?? "Connection failed."}</p>
-                {isHostKeyOrAuthError(runtime.lastError?.code) && (
-                  <p className="muted small">
-                    The host key or credentials need attention before monitoring can
-                    continue.
+                {runtime.needsSignIn ? (
+                  <span className="needs-sign-in-cell">
+                    <Badge tone="amber" dot>
+                      Sign-in needed
+                    </Badge>
+                    <SignInControl serverId={server.id} />
+                  </span>
+                ) : (
+                  <HealthBadge state={runtime.health.state} />
+                )}
+                {!runtime.needsSignIn && (
+                  <p className="runtime-error__code mono">
+                    {runtime.lastError?.code ?? "ERROR"}
                   </p>
                 )}
+                <p>{runtime.lastError?.message ?? "Connection failed."}</p>
+                {!runtime.needsSignIn &&
+                  isHostKeyOrAuthError(runtime.lastError?.code) && (
+                    <p className="muted small">
+                      The host key or credentials need attention before monitoring can
+                      continue.
+                    </p>
+                  )}
                 <RuntimeErrorActions runtime={runtime} testIdPrefix="detail" />
               </div>
             </Card>

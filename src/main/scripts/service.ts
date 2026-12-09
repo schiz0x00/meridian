@@ -1084,6 +1084,7 @@ export class ScriptsService {
       handle = await this.connectionManager.execStream(
         summary.serverId,
         buildStdinWrapperCommand(summary.id, entry.commandText),
+        { interactive: true },
       );
     } catch (error) {
       this.finishRunWithError(entry, run, error);
@@ -1111,6 +1112,7 @@ export class ScriptsService {
         handle = await this.connectionManager.execStream(
           summary.serverId,
           buildHeredocWrapperCommand(summary.id, entry.commandText),
+          { interactive: true },
         );
       } catch (error) {
         this.finishRunWithError(entry, run, error);

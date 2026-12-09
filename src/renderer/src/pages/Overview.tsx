@@ -41,6 +41,7 @@ import { AreaChart } from "../components/ui/AreaChart";
 import { RingGauge } from "../components/ui/RingGauge";
 import { Sparkline } from "../components/ui/Sparkline";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
+import { SignInControl } from "../components/security/SignInControl";
 import {
   FirstRunGuide,
   isFirstRunDismissed,
@@ -982,14 +983,25 @@ function ServerCard({
           data-testid={`card-error-${server.id}`}
           role="alert"
         >
-          <HealthBadge state={health} />
-          <p className="runtime-error__code mono">
-            {runtime.lastError?.code ?? "ERROR"}
-          </p>
+          {runtime.needsSignIn ? (
+            <span className="needs-sign-in-cell">
+              <Badge tone="amber" dot>
+                Sign-in needed
+              </Badge>
+              <SignInControl serverId={server.id} />
+            </span>
+          ) : (
+            <HealthBadge state={health} />
+          )}
+          {!runtime.needsSignIn && (
+            <p className="runtime-error__code mono">
+              {runtime.lastError?.code ?? "ERROR"}
+            </p>
+          )}
           <p className="runtime-error__message small">
             {runtime.lastError?.message ?? "Connection failed."}
           </p>
-          {needsReview && (
+          {!runtime.needsSignIn && needsReview && (
             <p className="muted small">
               Check the host key or credentials for this server.
             </p>

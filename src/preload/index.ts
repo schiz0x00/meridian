@@ -559,6 +559,13 @@ const api: MeridianApi = {
     remove: (id: string) => invoke(IPC.proxiesDelete, { id }),
     test: (input: ProxyTestInput) => invoke(IPC.proxiesTest, input),
   },
+  /* Interactive sign-in prompts (T12b) */
+  auth: {
+    respond: (requestId: string, answers: string[]) =>
+      invoke(IPC.authRespond, { requestId, answers }),
+    cancel: (requestId: string) => invoke(IPC.authCancel, { requestId }),
+    signIn: (serverId: string) => invoke(IPC.authSignIn, { serverId }),
+  },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {
       if (isMeridianEvent(payload)) listener(payload);

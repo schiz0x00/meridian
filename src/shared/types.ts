@@ -854,12 +854,38 @@ export interface MetricHistoryPoint {
   diskWrite: number;
 }
 
+/* Interactive sign-in prompts (T12b) --------------------------------------- */
+
+/** One server prompt shown in the sign-in dialog. Untrusted plain text. */
+export interface AuthPromptPrompt {
+  text: string;
+  echo: boolean;
+}
+
+/** A keyboard-interactive prompt request sent to the renderer (no secrets). */
+export interface AuthPromptRequest {
+  requestId: string;
+  serverId: string;
+  serverName: string;
+  username: string;
+  host: string;
+  name?: string;
+  instructions?: string;
+  prompts: AuthPromptPrompt[];
+  /** Time the user has to answer once shown (ms). */
+  timeoutMs: number;
+  /** Epoch ms deadline once shown. */
+  expiresAt: number;
+}
+
 export interface ServerRuntimeSnapshot {
   serverId: string;
   status: ServerStatus;
   health: HealthAssessment;
   latencyMs: number | null;
   lastSample: MetricSample | null;
+  /** T12b (additive): last background failure needs an interactive sign-in. */
+  needsSignIn?: boolean;
   /** T10d (M6b, additive): latest containers overview when fetched for
    * container alert rules; absent means "unknown" for those rules. */
   containers?: DockerContainer[];

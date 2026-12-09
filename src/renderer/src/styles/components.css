@@ -506,6 +506,7 @@
   border: 1px solid var(--line);
   background: var(--surface-2);
   color: var(--text-2);
+  white-space: nowrap;
 }
 
 .badge--mint {
@@ -977,6 +978,7 @@ button.chip {
 .data-table-wrap {
   width: 100%;
   overflow-x: auto;
+  container: data-table / inline-size;
 }
 .data-table {
   width: 100%;
@@ -1046,6 +1048,24 @@ button.chip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+/* A narrow table tightens its cell padding before it has to scroll. */
+@container data-table (max-width: 1039px) {
+  .data-table thead th,
+  .data-table td {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+}
+/* With room to spare, names stay on one line (very long ones are cut with
+   an ellipsis); in a narrow table they may wrap instead of forcing a scroll. */
+@container data-table (min-width: 1040px) {
+  .cell-name > span:last-child {
+    max-width: 28ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 .row-actions {
   display: inline-flex;

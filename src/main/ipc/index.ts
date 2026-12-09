@@ -61,6 +61,8 @@ import { TunnelService } from "../tunnels/service";
 import { WolService } from "../wol/wol";
 import { decideNotification } from "../notifications";
 import type { NotificationDecision } from "../notifications";
+import { AuthPromptBroker } from "../ssh/auth-prompt";
+import { registerAuthIpc } from "./auth";
 import { focusMainWindow, getMainWindow } from "../window";
 import type { Settings } from "../../shared/types";
 
@@ -91,6 +93,8 @@ export interface IpcContext {
   /** T12a: notified after the secret store is passphrase-unlocked, so
    * startup work that read secrets while locked (tray snapshots) resumes. */
   onSecretsUnlocked?: () => void;
+  /* T12b: interactive sign-in prompt broker. */
+  authPromptBroker?: AuthPromptBroker;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -137,6 +141,9 @@ export const registeredScriptsServices: ScriptsService[] = [];
 
 /** Assistant services (T8a) created by registerAllIpc; shut down on app quit. */
 export const registeredAssistantServices: AssistantService[] = [];
+
+/** Sign-in prompt brokers (T12b) created by registerAllIpc; shut down on quit. */
+export const registeredAuthPromptBrokers: AuthPromptBroker[] = [];
 
 /* -------------------------------------------------------------------------- */
 /* Security backend (T8c): active lock + audit singletons                      */
@@ -269,6 +276,10 @@ export async function closeAllConnections(): Promise<void> {
   const assistantServices = [...registeredAssistantServices];
   registeredAssistantServices.length = 0;
   await Promise.all(assistantServices.map((s) => s.shutdown().catch(() => undefined)));
+  // T12b: fail any prompt still waiting for the user before closing sockets.
+  const brokers = [...registeredAuthPromptBrokers];
+  registeredAuthPromptBrokers.length = 0;
+  for (const broker of brokers) broker.shutdown();
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -472,12 +483,18 @@ export function registerAllIpc(ctx: IpcContext): void {
   // One shared connection pool + inventory/key/metrics services for the
   // whole app. Created before the app handlers so bootstrap can read the
   // live monitoring state from the metrics service.
+  const authPromptBroker =
+    ctx.authPromptBroker ??
+    new AuthPromptBroker({ emit: broadcast, isLocked: () => isAppLockedNow() });
+  ctx.authPromptBroker = authPromptBroker;
+  ctx.connectionManager?.setAuthPromptBroker(authPromptBroker);
   const connectionManager =
     ctx.connectionManager ??
     new ConnectionManager({
       store: ctx.store,
       secrets: ctx.secrets,
       logger: ctx.logger,
+      authPromptBroker,
     });
   const inventory = new InventoryService({
     store: ctx.store,
@@ -485,6 +502,7 @@ export function registerAllIpc(ctx: IpcContext): void {
     logger: ctx.logger,
     emit: broadcast,
     connectionManager,
+    authPromptBroker,
   });
   const keys = new KeyService({
     store: ctx.store,
@@ -691,6 +709,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   void tunnels.startAutoStart().catch(() => undefined);
   registerScriptsIpc(ctx, scripts);
   registerAssistantIpc(ctx, assistant);
+  registerAuthIpc(ctx, authPromptBroker, connectionManager);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
@@ -703,4 +722,5 @@ export function registerAllIpc(ctx: IpcContext): void {
   registeredDiscoveryServices.push(discovery);
   registeredScriptsServices.push(scripts);
   registeredAssistantServices.push(assistant);
+  registeredAuthPromptBrokers.push(authPromptBroker);
 }

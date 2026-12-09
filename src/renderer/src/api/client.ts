@@ -871,6 +871,17 @@ export const api = {
     },
   },
 
+  /* interactive sign-in prompts (T12b) */
+  authRespond(requestId: string, answers: string[]): Promise<void> {
+    return call(() => bridge().auth.respond(requestId, answers));
+  },
+  authCancel(requestId: string): Promise<void> {
+    return call(() => bridge().auth.cancel(requestId));
+  },
+  authSignIn(serverId: string): Promise<{ signedIn: true }> {
+    return call(() => bridge().auth.signIn(serverId));
+  },
+
   /* events */
   onEvent(listener: (event: MeridianEvent) => void): () => void {
     return bridge().onEvent(listener);

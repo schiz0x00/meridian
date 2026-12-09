@@ -22,6 +22,7 @@ import { SshConnection } from "../ssh/connection";
 import { ConnectionManager } from "../ssh/connection-manager";
 import { normalizeSshError } from "../ssh/errors";
 import type { SshLogger } from "../ssh/connection";
+import type { AuthPromptBroker } from "../ssh/auth-prompt";
 
 /* -------------------------------------------------------------------------- */
 /* Secret refs (deterministic per record)                                      */
@@ -67,6 +68,8 @@ export interface InventoryServiceDeps {
   emit: EventEmitter;
   connectionManager?: ConnectionManager;
   connectTimeoutMs?: number;
+  /** T12b: interactive prompts for the server-form test connection. */
+  authPromptBroker?: AuthPromptBroker;
 }
 
 const DEFAULT_KEEPALIVE_SECONDS = 30;
@@ -77,6 +80,7 @@ export class InventoryService {
   readonly logger: SshLogger;
   readonly emit: EventEmitter;
   readonly connectionManager: ConnectionManager;
+  private readonly authPromptBroker?: AuthPromptBroker;
 
   constructor(deps: InventoryServiceDeps) {
     this.store = deps.store;
@@ -92,7 +96,9 @@ export class InventoryService {
         ...(deps.connectTimeoutMs !== undefined
           ? { connectTimeoutMs: deps.connectTimeoutMs }
           : {}),
+        ...(deps.authPromptBroker ? { authPromptBroker: deps.authPromptBroker } : {}),
       });
+    this.authPromptBroker = deps.authPromptBroker;
   }
 
   /* ---------------------------------------------------------------- */
@@ -541,6 +547,7 @@ export class InventoryService {
       },
       knownHostsState: knownHosts,
       logger: this.logger,
+      ...(this.authPromptBroker ? { authPromptBroker: this.authPromptBroker } : {}),
     });
 
     const base: ServerTestResult = {
@@ -553,7 +560,7 @@ export class InventoryService {
 
     // Key auth requires key material before we even try.
     try {
-      await probeConnection.connect();
+      await probeConnection.connect({ interactive: true });
     } catch (error) {
       const normalized = normalizeSshError(error, {
         operation: "connect",

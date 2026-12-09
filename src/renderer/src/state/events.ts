@@ -15,6 +15,7 @@ import { useLockStore } from "./lock";
 import { useSecretsStore } from "./secrets";
 import { useAuditStore } from "./audit";
 import { useAssistantStore } from "./assistant";
+import { useAuthStore } from "./auth";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -65,6 +66,15 @@ export function subscribeEvents(): () => void {
           message: toast.message,
           durationMs: toast.durationMs,
         });
+        break;
+      }
+      case "auth:prompt": {
+        const { type: _type, ...request } = event;
+        useAuthStore.getState().enqueue(request);
+        break;
+      }
+      case "auth:done": {
+        useAuthStore.getState().resolve(event.requestId);
         break;
       }
       case "lock:state": {

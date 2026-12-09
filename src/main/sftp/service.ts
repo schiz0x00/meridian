@@ -936,7 +936,9 @@ export class SftpService {
       current.opening = (async (): Promise<SFTPWrapper> => {
         // Pool placement + channel-open retry live in the manager; the
         // lease names the exact connection holding this SFTP channel.
-        const opened = await this.connectionManager.openSftp(serverId);
+        const opened = await this.connectionManager.openSftp(serverId, {
+          interactive: true,
+        });
         current.connection = opened.lease.connection;
         current.lease = opened.lease;
         current.refHeld = true;

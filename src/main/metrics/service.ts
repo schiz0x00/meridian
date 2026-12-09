@@ -16,6 +16,7 @@ import type { JsonStore } from "../store/store";
 import type { SshLogger } from "../ssh/connection";
 import type { ConnectionManager } from "../ssh/connection-manager";
 import { isChannelOpenFailure, normalizeSshError } from "../ssh/errors";
+import { NEEDS_SIGN_IN_MARKER } from "../ssh/auth-prompt";
 import { PROCESS_SEARCH_COMMAND, buildCollectorCommand } from "./collector";
 import { MetricsHistory } from "./history";
 import {
@@ -464,6 +465,7 @@ export class MetricsService {
         if (existing.snapshot.lastError !== undefined) {
           delete existing.snapshot.lastError;
         }
+        delete existing.snapshot.needsSignIn;
         this.clearTimer(existing);
         if (!this.isPaused() && existing.inflight === null) {
           this.schedule(server.id, this.jitteredIntervalMs());
@@ -640,6 +642,7 @@ export class MetricsService {
       entry.snapshot.lastSample = sample;
       entry.snapshot.latencyMs = latencyMs;
       delete entry.snapshot.lastError;
+      delete entry.snapshot.needsSignIn;
       this.setStatus(entry, "online");
       entry.snapshot.updatedAt = new Date().toISOString();
       entry.snapshot.health = assessHealth({
@@ -689,6 +692,13 @@ export class MetricsService {
     const stale = base > 0 && now - base > OFFLINE_AFTER_MS;
     const status: ServerStatus = stale ? "offline" : "error";
     entry.snapshot.lastError = { code, message };
+    // T12b: a background attempt that needed a user prompt (never shown)
+    // surfaces as "needs sign-in" rather than a generic auth failure.
+    if (code === "AUTH_FAILED" && message.includes(NEEDS_SIGN_IN_MARKER)) {
+      entry.snapshot.needsSignIn = true;
+    } else {
+      delete entry.snapshot.needsSignIn;
+    }
     this.setStatus(entry, status);
     entry.snapshot.updatedAt = new Date(now).toISOString();
     entry.snapshot.health = assessHealth({

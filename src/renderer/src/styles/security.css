@@ -384,6 +384,71 @@
   max-width: 62ch;
 }
 
+/* ------------------------------------------------------------------ */
+/* Interactive sign-in prompts (T12b)                                  */
+/* ------------------------------------------------------------------ */
+
+.auth-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-prompt__context {
+  margin: 0;
+}
+
+.auth-prompt__name {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+  font-size: var(--text-body);
+}
+
+.auth-prompt__instructions {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-small);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.auth-prompt__error,
+.needs-sign-in__error {
+  color: var(--red);
+  font-size: var(--text-small);
+}
+
+.auth-prompt__remaining {
+  margin-right: auto;
+}
+
+.needs-sign-in {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Amber "Sign-in needed" badge with the Sign in button under it; stacking
+   (instead of one long inline row) keeps server-card names on one line. */
+.needs-sign-in-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.server-card {
+  min-width: 0;
+}
+
+.server-card__name {
+  max-width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lock-screen__card {
     box-shadow: none;

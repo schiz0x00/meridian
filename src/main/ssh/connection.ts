@@ -16,6 +16,8 @@ import type { KnownHostsState } from "./host-keys";
 import { verifyHostKey } from "./host-keys";
 import { isChannelOpenFailure, normalizeSshError, sshErrorMessage } from "./errors";
 import type { SshErrorContext } from "./errors";
+import { NEEDS_SIGN_IN_MARKER, isPasswordPrompt } from "./auth-prompt";
+import type { AuthPromptBroker } from "./auth-prompt";
 import type { HostKeyInfo } from "../../shared/types";
 
 /* -------------------------------------------------------------------------- */
@@ -34,6 +36,13 @@ export interface SshConnectionDeps {
   knownHostsState: KnownHostsState;
   logger: SshLogger;
   connectTimeoutMs?: number;
+  /** T12b: broker for interactive keyboard-interactive prompts. */
+  authPromptBroker?: AuthPromptBroker;
+}
+
+export interface ConnectOptions {
+  /** True only for direct user actions; background work stays false. */
+  interactive?: boolean;
 }
 
 export interface ExecResult {
@@ -45,6 +54,8 @@ export interface ExecResult {
 export interface ExecOptions {
   timeoutMs?: number;
   maxBytes?: number;
+  /** T12b: threaded to the connection manager for a fresh connection. */
+  interactive?: boolean;
   /** Called once when the exec channel has opened (the command is about to
    *  run). The connection manager uses it to hand a session reservation
    *  over to the connection's own open-session count. */
@@ -231,6 +242,8 @@ class ExecStreamHandleImpl implements ExecStreamHandle {
 }
 
 export interface ShellOptions {
+  /** T12b: threaded to the connection manager; stripped before ssh2 shell. */
+  interactive?: boolean;
   cols?: number;
   rows?: number;
   term?: string;
@@ -293,6 +306,10 @@ export class SshConnection {
   private readonly knownHostsState: KnownHostsState;
   private readonly logger: SshLogger;
   private readonly connectTimeoutMs: number;
+  private authPromptBroker: AuthPromptBroker | null;
+  private activeInteractive = false;
+  /** T12b: the user answered at least one prompt during this attempt. */
+  private promptAnswered = false;
 
   private client: Client | null = null;
   private jumpConnections: SshConnection[] = [];
@@ -323,6 +340,12 @@ export class SshConnection {
     this.knownHostsState = deps.knownHostsState;
     this.logger = deps.logger;
     this.connectTimeoutMs = deps.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+    this.authPromptBroker = deps.authPromptBroker ?? null;
+  }
+
+  /** T12b: attach/replace the prompt broker (connection-manager wiring). */
+  setAuthPromptBroker(broker: AuthPromptBroker): void {
+    this.authPromptBroker = broker;
   }
 
   get status(): SshConnectionStatus {
@@ -399,8 +422,22 @@ export class SshConnection {
     return this.hostKeyVerdictValue;
   }
 
+  /**
+   * When the user answered a sign-in prompt and the server still refused the
+   * login, say so plainly instead of the generic credentials hint. Logins
+   * where no prompt was answered keep the existing AUTH_FAILED message.
+   */
+  private promptRejectionError(normalized: MeridianError): MeridianError {
+    if (!this.promptAnswered || normalized.code !== "AUTH_FAILED") return normalized;
+    return new MeridianError(
+      "AUTH_FAILED",
+      `${this.server.name} did not accept the answer to its sign-in question. Check the code and try again.`,
+      normalized.details,
+    );
+  }
+
   /** Connect. Resolves transport, verifies host key, authenticates. */
-  async connect(): Promise<void> {
+  async connect(options: ConnectOptions = {}): Promise<void> {
     if (this.statusValue === "ready") return;
     if (this.statusValue === "closed") {
       throw new MeridianError("CANCELLED", "Connection is closed");
@@ -408,7 +445,7 @@ export class SshConnection {
     // Concurrent callers share the single in-flight attempt; a second
     // attempt would overwrite `this.client` and leak the first socket.
     if (this.connectPromise) return this.connectPromise;
-    const attempt = this.attemptConnect();
+    const attempt = this.attemptConnect(options);
     this.connectPromise = attempt;
     try {
       await attempt;
@@ -417,7 +454,9 @@ export class SshConnection {
     }
   }
 
-  private async attemptConnect(): Promise<void> {
+  private async attemptConnect(options: ConnectOptions = {}): Promise<void> {
+    this.activeInteractive = options.interactive === true;
+    this.promptAnswered = false;
     this.statusValue = "connecting";
     this.lastErrorValue = null;
     this.observedHostKeyValue = null;
@@ -479,7 +518,9 @@ export class SshConnection {
       this.disconnectNotified = false;
       this.latencyMsValue = Date.now() - startedAt;
     } catch (error) {
-      const normalized = this.hostKeyError() ?? normalizeSshError(error, errorContext);
+      const normalized = this.promptRejectionError(
+        this.hostKeyError() ?? normalizeSshError(error, errorContext),
+      );
       // A close() racing this attempt wins: never resurrect "closed" to "error".
       if (!this.isClosed()) this.statusValue = "error";
       this.lastErrorValue = normalized;
@@ -710,7 +751,15 @@ export class SshConnection {
 
   async openShell(options: ShellOptions = {}): Promise<ClientChannel> {
     const client = this.assertReady("openShell");
-    const { cols, rows, term, height, width, ...rest } = options;
+    const {
+      cols,
+      rows,
+      term,
+      height,
+      width,
+      interactive: _interactive,
+      ...rest
+    } = options;
     const window = {
       ...rest,
       term: term ?? "xterm-256color",
@@ -1072,10 +1121,13 @@ export class SshConnection {
       knownHostsState: this.knownHostsState,
       logger: this.logger,
       connectTimeoutMs: this.connectTimeoutMs,
+      ...(this.authPromptBroker ? { authPromptBroker: this.authPromptBroker } : {}),
     });
     this.jumpConnections.push(jumpConnection);
     // Note: recursion is bounded by MAX_JUMP_DEPTH + cycle detection.
-    await jumpConnection.connectWithChain([...chain, jumpId], depth + 1);
+    await jumpConnection.connectWithChain([...chain, jumpId], depth + 1, {
+      interactive: this.activeInteractive,
+    });
 
     try {
       return await jumpConnection.forwardOut(target.host, target.port);
@@ -1090,10 +1142,14 @@ export class SshConnection {
   }
 
   /** Internal connect with an explicit jump chain for cycle/depth guarding. */
-  async connectWithChain(chain: string[], depth: number): Promise<void> {
+  async connectWithChain(
+    chain: string[],
+    depth: number,
+    options: ConnectOptions = {},
+  ): Promise<void> {
     if (this.statusValue === "ready") return;
     if (this.connectPromise) return this.connectPromise;
-    const attempt = this.attemptConnectWithChain(chain, depth);
+    const attempt = this.attemptConnectWithChain(chain, depth, options);
     this.connectPromise = attempt;
     try {
       await attempt;
@@ -1102,7 +1158,13 @@ export class SshConnection {
     }
   }
 
-  private async attemptConnectWithChain(chain: string[], depth: number): Promise<void> {
+  private async attemptConnectWithChain(
+    chain: string[],
+    depth: number,
+    options: ConnectOptions = {},
+  ): Promise<void> {
+    this.activeInteractive = options.interactive === true;
+    this.promptAnswered = false;
     this.statusValue = "connecting";
     this.lastErrorValue = null;
     this.observedHostKeyValue = null;
@@ -1126,7 +1188,9 @@ export class SshConnection {
       this.statusValue = "ready";
       this.disconnectNotified = false;
     } catch (error) {
-      const normalized = this.hostKeyError() ?? normalizeSshError(error, errorContext);
+      const normalized = this.promptRejectionError(
+        this.hostKeyError() ?? normalizeSshError(error, errorContext),
+      );
       if (!this.isClosed()) this.statusValue = "error";
       this.lastErrorValue = normalized;
       await this.teardownClient();
@@ -1190,7 +1254,10 @@ export class SshConnection {
       username: auth.username,
       tryKeyboard: true,
       keepaliveInterval: Math.max(0, this.server.keepaliveSeconds) * 1000,
-      readyTimeout: this.connectTimeoutMs,
+      // T12b: ssh2's readyTimeout cannot pause while the user answers a
+      // prompt, so it is disabled and openClient enforces the same budget
+      // with a pausable timer.
+      readyTimeout: 0,
       // ssh2 refuses to connect with agentForward set and no agent, so the
       // option is only sent when a local agent socket exists.
       ...(this.server.agentForwarding && process.env.SSH_AUTH_SOCK
@@ -1285,29 +1352,155 @@ export class SshConnection {
     const keyboardPassword =
       config.password !== undefined ? String(config.password) : undefined;
 
-    client.on(
-      "keyboard-interactive",
-      (_name, _instructions, _lang, prompts, finish) => {
-        // Answer every prompt with the available password; empty string otherwise.
-        finish(prompts.map(() => keyboardPassword ?? ""));
-      },
-    );
+    /* T12b: pausable connect timer. The budget counts only time not spent
+     * waiting for the user to answer a prompt (broker has its own limit). */
+    let rejectActive: ((error: MeridianError) => void) | null = null;
+    let connectTimer: NodeJS.Timeout | null = null;
+    let connectBudgetMs = this.connectTimeoutMs;
+    let segmentStartedAt = Date.now();
+    let connectPaused = false;
+    let connectTimerDone = false;
+    const clearConnectTimer = (): void => {
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+      }
+    };
+    const stopConnectTimer = (): void => {
+      connectTimerDone = true;
+      clearConnectTimer();
+    };
+    const onConnectTimeout = (): void => {
+      connectTimer = null;
+      if (connectTimerDone) return;
+      connectTimerDone = true;
+      const error = new MeridianError(
+        "TIMEOUT",
+        sshErrorMessage("TIMEOUT", {
+          operation: "connect",
+          host: target.host,
+          port: target.port,
+          serverName: this.server.name,
+        }),
+      );
+      try {
+        client.end();
+      } catch {
+        // best effort
+      }
+      rejectActive?.(error);
+    };
+    const armConnectTimer = (): void => {
+      // A zero budget disables the timeout entirely (ssh2 readyTimeout: 0).
+      if (connectTimerDone || connectPaused || this.connectTimeoutMs <= 0) return;
+      clearConnectTimer();
+      segmentStartedAt = Date.now();
+      connectTimer = setTimeout(onConnectTimeout, Math.max(0, connectBudgetMs));
+      connectTimer.unref?.();
+    };
+    const pauseConnectTimer = (): void => {
+      if (connectPaused || connectTimerDone) return;
+      connectPaused = true;
+      if (connectTimer) {
+        clearTimeout(connectTimer);
+        connectTimer = null;
+        connectBudgetMs = Math.max(
+          0,
+          connectBudgetMs - (Date.now() - segmentStartedAt),
+        );
+      }
+    };
+    const resumeConnectTimer = (): void => {
+      if (!connectPaused || connectTimerDone) return;
+      connectPaused = false;
+      armConnectTimer();
+    };
+    const failAuth = (error: MeridianError): void => {
+      stopConnectTimer();
+      try {
+        client.end();
+      } catch {
+        // best effort
+      }
+      rejectActive?.(error);
+    };
+
+    client.on("keyboard-interactive", (name, instructions, _lang, prompts, finish) => {
+      void (async (): Promise<void> => {
+        const saved = keyboardPassword;
+        const needsUser = prompts
+          .map((prompt, index) => ({ prompt, index }))
+          .filter(
+            ({ prompt }) => !(saved !== undefined && isPasswordPrompt(prompt.prompt)),
+          );
+        if (needsUser.length === 0) {
+          finish(prompts.map(() => saved ?? ""));
+          return;
+        }
+        pauseConnectTimer();
+        try {
+          const broker = this.authPromptBroker;
+          if (!broker) {
+            throw new MeridianError(
+              "AUTH_FAILED",
+              `Authentication for ${this.server.name} ${NEEDS_SIGN_IN_MARKER}: the server asked a question that must be answered interactively.`,
+            );
+          }
+          const userAnswers = await broker.ask({
+            serverId: this.server.id,
+            serverName: this.server.name,
+            username: this.server.username,
+            host: target.host,
+            ...(name ? { name } : {}),
+            ...(instructions ? { instructions } : {}),
+            prompts: needsUser.map(({ prompt: p }) => ({
+              text: p.prompt,
+              echo: p.echo === true,
+            })),
+            interactive: this.activeInteractive,
+          });
+          this.promptAnswered = true;
+          const answers = prompts.map(() => saved ?? "");
+          needsUser.forEach(({ index }, idx) => {
+            answers[index] = userAnswers[idx] ?? "";
+          });
+          finish(answers);
+        } catch (error) {
+          failAuth(
+            error instanceof MeridianError
+              ? error
+              : normalizeSshError(error, {
+                  operation: "connect",
+                  host: target.host,
+                  port: target.port,
+                  serverName: this.server.name,
+                }),
+          );
+        } finally {
+          resumeConnectTimer();
+        }
+      })();
+    });
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       const settleReject = (error: MeridianError): void => {
         if (settled) return;
         settled = true;
+        stopConnectTimer();
         this.pending.delete(settleReject);
         reject(error);
       };
       const settleResolve = (): void => {
         if (settled) return;
         settled = true;
+        stopConnectTimer();
         this.pending.delete(settleReject);
         resolve();
       };
+      rejectActive = settleReject;
       this.pending.add(settleReject);
+      armConnectTimer();
 
       client.on("error", (error: unknown) => {
         const normalized =

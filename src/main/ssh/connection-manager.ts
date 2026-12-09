@@ -12,6 +12,7 @@ import type {
   SshLogger,
 } from "./connection";
 import { isChannelOpenFailure } from "./errors";
+import type { AuthPromptBroker } from "./auth-prompt";
 
 /* -------------------------------------------------------------------------- */
 /* ConnectionManager                                                           */
@@ -32,6 +33,8 @@ export interface ConnectionManagerDeps {
   sessionsPerConnection?: number;
   /** Test seam: factory for pooled connections (defaults to SshConnection). */
   createConnection?: (server: ServerProfile) => SshConnection;
+  /** T12b: broker for interactive sign-in prompts on new connections. */
+  authPromptBroker?: AuthPromptBroker;
 }
 
 export const DEFAULT_IDLE_MS = 5 * 60 * 1000;
@@ -59,6 +62,8 @@ export interface AcquireOptions {
    *  this connection — the default. False for tunnels, whose forwardOut
    *  channels are not session channels (they still hold a reference). */
   countsAsSession?: boolean;
+  /** T12b: true only for direct user actions; default non-interactive. */
+  interactive?: boolean;
 }
 
 /**
@@ -115,6 +120,7 @@ export class ConnectionManager {
   private readonly maxConnectionsPerServer: number;
   private readonly sessionsPerConnection: number;
   private readonly createConnectionFn?: (server: ServerProfile) => SshConnection;
+  private authPromptBroker?: AuthPromptBroker;
   private readonly pool = new Map<string, ServerPool>();
   private closed = false;
 
@@ -133,6 +139,12 @@ export class ConnectionManager {
       Math.floor(deps.sessionsPerConnection ?? DEFAULT_SESSIONS_PER_CONNECTION),
     );
     this.createConnectionFn = deps.createConnection;
+    this.authPromptBroker = deps.authPromptBroker;
+  }
+
+  /** T12b: attach the sign-in prompt broker to future connections. */
+  setAuthPromptBroker(broker: AuthPromptBroker): void {
+    this.authPromptBroker = broker;
   }
 
   /* ------------------------------------------------------------------ */
@@ -179,13 +191,18 @@ export class ConnectionManager {
     const entry = await this.acquireEntry(serverId, {
       countsAsSession: options.countsAsSession !== false,
       exclude: null,
+      interactive: options.interactive === true,
     });
     return entry.lease;
   }
 
   private async acquireEntry(
     serverId: string,
-    opts: { countsAsSession: boolean; exclude: Set<PoolEntry> | null },
+    opts: {
+      countsAsSession: boolean;
+      exclude: Set<PoolEntry> | null;
+      interactive?: boolean;
+    },
   ): Promise<{ entry: PoolEntry; lease: ConnectionLease }> {
     if (this.closed)
       throw new MeridianError("CANCELLED", "Connection manager is closed");
@@ -226,17 +243,19 @@ export class ConnectionManager {
     if (entry.connection.status !== "ready") {
       if (!entry.connecting) {
         const connection = entry.connection;
-        entry.connecting = connection.connect().then(
-          () => connection,
-          (error: unknown) => {
-            // A failed connection is not pooled. Other entries of this
-            // server (and the learned limit) are untouched: an additional
-            // connection's auth/host-key failure surfaces as this
-            // acquire's error without marking the server untrusted.
-            this.removeEntry(pool, entry);
-            throw error;
-          },
-        );
+        entry.connecting = connection
+          .connect({ interactive: opts.interactive === true })
+          .then(
+            () => connection,
+            (error: unknown) => {
+              // A failed connection is not pooled. Other entries of this
+              // server (and the learned limit) are untouched: an additional
+              // connection's auth/host-key failure surfaces as this
+              // acquire's error without marking the server untrusted.
+              this.removeEntry(pool, entry);
+              throw error;
+            },
+          );
       }
       const connecting = entry.connecting;
       try {
@@ -273,6 +292,7 @@ export class ConnectionManager {
       const { entry, lease } = await this.acquireEntry(serverId, {
         countsAsSession: true,
         exclude: tried,
+        interactive: options.interactive === true,
       });
       tried.add(entry);
       try {
@@ -302,12 +322,17 @@ export class ConnectionManager {
    * or stop(). Channel-open failures are retried on another connection
    * (the command never started).
    */
-  async execStream(serverId: string, command: string): Promise<ExecStreamHandle> {
+  async execStream(
+    serverId: string,
+    command: string,
+    options: { interactive?: boolean } = {},
+  ): Promise<ExecStreamHandle> {
     const tried = new Set<PoolEntry>();
     for (;;) {
       const { entry, lease } = await this.acquireEntry(serverId, {
         countsAsSession: true,
         exclude: tried,
+        interactive: options.interactive === true,
       });
       tried.add(entry);
       let released = false;
@@ -345,6 +370,7 @@ export class ConnectionManager {
       const { entry, lease } = await this.acquireEntry(serverId, {
         countsAsSession: true,
         exclude: tried,
+        interactive: options.interactive === true,
       });
       tried.add(entry);
       try {
@@ -367,12 +393,14 @@ export class ConnectionManager {
    */
   async openSftp(
     serverId: string,
+    options: { interactive?: boolean } = {},
   ): Promise<{ lease: ConnectionLease; sftp: SFTPWrapper }> {
     const tried = new Set<PoolEntry>();
     for (;;) {
       const { entry, lease } = await this.acquireEntry(serverId, {
         countsAsSession: true,
         exclude: tried,
+        interactive: options.interactive === true,
       });
       tried.add(entry);
       try {
@@ -581,7 +609,18 @@ export class ConnectionManager {
   }
 
   private createConnection(server: ServerProfile): SshConnection {
-    if (this.createConnectionFn) return this.createConnectionFn(server);
+    if (this.createConnectionFn) {
+      const connection = this.createConnectionFn(server);
+      if (this.authPromptBroker) {
+        const maybe = connection as unknown as {
+          setAuthPromptBroker?: (b: AuthPromptBroker) => void;
+        };
+        if (typeof maybe.setAuthPromptBroker === "function") {
+          maybe.setAuthPromptBroker(this.authPromptBroker);
+        }
+      }
+      return connection;
+    }
     const store = this.store;
     // Live view, not a snapshot: accepting a host key (or a store
     // replace()) must be visible to already-pooled connections.
@@ -612,6 +651,7 @@ export class ConnectionManager {
       ...(this.connectTimeoutMs !== undefined
         ? { connectTimeoutMs: this.connectTimeoutMs }
         : {}),
+      ...(this.authPromptBroker ? { authPromptBroker: this.authPromptBroker } : {}),
     });
   }
 }

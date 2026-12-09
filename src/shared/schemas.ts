@@ -1423,6 +1423,21 @@ export const assistantSaveSkillSchema = z.object({
 
 export const assistantDeleteSkillSchema = z.object({ id: idSchema });
 
+/* Interactive sign-in prompts (T12b). Answers are secrets: schemas only
+ * bound their size; they are never logged or audited. */
+export const authRespondSchema = z.object({
+  requestId: idSchema,
+  answers: z.array(z.string().max(4096)).max(8),
+});
+
+export const authCancelSchema = z.object({ requestId: idSchema });
+
+export const authSignInSchema = z.object({ serverId: idSchema });
+
+export type AuthRespondInput = z.infer<typeof authRespondSchema>;
+export type AuthCancelInput = z.infer<typeof authCancelSchema>;
+export type AuthSignInInput = z.infer<typeof authSignInSchema>;
+
 export type AssistantSkillInput = z.infer<typeof assistantSkillInputSchema>;
 export type AssistantSaveSkillInput = z.infer<typeof assistantSaveSkillSchema>;
 export type AssistantDeleteSkillInput = z.infer<typeof assistantDeleteSkillSchema>;
