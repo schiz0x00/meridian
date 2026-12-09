@@ -2,23 +2,41 @@ import { api, toMeridianError } from "../api/client";
 import { formatCount } from "./security";
 import { useUiStore } from "../state/ui";
 
-/** Run a real backup export; toast the result. */
+/**
+ * What the plain (unencrypted) config export contains and leaves out,
+ * in one plain sentence. Shown at every plain-export trigger point:
+ * the confirmation in `runExportConfig` (Overview quick action,
+ * Settings button, command palette) and the Settings backup section.
+ */
+export const PLAIN_EXPORT_SENTENCE =
+  "This plain export includes server profiles, scripts, startup scripts, " +
+  "container templates and custom metric commands exactly as written — so " +
+  "anything secret typed into those fields is in the file — and it leaves " +
+  "out passwords, keys, API keys and assistant conversations.";
+
+/** Run a real backup export; confirm contents first, then toast the result. */
 export async function runExportConfig(): Promise<void> {
-  const pushToast = useUiStore.getState().pushToast;
+  const ui = useUiStore.getState();
+  const ok = await ui.requestConfirm({
+    title: "Export plain configuration",
+    message: PLAIN_EXPORT_SENTENCE,
+    confirmLabel: "Export config",
+  });
+  if (!ok) return;
   try {
     const result = await api.exportConfig();
     if (result.canceled) {
-      pushToast({ kind: "info", title: "Export cancelled" });
+      ui.pushToast({ kind: "info", title: "Export cancelled" });
       return;
     }
-    pushToast({
+    ui.pushToast({
       kind: "success",
       title: "Config exported",
       message: result.path ?? "Saved",
     });
   } catch (error) {
     const err = toMeridianError(error);
-    pushToast({ kind: "error", title: "Export failed", message: err.message });
+    ui.pushToast({ kind: "error", title: "Export failed", message: err.message });
   }
 }
 

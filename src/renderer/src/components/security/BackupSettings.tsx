@@ -3,7 +3,11 @@ import { Download, FileKey2, ShieldCheck, Upload } from "lucide-react";
 import { formatDateTime } from "@shared/format";
 import type { BackupCounts, BackupRestoreEncryptedResult } from "@shared/ipc";
 import { api, toMeridianError } from "../../api/client";
-import { runExportConfig, runImportConfig } from "../../lib/backup-actions";
+import {
+  PLAIN_EXPORT_SENTENCE,
+  runExportConfig,
+  runImportConfig,
+} from "../../lib/backup-actions";
 import {
   backupCountsRows,
   isTokenExpiredError,
@@ -423,10 +427,8 @@ export function BackupSettings() {
 
       {/* ---------- Plain configuration ---------- */}
       <h3 className="backup-settings__subhead">Plain configuration export/import</h3>
-      <p className="muted small">
-        A plain JSON config with <strong>no secrets</strong>: passwords, key passphrases
-        and stored secrets are excluded. Use the encrypted backup above to move secrets
-        safely.
+      <p className="muted small" data-testid="backup-plain-export-note">
+        {PLAIN_EXPORT_SENTENCE} Use the encrypted backup above to move secrets safely.
       </p>
       <div className="settings-actions">
         <Button

@@ -164,6 +164,39 @@ export function resolveEncryptedBackupService(ctx: IpcContext): EncryptedBackupS
   return service;
 }
 
+/**
+ * Plain (unencrypted) config export envelope (T12c). Assistant
+ * conversations are deliberately NOT included: transcripts can quote
+ * file contents and command output from servers. Assistant providers
+ * (with secret refs stripped) and skills stay. Older plain exports
+ * that do contain conversations still import (see `applyImport`).
+ * Exported for tests; the IPC handler below writes exactly this.
+ */
+export function buildPlainConfigData(state: PersistedState): Record<string, unknown> {
+  const data: Record<string, unknown> = {};
+  for (const key of BACKUP_ARRAY_COLLECTIONS) {
+    data[key] = stripSecretRefs(readCollection(state, key));
+  }
+  data.settings = stripSecretRefs(state.settings);
+  data.assistantProviders = stripSecretRefs(state.assistant?.providers ?? []);
+  data.assistantSkills = stripSecretRefs(state.assistant?.skills ?? []);
+  return data;
+}
+
+export function buildPlainConfigEnvelope(state: PersistedState): {
+  kind: "meridian-config";
+  version: number;
+  exportedAt: string;
+  data: Record<string, unknown>;
+} {
+  return {
+    kind: "meridian-config" as const,
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    data: buildPlainConfigData(state),
+  };
+}
+
 export function registerBackupIpc(ctx: IpcContext): void {
   const logger = ctx.logger;
 
@@ -187,24 +220,7 @@ export function registerBackupIpc(ctx: IpcContext): void {
         return { canceled: true };
       }
 
-      const data: Record<string, unknown> = {};
-      for (const key of BACKUP_ARRAY_COLLECTIONS) {
-        data[key] = stripSecretRefs(readCollection(state, key));
-      }
-      data.settings = stripSecretRefs(state.settings);
-      /* Assistant (T8a): providers/conversations ride along additively;
-       * secret refs (API key + extra headers) are stripped above. */
-      data.assistantProviders = stripSecretRefs(state.assistant?.providers ?? []);
-      data.assistantConversations = stripSecretRefs(
-        state.assistant?.conversations ?? [],
-      );
-
-      const envelope = {
-        kind: "meridian-config" as const,
-        version: BACKUP_VERSION,
-        exportedAt: new Date().toISOString(),
-        data,
-      };
+      const envelope = buildPlainConfigEnvelope(state);
 
       atomicWriteFileSync(
         result.filePath,
@@ -371,7 +387,7 @@ export function registerBackupIpc(ctx: IpcContext): void {
   );
 }
 
-function applyImport(
+export function applyImport(
   ctx: IpcContext,
   data: BackupData,
   mode: "merge" | "replace",
@@ -449,6 +465,9 @@ function applyImport(
       counts.assistantProviders = incoming.length;
     }
     if (data.assistantConversations !== undefined) {
+      // Older plain exports (pre-T12c) contain conversations; importing
+      // them must still work, so this path stays even though new plain
+      // exports no longer write the field.
       const incoming = data.assistantConversations
         .filter(isIdRecord)
         .map((r) =>
@@ -459,6 +478,15 @@ function applyImport(
         incoming,
       );
       counts.assistantConversations = incoming.length;
+    }
+    if (data.assistantSkills !== undefined) {
+      const incoming = data.assistantSkills
+        .filter(isIdRecord)
+        .map((r) => stripSecretRefs(r)) as unknown as NonNullable<
+        PersistedState["assistant"]["skills"]
+      >;
+      draft.assistant.skills = mergeAssistant(draft.assistant.skills ?? [], incoming);
+      counts.assistantSkills = incoming.length;
     }
   });
 
