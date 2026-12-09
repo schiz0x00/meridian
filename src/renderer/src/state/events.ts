@@ -7,6 +7,7 @@ import { useAppStore } from "./app";
 import { useMetricsStore } from "./metrics";
 import { useFilesStore } from "./files";
 import { useScriptsStore } from "./scripts";
+import { useContainersStore } from "./containers";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -72,7 +73,22 @@ export function subscribeEvents(): () => void {
         useAppStore.getState().applyServers(event.servers);
         const ids = event.servers.map((s) => s.id);
         useMetricsStore.getState().prune(ids);
+        useContainersStore.getState().prune(ids);
         void useMetricsStore.getState().loadSnapshot(ids);
+        break;
+      }
+      case "containers:log": {
+        useContainersStore.getState().appendLogChunk(event.streamId, event.chunk);
+        break;
+      }
+      case "containers:logEnd": {
+        useContainersStore
+          .getState()
+          .endLogStream(event.streamId, event.reason, event.message);
+        break;
+      }
+      case "containers:templates": {
+        useContainersStore.getState().applyTemplates(event.templates);
         break;
       }
       case "groups:changed": {

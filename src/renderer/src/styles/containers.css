@@ -1,0 +1,476 @@
+/* Containers workbench (T6b) — page-specific styles. Tokens only. */
+
+/* Side panel + main column: main column always fills remaining width and
+   starts at the top aligned with the server panel (not centered like
+   .feature-panel). */
+.containers-split {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  min-height: 420px;
+}
+
+.containers-split .server-picker {
+  width: auto;
+  min-width: 0;
+}
+
+.containers-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.containers-workbench {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  width: 100%;
+}
+
+@media (max-width: 1000px) {
+  .containers-split {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 799px) {
+  .containers-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.containers-picker-item {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.containers-picker-item__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.containers-picker-item__badge {
+  flex-shrink: 0;
+}
+
+.containers-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.containers-header__title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.containers-header__sub {
+  margin-top: 2px;
+}
+
+.containers-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.containers-tabbody {
+  min-width: 0;
+}
+
+.containers-toolbar {
+  align-items: center;
+}
+
+/* Fixed table layout: specified column widths are honored and the Name
+   column (no width) takes the flexible remainder, so the table always
+   fits its card with no horizontal scrolling. */
+.containers-data-table .data-table {
+  table-layout: fixed;
+}
+
+.containers-data-table td {
+  min-width: 0;
+}
+
+.containers-cell-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.containers-cell-image,
+.containers-cell-ports {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.containers-cell-status,
+.containers-cell-created,
+.containers-cell-num {
+  white-space: nowrap;
+}
+
+/* Hide Status below 1400px, Ports below 1250px, Created below 1150px
+   (Status/Created remain visible in the drawer header). The generic
+   .data-table__secondary rule already hides secondary columns ≤1199px. */
+/* Column budget: the fixed columns need about 770px, and the table card is
+   roughly the window width minus 570px (sidebar, server picker, padding).
+   Columns drop out early enough that Name always keeps a readable width. */
+@media (max-width: 1599px) {
+  .containers-data-table .containers-col-status {
+    display: none;
+  }
+}
+
+@media (max-width: 1399px) {
+  .containers-data-table .containers-col-ports {
+    display: none;
+  }
+}
+
+@media (max-width: 1299px) {
+  .containers-data-table .containers-col-created {
+    display: none;
+  }
+}
+
+.container-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+}
+
+[data-testid="containers-table"] td {
+  transition: background-color 600ms var(--ease);
+}
+
+tr.containers-row--highlight > td {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* Row "more actions" overflow menu (portal, fixed positioned). */
+
+.row-actions-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+.row-actions-menu__item {
+  min-height: 36px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.row-actions-menu__item:hover,
+.row-actions-menu__item:focus-visible {
+  background: var(--surface-3);
+  outline: none;
+}
+
+.row-actions-menu__item:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* Container detail drawer: fills the drawer height; the log pane scrolls. */
+
+.container-drawer-aside .drawer__body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.container-drawer-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.container-drawer__tabbody {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.logs-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.stats-sampled {
+  margin-top: 12px;
+}
+
+.container-drawer__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.logs-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.logs-controls__tail {
+  min-width: 170px;
+}
+
+.logs-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 160px;
+  min-width: 140px;
+}
+
+.logs-follow-btn {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.logs-follow-btn[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.logs-view {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  flex: 1;
+  min-height: 180px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.logs-view--wrap .logs-view__line {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.logs-view--nowrap .logs-view__line {
+  white-space: pre;
+}
+
+.logs-view__line:hover {
+  background: var(--surface-3);
+}
+
+.logs-ended {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  color: var(--accent-2);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  padding: 0;
+}
+
+/* Inspect */
+
+.inspect-view__toolbar,
+.inspect-tab__toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+
+.inspect-view__editor {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  max-height: 520px;
+}
+
+.inspect-view__editor .cm-editor {
+  max-height: 520px;
+}
+
+/* Run / template form */
+
+.container-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.container-form__list {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.container-form__list legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 0 4px;
+}
+
+.container-form__row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.container-form__row-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.container-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.container-remove-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* Images / compose output */
+
+.containers-pull {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 12px 0;
+  flex-wrap: wrap;
+}
+
+.containers-pull .input {
+  flex: 1 1 260px;
+}
+
+.containers-output {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 320px;
+  overflow: auto;
+  margin: 10px 0;
+}
+
+/* Templates */
+
+.templates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.template-card__head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.template-servers-field {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.template-servers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deploy-results ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  tr.containers-row--highlight {
+    animation: none;
+  }
+}

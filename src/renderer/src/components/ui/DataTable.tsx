@@ -124,6 +124,7 @@ export function DataTable<T>({
                   className={cn(
                     col.numeric && "data-table__num",
                     col.secondary && "data-table__secondary",
+                    col.className,
                   )}
                   aria-sort={
                     active

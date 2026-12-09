@@ -10,6 +10,17 @@ import type {
   SftpListing,
   SftpTextFile,
   TransferSnapshot,
+  ComposeProject,
+  ContainerAction,
+  ContainerLogs,
+  ContainerOverview,
+  ContainerRunSpec,
+  ContainerStats,
+  ContainerTemplate,
+  DockerImage,
+  DockerNetwork,
+  DockerSystemInfo,
+  DockerVolume,
   Group,
   HostKeyInfo,
   KeyInstallResult,
@@ -24,6 +35,7 @@ import type {
   ServerTestResult,
   Settings,
   TerminalSession,
+  TemplateDeployResult,
   ToastPayload,
 } from "@shared/types";
 import type {
@@ -35,6 +47,7 @@ import type {
 } from "@shared/ipc";
 import type {
   AlertRuleInput,
+  ContainerTemplateInput,
   GroupInput,
   SnippetInput,
   KeyGenerateInput,
@@ -438,6 +451,103 @@ export const api = {
     clearHistory(): Promise<{ removed: number }> {
       return call(() => bridge().scripts.clearHistory());
     },
+  },
+
+  /* containers */
+  containersOverview(serverId: string): Promise<ContainerOverview> {
+    return call(() => bridge().containers.overview(serverId));
+  },
+  containersAction(
+    serverId: string,
+    containerId: string,
+    action: ContainerAction,
+    options?: { force?: boolean; removeVolumes?: boolean },
+  ): Promise<void> {
+    return call(() =>
+      bridge().containers.action(serverId, containerId, action, options),
+    );
+  },
+  containersInspect(serverId: string, containerId: string): Promise<string> {
+    return call(() => bridge().containers.inspect(serverId, containerId));
+  },
+  containersLogs(
+    serverId: string,
+    containerId: string,
+    options?: { tail?: number; timestamps?: boolean },
+  ): Promise<ContainerLogs> {
+    return call(() => bridge().containers.logs(serverId, containerId, options));
+  },
+  containersFollowLogs(
+    serverId: string,
+    containerId: string,
+    options?: { tail?: number; timestamps?: boolean },
+  ): Promise<{ streamId: string }> {
+    return call(() => bridge().containers.followLogs(serverId, containerId, options));
+  },
+  containersStopLogs(streamId: string): Promise<void> {
+    return call(() => bridge().containers.stopLogs(streamId));
+  },
+  containersStats(serverId: string): Promise<ContainerStats[]> {
+    return call(() => bridge().containers.stats(serverId));
+  },
+  containersImages(serverId: string): Promise<DockerImage[]> {
+    return call(() => bridge().containers.images(serverId));
+  },
+  containersPullImage(
+    serverId: string,
+    reference: string,
+  ): Promise<{ output: string }> {
+    return call(() => bridge().containers.pullImage(serverId, reference));
+  },
+  containersRemoveImage(
+    serverId: string,
+    imageId: string,
+    force?: boolean,
+  ): Promise<void> {
+    return call(() => bridge().containers.removeImage(serverId, imageId, force));
+  },
+  containersVolumes(serverId: string): Promise<DockerVolume[]> {
+    return call(() => bridge().containers.volumes(serverId));
+  },
+  containersNetworks(serverId: string): Promise<DockerNetwork[]> {
+    return call(() => bridge().containers.networks(serverId));
+  },
+  containersSystem(serverId: string): Promise<DockerSystemInfo> {
+    return call(() => bridge().containers.system(serverId));
+  },
+  containersComposeProjects(serverId: string): Promise<ComposeProject[]> {
+    return call(() => bridge().containers.composeProjects(serverId));
+  },
+  containersComposeAction(
+    serverId: string,
+    project: string,
+    action: "up" | "down" | "restart" | "stop",
+  ): Promise<{ output: string }> {
+    return call(() => bridge().containers.composeAction(serverId, project, action));
+  },
+  containersRun(
+    serverId: string,
+    spec: ContainerRunSpec,
+  ): Promise<{ containerId: string }> {
+    return call(() => bridge().containers.run(serverId, spec));
+  },
+  containersListTemplates(): Promise<ContainerTemplate[]> {
+    return call(() => bridge().containers.listTemplates());
+  },
+  containersSaveTemplate(
+    input: ContainerTemplateInput,
+    id?: string,
+  ): Promise<ContainerTemplate> {
+    return call(() => bridge().containers.saveTemplate(input, id));
+  },
+  containersDeleteTemplate(id: string): Promise<void> {
+    return call(() => bridge().containers.deleteTemplate(id));
+  },
+  containersDeployTemplate(
+    id: string,
+    serverIds: string[],
+  ): Promise<TemplateDeployResult[]> {
+    return call(() => bridge().containers.deployTemplate(id, serverIds));
   },
 
   /* events */

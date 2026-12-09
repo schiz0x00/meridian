@@ -62,6 +62,7 @@ import {
   worstDiskPercent,
   type HistoryRange,
 } from "../lib/fleet";
+import { ContainerPanel } from "../components/containers/ContainerPanel";
 
 const TABS: TabItem[] = [
   { id: "overview", label: "Overview" },
@@ -108,6 +109,10 @@ export function ServerDetail({ id }: { id: string }) {
   const isError = runtime?.status === "error" || health === "error";
   const disabled = !server.metricsEnabled;
   const waiting = !disabled && !sample && !isError;
+  const tabs: TabItem[] = server.containersEnabled
+    ? [...TABS, { id: "containers", label: "Containers" }]
+    : TABS;
+  const showTabsCard = Boolean(sample) || server.containersEnabled;
 
   const cpu = sample?.cpu.usagePercent ?? null;
   const mem = sample ? memoryPercent(sample) : null;
@@ -251,7 +256,7 @@ export function ServerDetail({ id }: { id: string }) {
             </Card>
           </section>
 
-          {disabled ? (
+          {disabled && !server.containersEnabled ? (
             <Card>
               <EmptyState
                 icon={<Activity size={28} />}
@@ -268,7 +273,7 @@ export function ServerDetail({ id }: { id: string }) {
                 }
               />
             </Card>
-          ) : isError && runtime ? (
+          ) : isError && runtime && !server.containersEnabled ? (
             <Card>
               <div
                 className="runtime-error runtime-error--panel"
@@ -289,7 +294,7 @@ export function ServerDetail({ id }: { id: string }) {
                 <RuntimeErrorActions runtime={runtime} testIdPrefix="detail" />
               </div>
             </Card>
-          ) : waiting ? (
+          ) : waiting && !server.containersEnabled ? (
             <Card data-testid="detail-loading">
               <div aria-label="Loading metrics">
                 <Skeleton lines={4} />
@@ -300,29 +305,50 @@ export function ServerDetail({ id }: { id: string }) {
                 </p>
               </div>
             </Card>
-          ) : sample ? (
+          ) : showTabsCard ? (
             <Card>
               <Tabs
-                items={TABS}
+                items={tabs}
                 value={tab}
                 onChange={setTab}
                 label="Server sections"
               />
               <div className="server-detail__tabbody">
                 <TabPanel id={`panel-${tab}`}>
-                  {tab === "overview" && (
-                    <OverviewTab
-                      sample={sample}
-                      sliced={sliced}
-                      range={range}
-                      setRange={setRange}
-                    />
+                  {tab === "containers" && server.containersEnabled && (
+                    <div data-testid="detail-containers-tab">
+                      <ContainerPanel serverId={server.id} />
+                    </div>
                   )}
-                  {tab === "performance" && <PerformanceTab sample={sample} />}
-                  {tab === "disks" && <DisksTab sample={sample} />}
-                  {tab === "network" && <NetworkTab sample={sample} />}
-                  {tab === "processes" && (
-                    <ProcessTable processes={sample.processes} serverId={server.id} />
+                  {tab !== "containers" && sample && (
+                    <>
+                      {tab === "overview" && (
+                        <OverviewTab
+                          sample={sample}
+                          sliced={sliced}
+                          range={range}
+                          setRange={setRange}
+                        />
+                      )}
+                      {tab === "performance" && <PerformanceTab sample={sample} />}
+                      {tab === "disks" && <DisksTab sample={sample} />}
+                      {tab === "network" && <NetworkTab sample={sample} />}
+                      {tab === "processes" && (
+                        <ProcessTable
+                          processes={sample.processes}
+                          serverId={server.id}
+                        />
+                      )}
+                    </>
+                  )}
+                  {tab !== "containers" && !sample && (
+                    <p className="muted small" data-testid="detail-no-sample">
+                      {disabled
+                        ? "Monitoring is disabled for this server."
+                        : isError
+                          ? "Connection failed — metrics are unavailable, but containers can still be listed when enabled."
+                          : "Waiting for the first metrics sample…"}
+                    </p>
                   )}
                 </TabPanel>
               </div>

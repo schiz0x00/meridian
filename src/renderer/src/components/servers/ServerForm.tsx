@@ -677,7 +677,7 @@ export function ServerForm({
                 aria-label="Metrics enabled"
               />
             </div>
-            <div className="switch-row">
+            <div className="switch-row" data-testid="server-containers-enabled">
               <span>Containers enabled</span>
               <Switch
                 checked={form.containersEnabled}

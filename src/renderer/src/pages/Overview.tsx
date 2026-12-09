@@ -42,6 +42,8 @@ import { useScriptsStore } from "../state/scripts";
 import { useAppStore } from "../state/app";
 import { useUiStore } from "../state/ui";
 import { useMetricsStore } from "../state/metrics";
+import { useContainersStore } from "../state/containers";
+import { countRunning } from "../lib/containers";
 import { useMediaQuery } from "../lib/hooks";
 import { runExportConfig, runImportConfig } from "../lib/backup-actions";
 import { groupNames, hostPort, sshCommand } from "../lib/server";
@@ -681,6 +683,13 @@ function ServerCard({
 }) {
   const runtime = useMetricsStore((s) => s.runtimeById[server.id]);
   const history = useMetricsStore((s) => s.historyById[server.id]);
+  const containerOverview = useContainersStore((s) => s.overviewByServer[server.id]);
+  const loadOverview = useContainersStore((s) => s.loadOverview);
+  useEffect(() => {
+    if (server.containersEnabled) {
+      void loadOverview(server.id, { maxAgeMs: 60_000 });
+    }
+  }, [server.id, server.containersEnabled, loadOverview]);
   const names = groupNames(server, groups);
   const sample = runtime?.lastSample ?? null;
   const cpu = sample?.cpu.usagePercent ?? null;
@@ -739,6 +748,15 @@ function ServerCard({
           <p className="muted small">
             Enable metrics in this server&apos;s settings to collect telemetry.
           </p>
+          {server.containersEnabled && containerOverview?.available && (
+            <p
+              className="muted small mono"
+              data-testid={`card-containers-${server.id}`}
+            >
+              Containers {countRunning(containerOverview.containers)} /{" "}
+              {containerOverview.containers.length}
+            </p>
+          )}
           <RuntimeDisabledAction serverId={server.id} />
         </div>
       ) : isError && runtime ? (
@@ -829,6 +847,15 @@ function ServerCard({
                     {sample.hostname || "—"}
                   </dd>
                 </div>
+                {server.containersEnabled && containerOverview?.available && (
+                  <div>
+                    <dt>Containers</dt>
+                    <dd className="mono" data-testid={`card-containers-${server.id}`}>
+                      {countRunning(containerOverview.containers)} /{" "}
+                      {containerOverview.containers.length}
+                    </dd>
+                  </div>
+                )}
               </dl>
               <Sparkline
                 values={sparkValues}
