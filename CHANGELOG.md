@@ -4,6 +4,22 @@ All notable changes to Meridian are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Passphrase protection for stored credentials on desktops without an OS keychain:
+  create, unlock and change it; wrong attempts are rate-limited.
+- Login prompts from servers (one-time codes and other keyboard-interactive questions)
+  are shown in a dialog. Servers waiting for a code show "Sign-in needed".
+- Import of PKCS#8 private keys and PuTTY `.ppk` files (encrypted version 3 files
+  excepted).
+
+### Changed
+
+- The plain configuration export no longer contains assistant conversations and states
+  what it includes before writing.
+
 ## [0.1.0] - 2026-12-09
 
 First public release. Built and tested on Linux; macOS and Windows are untested.
@@ -33,4 +49,5 @@ First public release. Built and tested on Linux; macOS and Windows are untested.
 - **Desktop**: native window controls per platform, tray icon, application menu,
   command palette, keyboard shortcuts, light and dark themes.
 
+[Unreleased]: https://github.com/schiz0x00/meridian/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/schiz0x00/meridian/releases/tag/v0.1.0

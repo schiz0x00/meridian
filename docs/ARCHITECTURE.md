@@ -175,9 +175,12 @@ computed from CPU, memory, disk and load in `shared/metrics.ts`.
   refs are opaque (`sec_<uuid>`).
 - Master key: 32 random bytes. Preferred: encrypted with Electron `safeStorage` and
   stored as `master.key`. If the OS backend is unavailable/`basic_text`, the store
-  starts locked. `SecretStore` can derive the key from a passphrase with scrypt
-  (N=2^15,r=8,p=1, salt+verifier on disk), but no screen asks for one yet, so such a
-  machine cannot store credentials.
+  starts locked and the app shows a passphrase screen before anything else (create on
+  first run, unlock afterwards; wrong attempts are rate-limited). The passphrase is
+  stretched with scrypt (N=2^15,r=8,p=1) and wraps a random master key in the key-meta
+  file, so changing it is one atomic file replace. While the store is locked every
+  channel except its own status/unlock, a redacted bootstrap, window controls and quit
+  is refused.
   Test mode (`MERIDIAN_TEST_MODE=1`) uses `MERIDIAN_TEST_MASTER_KEY` (base64, 32 bytes)
   and never writes key material.
 - File mode 0600, directory 0700. Atomic writes (tmp + rename).
@@ -199,8 +202,12 @@ scripts, tunnels). A connection:
 2. Verifies host key: known → compare; unknown → throw `HOST_KEY_UNKNOWN` with
    fingerprint; mismatch → throw `HOST_KEY_MISMATCH` and never connect. UI accepts/
    replaces via explicit action.
-3. Authenticates: password or private key (+passphrase). Keyboard-interactive prompts
-   are answered with the saved password; there is no prompt for one-time codes.
+3. Authenticates: password or private key (+passphrase). A keyboard-interactive prompt
+   that asks for the password is answered from the saved one; any other prompt (a
+   one-time code, say) is sanitised and shown to the user in a dialog, one per server
+   at a time, with a 2-minute limit during which the connect timeout is paused. Only
+   connections started by a direct user action may prompt; background work fails with
+   a "needs sign-in" state instead.
 4. Sets the keepalive interval and the connect timeout. Server status reaches the UI
    through metrics updates.
 5. On close, rejects pending ops, notifies consumers; reconnect lazily on next request.

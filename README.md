@@ -73,9 +73,10 @@ stopping, with durations and cooldowns, a history, and optional desktop notifica
   per server, exit codes and history.
 - **Networking**: local, remote and SOCKS port forwards, Wake-on-LAN, and discovery of
   SSH hosts on your LAN.
-- **Connections**: password and key login (OpenSSH and PEM keys, with passphrases);
-  jump hosts, SOCKS5 proxies and failover addresses; host keys checked and pinned, with
-  a mismatch blocking the connection.
+- **Connections**: password and key login (OpenSSH, PEM, PKCS#8 and PuTTY keys, with
+  passphrases); servers that ask for a one-time code or another question at login show
+  their prompt in a dialog; jump hosts, SOCKS5 proxies and failover addresses; host
+  keys checked and pinned, with a mismatch blocking the connection.
 - **AI assistant** (optional): bring your own Anthropic-format or OpenAI-compatible
   endpoint, including local ones such as Ollama. It can read metrics and files and
   propose commands; every command waits for your approval, and a plan mode keeps it
@@ -94,7 +95,8 @@ stopping, with durations and cooldowns, a history, and optional desktop notifica
 Meridian stores credentials for your servers, so this is the part to read.
 
 - **Secrets are encrypted at rest** with AES-256-GCM. The master key is protected by
-  the operating system's keychain.
+  the operating system's keychain; on a desktop without one, Meridian asks you to
+  create a passphrase instead and to unlock with it at each launch.
 - **The UI never sees a secret.** Passwords, private keys and API keys stay in the
   main process. The interface runs sandboxed with context isolation and no Node.js
   access, and talks to the main process through a small API where every call is
@@ -105,8 +107,8 @@ Meridian stores credentials for your servers, so this is the part to read.
   refuses requests from the interface while locked.
 - **Destructive actions are confirmed** and written to an audit log.
 - **Backups are encrypted** with a passphrase you choose. A plain configuration export
-  leaves stored credentials out, but it does contain your scripts, container templates
-  and assistant conversations as you wrote them.
+  leaves out stored credentials and assistant conversations, but it does contain your
+  scripts and container templates as you wrote them, and says so before it writes.
 - **No telemetry and no update pings.** The only network traffic is to the servers and
   proxies you add, the LAN scan and wake-up packets you trigger, and your AI provider
   if you configure one.
@@ -185,13 +187,15 @@ Built with Electron, React, TypeScript, [ssh2](https://github.com/mscdex/ssh2),
   shortcuts have platform-specific code that has only been exercised on Linux.
 - **No installers yet.** There is no signed build, auto-update or package for any
   platform.
-- **A desktop keychain is required.** On a Linux session without one (no GNOME Keyring
-  or KWallet), Meridian cannot store credentials; the passphrase fallback is not wired
-  into the interface yet.
-- **No one-time codes.** Keyboard-interactive prompts are answered with the saved
-  password, so servers that ask for a second factor cannot be used with password login.
-- PKCS#8 keys and PuTTY `.ppk` files newer than version 2 are not accepted; convert
-  them to OpenSSH format first.
+- **Login prompts have only been tested against a test server**, not a real PAM
+  two-factor setup. Background monitoring never opens a prompt: a server that needs a
+  code shows "Sign-in needed" until you sign in, and each new pooled connection asks
+  again.
+- **PuTTY keys are only partly proven.** Version 2 RSA files are tested against real
+  PuTTY files. Version 3 files and Ed25519/ECDSA `.ppk` files follow PuTTY's published
+  format but have not been tried with a file PuTTY itself wrote. Passphrase-protected
+  version 3 files are refused with a hint to convert them (`puttygen key.ppk -O
+private-openssh -o key`), because they need Argon2, which the Electron runtime lacks.
 - Agent forwarding uses the agent in `SSH_AUTH_SOCK` and is untested on Windows.
 - The tray icon and native notification popups are covered by tests of their logic
   but have not been checked across desktop environments.
