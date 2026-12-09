@@ -1,4 +1,5 @@
 import { useAppStore } from "../../state/app";
+import { shortcutKeys } from "../../lib/shortcuts";
 import { useUiStore } from "../../state/ui";
 import { Kbd } from "../ui/Kbd";
 import { cn } from "../../lib/cn";
@@ -49,7 +50,7 @@ export function StatusBar() {
       <span className="statusbar__item mono">v{snapshot?.version ?? "—"}</span>
       <span className="statusbar__sep" aria-hidden="true" />
       <span className="statusbar__item statusbar__kbd">
-        <Kbd>⌘K</Kbd> command palette
+        <Kbd>{shortcutKeys("palette")}</Kbd> command palette
       </span>
     </footer>
   );

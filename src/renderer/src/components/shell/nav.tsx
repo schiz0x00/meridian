@@ -23,7 +23,7 @@ export interface NavItem {
   label: string;
   route: Route;
   icon: ReactNode;
-  /** keyboard hint shown on hover, e.g. "⌘1" */
+  /** keyboard hint shown beside the item: the real go-to chord, e.g. "G O" */
   shortcut?: string;
   /** match active state */
   match: (route: Route) => boolean;
@@ -48,7 +48,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Overview",
         route: { name: "overview" },
         icon: <LayoutDashboard size={18} />,
-        shortcut: "⌘1",
+        shortcut: "G O",
         match: nameIs(["overview"]),
       },
       {
@@ -56,7 +56,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Servers",
         route: { name: "servers" },
         icon: <Server size={18} />,
-        shortcut: "⌘2",
+        shortcut: "G S",
         match: nameIs(["servers", "server"]),
       },
       {
@@ -64,7 +64,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Alerts",
         route: { name: "alerts" },
         icon: <Bell size={18} />,
-        shortcut: "⌘3",
+        shortcut: "G A",
         match: nameIs(["alerts"]),
       },
     ],

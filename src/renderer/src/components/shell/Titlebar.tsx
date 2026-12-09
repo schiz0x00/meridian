@@ -12,6 +12,7 @@ import { useAppStore } from "../../state/app";
 import { useUiStore } from "../../state/ui";
 import { nextThemeMode } from "../../lib/theme";
 import { routeTitle } from "../../lib/router";
+import { shortcutKeys } from "../../lib/shortcuts";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
@@ -141,7 +142,7 @@ export function Titlebar() {
         <Tooltip
           content={
             <span>
-              Command palette <Kbd>⌘K</Kbd>
+              Command palette <Kbd>{shortcutKeys("palette")}</Kbd>
             </span>
           }
           side="bottom"
@@ -155,7 +156,7 @@ export function Titlebar() {
           >
             <Command size={14} aria-hidden="true" />
             <span className="titlebar__palette-label">Search</span>
-            <Kbd>⌘K</Kbd>
+            <Kbd>{shortcutKeys("palette")}</Kbd>
           </button>
         </Tooltip>
 

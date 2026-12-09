@@ -6,10 +6,8 @@ import {
   SHORTCUTS,
   shortcutsByScope,
   type ShortcutScope,
+  IS_MAC,
 } from "../../lib/shortcuts";
-
-const IS_MAC =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 const SCOPE_ORDER: ShortcutScope[] = [
   "global",

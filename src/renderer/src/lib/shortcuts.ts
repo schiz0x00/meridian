@@ -233,6 +233,17 @@ export const SHORTCUT_SCOPE_LABELS: Record<ShortcutScope, string> = {
   editor: "Editor",
 };
 
+/** True on Apple platforms, where shortcuts are shown with ⌘ instead of Ctrl. */
+export const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** The keys to show for a registered shortcut on this platform. */
+export function shortcutKeys(id: string, mac: boolean = IS_MAC): string {
+  const entry = SHORTCUTS.find((s) => s.id === id);
+  if (!entry) return "";
+  return mac ? entry.mac : entry.other;
+}
+
 export function shortcutsByScope(scope: ShortcutScope): ShortcutEntry[] {
   return SHORTCUTS.filter((s) => s.scope === scope);
 }
