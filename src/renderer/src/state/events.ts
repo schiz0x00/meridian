@@ -12,6 +12,7 @@ import { useDiscoveryStore } from "./discovery";
 import { useTunnelsStore } from "./tunnels";
 import { useLockStore } from "./lock";
 import { useAuditStore } from "./audit";
+import { useAssistantStore } from "./assistant";
 import { useUiStore } from "./ui";
 
 function toastKind(kind: ToastPayload["kind"]): ToastPayload["kind"] {
@@ -117,6 +118,42 @@ export function subscribeEvents(): () => void {
       }
       case "sftp:transfer": {
         useFilesStore.getState().applyTransfer(event.transfer);
+        break;
+      }
+      case "assistant:providers": {
+        useAssistantStore.getState().applyProviders(event.providers);
+        break;
+      }
+      case "assistant:conversations": {
+        useAssistantStore.getState().applyConversations(event.conversations);
+        break;
+      }
+      case "assistant:delta": {
+        useAssistantStore
+          .getState()
+          .applyDelta(event.conversationId, event.turnId, event.kind, event.text);
+        break;
+      }
+      case "assistant:tool": {
+        useAssistantStore
+          .getState()
+          .applyTool(event.conversationId, event.turnId, event.call);
+        break;
+      }
+      case "assistant:turn": {
+        useAssistantStore
+          .getState()
+          .applyTurn(
+            event.conversationId,
+            event.turnId,
+            event.status,
+            event.error,
+            event.usage,
+          );
+        break;
+      }
+      case "assistant:conversation": {
+        useAssistantStore.getState().applyConversationView(event.conversation);
         break;
       }
       case "alerts:rules": {

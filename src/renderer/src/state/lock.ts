@@ -13,6 +13,7 @@ import { api, registerLockedHandler } from "../api/client";
 import { shouldReportActivity } from "../lib/security";
 import { useAlertsStore } from "./alerts";
 import { useAppStore } from "./app";
+import { useAssistantStore } from "./assistant";
 import { useContainersStore } from "./containers";
 import { useDiscoveryStore } from "./discovery";
 import { useFilesStore } from "./files";
@@ -70,6 +71,8 @@ export function clearServerDataStores(): void {
   useTunnelsStore.setState(useTunnelsStore.getInitialState(), true);
   useContainersStore.setState(useContainersStore.getInitialState(), true);
   useDiscoveryStore.setState(useDiscoveryStore.getInitialState(), true);
+  // Conversations and provider names are server-adjacent data too.
+  useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   useUiStore.setState({
     toasts: [],
     paletteOpen: false,

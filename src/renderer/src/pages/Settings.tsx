@@ -19,6 +19,7 @@ import { Page } from "../components/shell/Page";
 import { PageHeader } from "../components/ui/PageHeader";
 import { SectionHeader } from "../components/ui/SectionHeader";
 import { Card } from "../components/ui/Card";
+import { Button } from "../components/ui/Button";
 import { Switch } from "../components/ui/Switch";
 import { Select } from "../components/ui/Select";
 import { Field } from "../components/ui/Field";
@@ -34,6 +35,8 @@ import {
 } from "../lib/router";
 import { PasscodeSettings } from "../components/security/PasscodeSettings";
 import { BackupSettings } from "../components/security/BackupSettings";
+import { ProviderManager } from "../components/assistant/ProviderManager";
+import { Sparkles } from "lucide-react";
 import { Logs } from "./Logs";
 
 const SECTION_META: Record<
@@ -639,6 +642,7 @@ function LogsSection() {
 
 function AboutSection() {
   const snapshot = useAppStore((s) => s.snapshot);
+  const [providersOpen, setProvidersOpen] = useState(false);
   if (!snapshot) return null;
 
   const stack = [
@@ -673,6 +677,20 @@ function AboutSection() {
           Meridian is a local-first server operations console. No telemetry. Secrets are
           encrypted at rest and never sent to the renderer.
         </p>
+        <div>
+          <Button
+            variant="secondary"
+            leftIcon={<Sparkles size={15} />}
+            onClick={() => setProvidersOpen(true)}
+            data-testid="settings-providers-button"
+          >
+            Manage AI providers
+          </Button>
+          <ProviderManager
+            open={providersOpen}
+            onClose={() => setProvidersOpen(false)}
+          />
+        </div>
       </div>
     </Card>
   );

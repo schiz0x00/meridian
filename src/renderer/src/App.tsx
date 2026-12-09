@@ -6,6 +6,7 @@ import { AppShell } from "./components/shell/AppShell";
 import { LockScreen } from "./components/shell/LockScreen";
 import { useAlertsStore } from "./state/alerts";
 import { useScriptsStore } from "./state/scripts";
+import { useAssistantStore } from "./state/assistant";
 import { useAppStore } from "./state/app";
 import { useLockStore } from "./state/lock";
 import { useMetricsStore } from "./state/metrics";
@@ -117,6 +118,12 @@ export function App() {
       void useAlertsStore.getState().load();
     }
   }, [locked]);
+
+  // Load assistant providers and conversations at start and after unlock.
+  useEffect(() => {
+    if (!lockLoaded || locked) return;
+    void useAssistantStore.getState().load();
+  }, [lockLoaded, locked]);
 
   // Load live metrics at start and whenever the server list changes.
   const serverIdsKey = snapshot?.servers.map((s) => s.id).join(",") ?? "";

@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Lock, Unlock } from "lucide-react";
 import { useAlertsStore } from "../../state/alerts";
+import { pendingApprovalCount, useAssistantStore } from "../../state/assistant";
 import { useAppStore } from "../../state/app";
 import { useLockStore } from "../../state/lock";
 import { useUiStore } from "../../state/ui";
@@ -15,6 +16,10 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   const active = item.match(route);
   const activeAlertCount = useAlertsStore((s) => s.activeCount);
   const showAlertBadge = item.id === "alerts" && activeAlertCount > 0;
+  const liveByConversation = useAssistantStore((s) => s.liveByConversation);
+  const assistantView = useAssistantStore((s) => s.view);
+  const pendingApprovals = pendingApprovalCount(liveByConversation, assistantView);
+  const showAssistantBadge = item.id === "assistant" && pendingApprovals > 0;
 
   const link = (
     <button
@@ -33,6 +38,12 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
         <span className="nav-alert-badge mono" data-testid="nav-alerts-badge">
           {activeAlertCount > 99 ? "99+" : activeAlertCount}
           <span className="sr-only"> active alerts</span>
+        </span>
+      )}
+      {showAssistantBadge && (
+        <span className="nav-alert-badge mono" data-testid="nav-assistant-badge">
+          {pendingApprovals > 99 ? "99+" : pendingApprovals}
+          <span className="sr-only"> tool approvals awaiting</span>
         </span>
       )}
       {!collapsed && item.shortcut && (

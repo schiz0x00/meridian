@@ -88,6 +88,10 @@ interface UiState {
   pendingSnippetId: string | null;
   /** server id preselected when the Tunnels page opens a new-tunnel form */
   pendingTunnelServerId: string | null;
+  /** server id to scope a new assistant conversation to when Assistant mounts */
+  pendingAssistantServerId: string | null;
+  /** non-null to open a fresh assistant conversation on next Assistant mount */
+  pendingNewAssistant: boolean;
   /** recent server ids for pickers (terminal/files/etc.) */
   recentServers: string[];
 
@@ -117,6 +121,9 @@ interface UiState {
   clearPendingSnippet: () => void;
   requestNewTunnelForServer: (id: string) => void;
   clearPendingTunnelServer: () => void;
+  requestAssistantForServer: (serverId: string) => void;
+  requestNewAssistant: () => void;
+  clearPendingAssistant: () => void;
   pushRecentServer: (id: string) => void;
 }
 
@@ -132,6 +139,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   pendingEditServerId: null,
   pendingSnippetId: null,
   pendingTunnelServerId: null,
+  pendingAssistantServerId: null,
+  pendingNewAssistant: false,
   recentServers: [],
 
   navigate(route) {
@@ -244,6 +253,20 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   clearPendingTunnelServer() {
     set({ pendingTunnelServerId: null });
+  },
+
+  requestAssistantForServer(serverId) {
+    set({ pendingAssistantServerId: serverId, pendingNewAssistant: true });
+    navigate({ name: "assistant" });
+  },
+
+  requestNewAssistant() {
+    set({ pendingAssistantServerId: null, pendingNewAssistant: true });
+    navigate({ name: "assistant" });
+  },
+
+  clearPendingAssistant() {
+    set({ pendingAssistantServerId: null, pendingNewAssistant: false });
   },
 
   pushRecentServer(id) {

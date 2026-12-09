@@ -10,6 +10,7 @@ import {
   Terminal,
   Unlock,
   Activity,
+  Sparkles,
 } from "lucide-react";
 import {
   formatBytes,
@@ -80,6 +81,7 @@ export function ServerDetail({ id }: { id: string }) {
   const navigate = useUiStore((s) => s.navigate);
   const pushRecentServer = useUiStore((s) => s.pushRecentServer);
   const requestEditServer = useUiStore((s) => s.requestEditServer);
+  const requestAssistantForServer = useUiStore((s) => s.requestAssistantForServer);
   const runtime = useMetricsStore((s) => s.runtimeById[id]);
   const history = useMetricsStore((s) => s.historyById[id]);
   const ensureHistory = useMetricsStore((s) => s.ensureHistory);
@@ -185,6 +187,14 @@ export function ServerDetail({ id }: { id: string }) {
               Files
             </Button>
             <WakeServerButton server={server} />
+            <Button
+              variant="secondary"
+              leftIcon={<Sparkles size={15} />}
+              onClick={() => requestAssistantForServer(server.id)}
+              data-testid="detail-ask-assistant"
+            >
+              Ask assistant
+            </Button>
             <CopyButton
               text={sshCommand(server)}
               label="Copy SSH"

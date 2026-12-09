@@ -40,6 +40,10 @@ import type {
   TunnelSnapshot,
   WolWakeResult,
   DiscoveryInterface,
+  AiProviderSnapshot,
+  AiProviderTestResult,
+  AssistantConversationSummary,
+  AssistantConversationView,
 } from "@shared/types";
 import type {
   AuditListInput,
@@ -69,6 +73,9 @@ import type {
   FilePurpose,
   TunnelInput,
   WolWakeInputPayload,
+  AiProviderInput,
+  AssistantCreateConversationInput,
+  AssistantUpdateConversationInput,
 } from "@shared/schemas";
 import type { MeridianEvent } from "@shared/ipc";
 
@@ -670,6 +677,56 @@ export const api = {
   },
   discoveryCancel(scanId: string): Promise<void> {
     return call(() => bridge().discovery.cancel(scanId));
+  },
+
+  /* assistant */
+  listProviders(): Promise<AiProviderSnapshot[]> {
+    return call(() => bridge().assistant.listProviders());
+  },
+  saveProvider(input: AiProviderInput, id?: string): Promise<AiProviderSnapshot> {
+    return call(() => bridge().assistant.saveProvider(input, id));
+  },
+  deleteProvider(id: string): Promise<void> {
+    return call(() => bridge().assistant.deleteProvider(id));
+  },
+  testProvider(id: string): Promise<AiProviderTestResult> {
+    return call(() => bridge().assistant.testProvider(id));
+  },
+  listConversations(): Promise<AssistantConversationSummary[]> {
+    return call(() => bridge().assistant.listConversations());
+  },
+  getConversation(id: string): Promise<AssistantConversationView> {
+    return call(() => bridge().assistant.getConversation(id));
+  },
+  createConversation(
+    input: AssistantCreateConversationInput,
+  ): Promise<AssistantConversationView> {
+    return call(() => bridge().assistant.createConversation(input));
+  },
+  updateConversation(
+    id: string,
+    patch: AssistantUpdateConversationInput["patch"],
+  ): Promise<AssistantConversationView> {
+    return call(() => bridge().assistant.updateConversation(id, patch));
+  },
+  deleteConversation(id: string): Promise<void> {
+    return call(() => bridge().assistant.deleteConversation(id));
+  },
+  clearConversations(): Promise<{ removed: number }> {
+    return call(() => bridge().assistant.clearConversations());
+  },
+  sendMessage(conversationId: string, text: string): Promise<{ turnId: string }> {
+    return call(() => bridge().assistant.send(conversationId, text));
+  },
+  stopTurn(conversationId: string): Promise<void> {
+    return call(() => bridge().assistant.stop(conversationId));
+  },
+  resolveTool(
+    requestId: string,
+    decision: "approve" | "deny",
+    note?: string,
+  ): Promise<void> {
+    return call(() => bridge().assistant.resolveTool(requestId, decision, note));
   },
 
   /* events */

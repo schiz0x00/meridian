@@ -166,6 +166,15 @@ export function CommandPalette() {
       });
     }
 
+    list.push({
+      id: "action-assistant-new",
+      group: "Actions",
+      label: "New assistant conversation",
+      hint: "Assistant",
+      icon: <Sparkles size={15} />,
+      run: () => useUiStore.getState().requestNewAssistant(),
+    });
+
     // Actions
     list.push({
       id: "action-refresh",
