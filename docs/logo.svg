@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 48 48" fill="none" role="img" aria-label="Meridian">
+  <g stroke="#e8552a" stroke-width="1.5" stroke-linecap="round" fill="none">
+    <circle cx="24" cy="24" r="18" stroke-dasharray="78 44" transform="rotate(-28 24 24)"/>
+    <circle cx="24" cy="24" r="13" stroke-dasharray="58 32" transform="rotate(24 24 24)" opacity="0.78"/>
+    <circle cx="24" cy="24" r="8" stroke-dasharray="42 18" transform="rotate(72 24 24)" opacity="0.55"/>
+  </g>
+  <circle cx="24" cy="6" r="2.6" fill="#e8552a"/>
+</svg>

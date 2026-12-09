@@ -5,10 +5,9 @@
 **Meridian** — a server operations console. The mark is three nested orbital arcs with a
 single signal dot, drawn as inline SVG. Wordmark in Inter 600 with tight tracking.
 
-The visual language fuses ServerCat's bold, data-first black canvas and ring gauges with
-NeoServer's information-dense cards and operational breadth. It should feel like a
-precision instrument: quiet surfaces, warm signal accent, typographic hierarchy, no
-decorative chrome.
+The visual language pairs a bold, data-first dark canvas and ring gauges with
+information-dense cards. It should feel like a precision instrument: quiet surfaces, warm
+signal accent, typographic hierarchy, no decorative chrome.
 
 - **Signal orange** `#FF6B3D` for primary actions, active navigation, live data accents.
 - **Mint** `#57D6B2` for healthy/online, **amber** `#F5B544` for strained,
@@ -150,7 +149,7 @@ Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40, 56. Page gutter 28 px (desktop), 18
 - Color: <60% mint, 60–80% amber, >80% red (CPU/mem/disk). Load normalized >1.0 per
   core amber, >2.0 red.
 
-### Segmented bar (NeoServer parity)
+### Segmented bar
 - 28 blocks, 4 px gap, height 7, radius 2. Filled blocks accent gradient by threshold;
   empty `--surface-3`. Smooth width transitions. Used in dense server cards and
   per-core strips.

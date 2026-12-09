@@ -2,9 +2,31 @@
   "name": "meridian",
   "version": "0.1.0",
   "private": true,
-  "description": "Meridian \u2014 a secure, local-first server operations console for SSH fleets.",
-  "author": "Meridian",
+  "description": "A desktop console for your SSH servers: live metrics, terminals, files, containers, scripts and alerts. No agent on the servers, no telemetry.",
+  "author": "schiz0x00",
   "license": "MIT",
+  "homepage": "https://github.com/schiz0x00/meridian#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/schiz0x00/meridian.git"
+  },
+  "bugs": {
+    "url": "https://github.com/schiz0x00/meridian/issues"
+  },
+  "keywords": [
+    "ssh",
+    "sftp",
+    "server-monitoring",
+    "terminal",
+    "docker",
+    "devops",
+    "sysadmin",
+    "electron",
+    "desktop-app"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "type": "commonjs",
   "main": "out/main/index.js",
   "scripts": {
