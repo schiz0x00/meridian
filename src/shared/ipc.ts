@@ -26,6 +26,7 @@ import type {
   AssistantToolCall,
   AssistantTurnStatus,
   AssistantUsage,
+  AuditEntry,
   BootstrapSnapshot,
   ComposeProject,
   ContainerAction,
@@ -41,6 +42,8 @@ import type {
   Group,
   HostKeyInfo,
   KeyInstallResult,
+  LockStatus,
+  LockUnlockResult,
   KeyMeta,
   KnownHostSnapshot,
   LogEntry,
@@ -195,6 +198,20 @@ export const IPC = {
   assistantSend: "assistant:send",
   assistantStop: "assistant:stop",
   assistantResolveTool: "assistant:resolveTool",
+  /* Security backend (T8c): app lock */
+  lockStatus: "lock:status",
+  lockSetPasscode: "lock:setPasscode",
+  lockRemovePasscode: "lock:removePasscode",
+  lockUnlock: "lock:unlock",
+  lockNow: "lock:lockNow",
+  lockActivity: "lock:activity",
+  /* Security backend (T8c): encrypted backup (additive to the plain pair) */
+  backupExportEncrypted: "backup:exportEncrypted",
+  backupInspectEncrypted: "backup:inspectEncrypted",
+  backupRestoreEncrypted: "backup:restoreEncrypted",
+  /* Security backend (T8c): audit log */
+  auditList: "audit:list",
+  auditClear: "audit:clear",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -341,7 +358,10 @@ export type MeridianEvent =
       error?: string;
       usage?: AssistantUsage;
     }
-  | { type: "assistant:conversation"; conversation: AssistantConversationView };
+  | { type: "assistant:conversation"; conversation: AssistantConversationView }
+  /* Security backend (T8c) */
+  | { type: "lock:state"; status: LockStatus }
+  | { type: "audit:appended"; entry: AuditEntry };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -377,6 +397,59 @@ export interface BackupImportResult {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Encrypted backup + audit results (T8c)                                      */
+/* -------------------------------------------------------------------------- */
+
+/** Per-collection record counts carried by an encrypted backup. */
+export interface BackupCounts {
+  servers: number;
+  groups: number;
+  keys: number;
+  snippets: number;
+  containerTemplates: number;
+  tunnels: number;
+  alertRules: number;
+  proxyProfiles: number;
+  providers: number;
+  knownHosts: number;
+  secrets: number;
+}
+
+export interface BackupExportEncryptedResult {
+  canceled: boolean;
+  path?: string;
+  counts?: BackupCounts;
+}
+
+export interface BackupInspectEncryptedResult {
+  canceled: boolean;
+  /** Single-use token (5-minute TTL) identifying the decrypted backup in main. */
+  token?: string;
+  createdAt?: string;
+  appVersion?: string;
+  counts?: BackupCounts;
+}
+
+/**
+ * Restore outcome. The flat count fields mirror `imported` for convenience;
+ * `skipped` reports records a merge left untouched because their id already
+ * existed locally.
+ */
+export interface BackupRestoreEncryptedResult extends BackupCounts {
+  mode: "merge" | "replace";
+  imported: BackupCounts;
+  skipped: BackupCounts;
+}
+
+/** Input for `audit.list`. `before` is an ISO timestamp or epoch milliseconds. */
+export interface AuditListInput {
+  limit?: number;
+  before?: string | number;
+  action?: string;
+  outcome?: "ok" | "error";
+}
+
+/* -------------------------------------------------------------------------- */
 /* Preload API                                                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -399,6 +472,29 @@ export interface MeridianApi {
   readonly backup: {
     exportConfig(): Promise<BackupExportResult>;
     importConfig(mode?: "merge" | "replace"): Promise<BackupImportResult>;
+    exportEncrypted(input: {
+      passphrase: string;
+    }): Promise<BackupExportEncryptedResult>;
+    inspectEncrypted(input: {
+      passphrase: string;
+    }): Promise<BackupInspectEncryptedResult>;
+    restoreEncrypted(input: {
+      token: string;
+      mode: "merge" | "replace";
+    }): Promise<BackupRestoreEncryptedResult>;
+  };
+  /* Security backend (T8c) */
+  readonly lock: {
+    status(): Promise<LockStatus>;
+    setPasscode(input: { current?: string; next: string }): Promise<LockStatus>;
+    removePasscode(input: { current: string }): Promise<LockStatus>;
+    unlock(input: { passcode: string }): Promise<LockUnlockResult>;
+    lockNow(): Promise<LockStatus>;
+    activity(): Promise<void>;
+  };
+  readonly audit: {
+    list(input?: AuditListInput): Promise<AuditEntry[]>;
+    clear(): Promise<void>;
   };
   readonly shell: {
     pickFile(purpose: FilePurpose, multiple?: boolean): Promise<string[]>;
@@ -605,9 +701,12 @@ export interface MeridianApi {
 }
 
 export type {
+  AuditEntry,
   DiscoveredHost,
   DiscoveryInterface,
   FilePurpose,
+  LockStatus,
+  LockUnlockResult,
   LogEntry,
   MetricHistoryPoint,
   MonitoringState,

@@ -1,19 +1,36 @@
 import { dialog } from "electron";
 import { readFileSync, statSync } from "node:fs";
+import { delimiter } from "node:path";
 import { z } from "zod";
-import { MAX_BACKUP_BYTES } from "../../shared/constants";
+import { MAX_BACKUP_BYTES, MAX_ENCRYPTED_BACKUP_BYTES } from "../../shared/constants";
 import { IPC, MeridianError } from "../../shared/ipc";
 import {
   backupEnvelopeSchema,
+  backupExportEncryptedSchema,
   backupImportSchema,
+  backupInspectEncryptedSchema,
+  backupRestoreEncryptedSchema,
   settingsSchema,
 } from "../../shared/schemas";
-import type { BackupImportCounts, BackupImportResult } from "../../shared/ipc";
+import type {
+  BackupExportEncryptedResult,
+  BackupImportCounts,
+  BackupImportResult,
+  BackupInspectEncryptedResult,
+  BackupRestoreEncryptedResult,
+} from "../../shared/ipc";
 import type { PersistedState, Settings } from "../../shared/types";
+import { EncryptedBackupService } from "../backup/encrypted";
 import { atomicWriteFileSync } from "../store/atomic";
 import { deepMerge } from "../store/store";
+import { toServerSnapshot } from "../services/inventory";
 import { getMainWindow } from "../window";
-import { closeAllPooledConnections, registerHandler, type IpcContext } from "./index";
+import {
+  broadcast,
+  closeAllPooledConnections,
+  registerHandler,
+  type IpcContext,
+} from "./index";
 
 const BACKUP_VERSION = 1;
 
@@ -69,6 +86,77 @@ function isIdRecord(value: unknown): value is IdRecord {
 function readCollection(state: PersistedState, key: BackupArrayCollection): IdRecord[] {
   const value = (state as unknown as Record<string, unknown>)[key];
   return Array.isArray(value) ? value.filter(isIdRecord) : [];
+}
+
+/**
+ * Test-mode dialog hooks, following `src/main/ipc/sftp.ts`
+ * (MERIDIAN_TEST_DIALOG_OPEN / MERIDIAN_TEST_DIALOG_SAVE, only under
+ * MERIDIAN_TEST_MODE=1).
+ */
+function testDialogOpenPaths(): string[] | null {
+  if (process.env.MERIDIAN_TEST_MODE !== "1") return null;
+  const raw = process.env.MERIDIAN_TEST_DIALOG_OPEN;
+  if (raw === undefined) return null;
+  return raw.split(delimiter).filter((p) => p.length > 0);
+}
+
+function testDialogSavePath(): string | null {
+  if (process.env.MERIDIAN_TEST_MODE !== "1") return null;
+  const raw = process.env.MERIDIAN_TEST_DIALOG_SAVE;
+  if (raw === undefined || raw.length === 0) return null;
+  return raw;
+}
+
+function encryptedDefaultName(now: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return (
+    `meridian-backup-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+    `-${pad(now.getHours())}${pad(now.getMinutes())}.mbak`
+  );
+}
+
+export function resolveEncryptedBackupService(ctx: IpcContext): EncryptedBackupService {
+  if (ctx.encryptedBackup) return ctx.encryptedBackup;
+  const service = new EncryptedBackupService({
+    store: ctx.store,
+    secrets: ctx.secrets,
+    version: ctx.version,
+    // Reuse the plain import's sequence: stop tunnels and close pooled
+    // connections (which also ends script/terminal streams) BEFORE applying.
+    beforeRestore: async () => {
+      await closeAllPooledConnections();
+    },
+    afterRestore: async () => {
+      ctx.metricsService?.syncNow();
+      broadcast({
+        type: "servers:changed",
+        servers: ctx.store.data.servers.map(toServerSnapshot),
+      });
+      broadcast({ type: "groups:changed", groups: ctx.store.data.groups });
+      broadcast({ type: "keys:changed", keys: ctx.store.data.keys });
+      broadcast({
+        type: "hostkeys:changed",
+        knownHosts: Object.values(ctx.store.data.knownHosts),
+      });
+      broadcast({ type: "alerts:rules", rules: ctx.store.data.alertRules });
+      broadcast({
+        type: "containers:templates",
+        templates: ctx.store.data.containerTemplates,
+      });
+      broadcast({ type: "scripts:snippets", snippets: ctx.store.data.snippets });
+      broadcast({
+        type: "settings:changed",
+        settings: ctx.store.data.settings,
+      });
+      if (ctx.tunnelService) {
+        broadcast({ type: "tunnels:changed", tunnels: ctx.tunnelService.list() });
+        await ctx.tunnelService.startAutoStart().catch(() => undefined);
+      }
+    },
+    onSettingsRestored: () => ctx.lockService?.syncSettings(),
+  });
+  ctx.encryptedBackup = service;
+  return service;
 }
 
 export function registerBackupIpc(ctx: IpcContext): void {
@@ -177,6 +265,102 @@ export function registerBackupIpc(ctx: IpcContext): void {
       // hosts). Close the pool (managers stay usable and registered).
       void closeAllPooledConnections();
       return { canceled: false, mode, imported };
+    },
+    { logger },
+  );
+
+  /* Encrypted backup (T8c). Refused while locked by the central gate. */
+  const encrypted = resolveEncryptedBackupService(ctx);
+
+  registerHandler(
+    IPC.backupExportEncrypted,
+    backupExportEncryptedSchema,
+    async ({ passphrase }): Promise<BackupExportEncryptedResult> => {
+      const saveOptions = {
+        title: "Export encrypted Meridian backup",
+        defaultPath: encryptedDefaultName(new Date()),
+        filters: [{ name: "Meridian encrypted backup", extensions: ["mbak"] }],
+      };
+      let filePath = testDialogSavePath();
+      if (filePath === null) {
+        const parent = getMainWindow();
+        const result = parent
+          ? await dialog.showSaveDialog(parent, saveOptions)
+          : await dialog.showSaveDialog(saveOptions);
+        if (result.canceled || !result.filePath) return { canceled: true };
+        filePath = result.filePath;
+      }
+      const { text, counts } = encrypted.exportToText(passphrase);
+      atomicWriteFileSync(filePath, text, 0o600);
+      return { canceled: false, path: filePath, counts };
+    },
+    { logger },
+  );
+
+  registerHandler(
+    IPC.backupInspectEncrypted,
+    backupInspectEncryptedSchema,
+    async ({ passphrase }): Promise<BackupInspectEncryptedResult> => {
+      let filePaths = testDialogOpenPaths();
+      if (filePaths === null) {
+        const parent = getMainWindow();
+        const openOptions = {
+          title: "Inspect encrypted Meridian backup",
+          properties: ["openFile"] as "openFile"[],
+          filters: [
+            { name: "Meridian encrypted backup", extensions: ["mbak"] },
+            { name: "All files", extensions: ["*"] },
+          ],
+        };
+        const picked = parent
+          ? await dialog.showOpenDialog(parent, openOptions)
+          : await dialog.showOpenDialog(openOptions);
+        if (picked.canceled || picked.filePaths.length === 0) {
+          return { canceled: true };
+        }
+        filePaths = picked.filePaths;
+      }
+      const filePath = filePaths[0];
+      if (filePath === undefined) return { canceled: true };
+      let size: number;
+      try {
+        size = statSync(filePath).size;
+      } catch (error) {
+        throw new MeridianError("NOT_FOUND", "Unable to read backup file", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (size > MAX_ENCRYPTED_BACKUP_BYTES) {
+        throw new MeridianError(
+          "QUOTA",
+          `Backup file exceeds ${MAX_ENCRYPTED_BACKUP_BYTES} byte limit`,
+        );
+      }
+      let text: string;
+      try {
+        text = readFileSync(filePath, "utf8");
+      } catch (error) {
+        throw new MeridianError("NOT_FOUND", "Unable to read backup file", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      const inspected = encrypted.inspect(text, passphrase);
+      return {
+        canceled: false,
+        token: inspected.token,
+        createdAt: inspected.createdAt,
+        appVersion: inspected.appVersion,
+        counts: inspected.counts,
+      };
+    },
+    { logger },
+  );
+
+  registerHandler(
+    IPC.backupRestoreEncrypted,
+    backupRestoreEncryptedSchema,
+    async ({ token, mode }): Promise<BackupRestoreEncryptedResult> => {
+      return encrypted.restore(token, mode);
     },
     { logger },
   );

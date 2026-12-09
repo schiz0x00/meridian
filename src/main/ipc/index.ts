@@ -20,7 +20,22 @@ import { registerServersIpc } from "./servers";
 import { registerSftpIpc } from "./sftp";
 import { registerSettingsIpc } from "./settings";
 import { registerShellIpc } from "./shell";
-import { registerTerminalIpc, shutdownRegisteredTerminals } from "./terminal";
+import {
+  flushAllHeldTerminalData,
+  registerTerminalIpc,
+  shutdownRegisteredTerminals,
+} from "./terminal";
+import { LockService } from "../lock/lock-service";
+import {
+  isChannelAllowedWhileLocked,
+  redactedAlertNotification,
+  shouldDeliverEventWhileLocked,
+} from "../lock/gating";
+import { AuditLog } from "../audit/audit-log";
+import { deriveAuditFields } from "../audit/descriptors";
+import type { EncryptedBackupService } from "../backup/encrypted";
+import { registerAuditIpc } from "./audit";
+import { registerLockIpc } from "./lock";
 import { registerTestIpc } from "./test";
 import { ConnectionManager } from "../ssh/connection-manager";
 import { SftpService } from "../sftp/service";
@@ -57,6 +72,10 @@ export interface IpcContext {
   scriptsService?: ScriptsService;
   /* Assistant (T8a) */
   assistantService?: AssistantService;
+  /* Security backend (T8c) */
+  lockService?: LockService;
+  auditLog?: AuditLog;
+  encryptedBackup?: EncryptedBackupService;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -104,6 +123,77 @@ export const registeredScriptsServices: ScriptsService[] = [];
 /** Assistant services (T8a) created by registerAllIpc; shut down on app quit. */
 export const registeredAssistantServices: AssistantService[] = [];
 
+/* -------------------------------------------------------------------------- */
+/* Security backend (T8c): active lock + audit singletons                      */
+/* -------------------------------------------------------------------------- */
+/*
+ * `registerHandler` and `broadcast` consult these module-level services so
+ * lock enforcement and auditing are central (one check, by channel name) —
+ * no per-handler logic. They are set during registerAllIpc (or when the
+ * lock/audit IPC modules register directly, e.g. in tests). With no lock
+ * service — or a disabled lock — behaviour is exactly as before.
+ */
+let activeLockService: LockService | null = null;
+let activeAuditLog: AuditLog | null = null;
+
+export function setActiveLockService(service: LockService | null): void {
+  activeLockService = service;
+}
+
+export function getActiveLockService(): LockService | null {
+  return activeLockService;
+}
+
+export function setActiveAuditLog(log: AuditLog | null): void {
+  activeAuditLog = log;
+}
+
+export function getActiveAuditLog(): AuditLog | null {
+  return activeAuditLog;
+}
+
+function isAppLockedNow(): boolean {
+  return activeLockService?.isLocked() ?? false;
+}
+
+function errorCodeOf(error: unknown): string {
+  if (error instanceof MeridianError) return error.code;
+  if (error instanceof z.ZodError) return "VALIDATION";
+  return "INTERNAL";
+}
+
+/** Record one settled handler call per the audit descriptor table. */
+function recordAudit(
+  channel: string,
+  payload: unknown,
+  ctx: { result?: unknown; errorCode?: string },
+): void {
+  if (!activeAuditLog) return;
+  try {
+    const fields = deriveAuditFields(channel, payload, ctx);
+    if (!fields) return;
+    const resultFailed =
+      typeof ctx.result === "object" &&
+      ctx.result !== null &&
+      (ctx.result as { ok?: unknown }).ok === false;
+    const outcome = ctx.errorCode !== undefined || resultFailed ? "error" : "ok";
+    let detail = fields.detail;
+    if (ctx.errorCode !== undefined) {
+      detail = detail ? `${detail} (${ctx.errorCode})` : ctx.errorCode;
+    } else if (resultFailed) {
+      detail = detail ? `${detail} (AUTH_FAILED)` : "AUTH_FAILED";
+    }
+    activeAuditLog.append({
+      action: fields.action,
+      ...(fields.target !== undefined ? { target: fields.target } : {}),
+      outcome,
+      ...(detail !== undefined ? { detail } : {}),
+    });
+  } catch {
+    // Auditing must never break the handler it observes.
+  }
+}
+
 /**
  * Shut down every registered connection manager (app quit path).
  * Managers are de-registered and reject further acquires.
@@ -111,6 +201,9 @@ export const registeredAssistantServices: AssistantService[] = [];
  * release references) before their connections close.
  */
 export async function closeAllConnections(): Promise<void> {
+  activeLockService?.dispose();
+  activeLockService = null;
+  activeAuditLog = null;
   shutdownAllAlertEngines();
   // Metrics first: its in-flight collections use pooled connections.
   await shutdownAllMetricsServices();
@@ -251,13 +344,31 @@ export function registerHandler<S extends z.ZodType, R>(
   ipcMain.handle(
     channel,
     async (event: IpcMainInvokeEvent, rawPayload: unknown): Promise<IpcResult<R>> => {
+      let parsedPayload: unknown;
+      let hasParsedPayload = false;
       try {
         assertAllowedSender(event);
         options?.guard?.(event);
+        // Central app-lock gate (T8c): while locked, only the explicit
+        // allow-list (lock status/unlock, window controls, quit, redacted
+        // bootstrap) may run; every other channel rejects with LOCKED.
+        // Checked before payload parsing so a locked call cannot smuggle
+        // anything into the audit derivation either.
+        if (isAppLockedNow() && !isChannelAllowedWhileLocked(channel)) {
+          throw new MeridianError("LOCKED", "Application is locked");
+        }
         const payload = schema.parse(rawPayload);
+        parsedPayload = payload;
+        hasParsedPayload = true;
         const data = await fn(payload, event);
+        recordAudit(channel, payload, { result: data });
         return { ok: true, data };
       } catch (error) {
+        if (hasParsedPayload) {
+          recordAudit(channel, parsedPayload, {
+            errorCode: errorCodeOf(error),
+          });
+        }
         return { ok: false, error: serializeError(error, logger, channel) };
       }
     },
@@ -266,6 +377,10 @@ export function registerHandler<S extends z.ZodType, R>(
 
 /** Send a {@link MeridianEvent} to every open window. */
 export function broadcast(event: MeridianEvent): void {
+  // While locked, drop every event except lock-state and settings-theme
+  // events (the lock screen needs those two). Background work continues in
+  // main; the renderer re-syncs from bootstrap after unlock.
+  if (isAppLockedNow() && !shouldDeliverEventWhileLocked(event)) return;
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed()) continue;
     try {
@@ -311,6 +426,29 @@ export function registerAllIpc(ctx: IpcContext): void {
     });
   ctx.metricsService = metrics;
 
+  // Security backend (T8c): app lock + audit log singletons. Created before
+  // any handler registration so the central gate/hook in registerHandler and
+  // broadcast are live from the first channel. On unlock, held terminal
+  // data is released to the renderer.
+  const lock =
+    ctx.lockService ??
+    new LockService({
+      filePath: ctx.paths.lockFile,
+      getSecuritySettings: () => ctx.store.data.settings.security,
+      onStateChange: (status) => broadcast({ type: "lock:state", status }),
+      onUnlocked: () => flushAllHeldTerminalData(),
+    });
+  ctx.lockService = lock;
+  activeLockService = lock;
+  const audit =
+    ctx.auditLog ??
+    new AuditLog({
+      filePath: ctx.paths.auditLogFile,
+      onAppend: (entry) => broadcast({ type: "audit:appended", entry }),
+    });
+  ctx.auditLog = audit;
+  activeAuditLog = audit;
+
   // Alerts engine subscribes to the metrics service. Real desktop
   // notifications go through Electron's Notification (guarded, never throws).
   const alerts =
@@ -323,7 +461,12 @@ export function registerAllIpc(ctx: IpcContext): void {
       notify: ({ title, body }) => {
         try {
           if (Notification.isSupported()) {
-            const notification = new Notification({ title, body });
+            // While locked, desktop notifications carry no server/rule
+            // names or values — only a generic line.
+            const shown = isAppLockedNow()
+              ? redactedAlertNotification()
+              : { title, body };
+            const notification = new Notification(shown);
             notification.show();
           }
         } catch {
@@ -334,6 +477,8 @@ export function registerAllIpc(ctx: IpcContext): void {
   ctx.alertEngine = alerts;
 
   registerAppIpc(ctx);
+  registerLockIpc(ctx);
+  registerAuditIpc(ctx);
   registerSettingsIpc(ctx);
   registerLogsIpc(ctx);
   registerBackupIpc(ctx);

@@ -101,6 +101,32 @@ const api: MeridianApi = {
     exportConfig: () => invoke(IPC.backupExportConfig, undefined),
     importConfig: (mode?: "merge" | "replace") =>
       invoke(IPC.backupImportConfig, { mode: mode ?? "merge" }),
+    exportEncrypted: (input: { passphrase: string }) =>
+      invoke(IPC.backupExportEncrypted, input),
+    inspectEncrypted: (input: { passphrase: string }) =>
+      invoke(IPC.backupInspectEncrypted, input),
+    restoreEncrypted: (input: { token: string; mode: "merge" | "replace" }) =>
+      invoke(IPC.backupRestoreEncrypted, input),
+  },
+  /* Security backend (T8c) */
+  lock: {
+    status: () => invoke(IPC.lockStatus, undefined),
+    setPasscode: (input: { current?: string; next: string }) =>
+      invoke(IPC.lockSetPasscode, input),
+    removePasscode: (input: { current: string }) =>
+      invoke(IPC.lockRemovePasscode, input),
+    unlock: (input: { passcode: string }) => invoke(IPC.lockUnlock, input),
+    lockNow: () => invoke(IPC.lockNow, undefined),
+    activity: () => invoke(IPC.lockActivity, undefined),
+  },
+  audit: {
+    list: (input?: {
+      limit?: number;
+      before?: string | number;
+      action?: string;
+      outcome?: "ok" | "error";
+    }) => invoke(IPC.auditList, input ?? {}),
+    clear: () => invoke(IPC.auditClear, undefined),
   },
   shell: {
     pickFile: (purpose: FilePurpose, multiple?: boolean) =>

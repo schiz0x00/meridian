@@ -12,12 +12,34 @@ import {
 } from "../../shared/schemas";
 import type { ConnectionManager } from "../ssh/connection-manager";
 import { TerminalService } from "../terminal/service";
-import { broadcast, registerHandler, type IpcContext } from "./index";
+import { HeldTerminalDataGate } from "../lock/terminal-gate";
+import {
+  broadcast,
+  getActiveLockService,
+  registerHandler,
+  type IpcContext,
+} from "./index";
 
 const voidSchema = z.void();
 
 /** Terminal services created by {@link registerTerminalIpc}; shut down on quit. */
 export const registeredTerminalServices: TerminalService[] = [];
+
+/** Held-data gates (T8c); flushed on unlock via {@link flushAllHeldTerminalData}. */
+const registeredTerminalGates: HeldTerminalDataGate[] = [];
+const registeredTerminalGateCleanups: (() => void)[] = [];
+
+/** Release terminal output held while the app was locked, in order. */
+export function flushAllHeldTerminalData(): void {
+  for (const gate of registeredTerminalGates) gate.flush();
+  for (const cleanup of registeredTerminalGateCleanups) {
+    try {
+      cleanup();
+    } catch {
+      // best effort
+    }
+  }
+}
 
 /** Shut down every registered terminal service (before connections close). */
 export async function shutdownRegisteredTerminals(): Promise<void> {
@@ -45,7 +67,7 @@ export function registerTerminalIpc(
   const owners = new Map<string, WebContents>();
   const hookedSenders = new Set<number>();
 
-  const sendData = (sessionId: string, bytes: Uint8Array): void => {
+  const deliverData = (sessionId: string, bytes: Uint8Array): void => {
     const owner = owners.get(sessionId);
     if (!owner || owner.isDestroyed()) return;
     try {
@@ -55,10 +77,26 @@ export function registerTerminalIpc(
     }
   };
 
+  // While locked, output is held by the gate (the service still records it
+  // against the 2 MB flow-control window, so memory stays bounded) and
+  // released in order on unlock. Sessions keep running meanwhile.
+  const gate = new HeldTerminalDataGate({
+    isLocked: () => getActiveLockService()?.isLocked() ?? false,
+    send: deliverData,
+  });
+  registeredTerminalGates.push(gate);
+  const sendData = (sessionId: string, bytes: Uint8Array): void => {
+    gate.push(sessionId, bytes);
+  };
+
   const emit = (event: MeridianEvent): void => {
     broadcast(event);
     if (event.type === "terminal:exit") {
-      owners.delete(event.sessionId);
+      // While locked, keep the owner so held trailing output can still be
+      // delivered on unlock; cleanup runs in flushAllHeldTerminalData.
+      if (!(getActiveLockService()?.isLocked() ?? false)) {
+        owners.delete(event.sessionId);
+      }
     }
   };
 
@@ -70,6 +108,12 @@ export function registerTerminalIpc(
     sendData,
   });
   registeredTerminalServices.push(service);
+  registeredTerminalGateCleanups.push(() => {
+    const live = new Set(service.list().map((s) => s.id));
+    for (const sessionId of [...owners.keys()]) {
+      if (!live.has(sessionId)) owners.delete(sessionId);
+    }
+  });
 
   const hookSenderDestroyed = (sender: WebContents): void => {
     const id = sender.id;

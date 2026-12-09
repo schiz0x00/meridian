@@ -8,6 +8,7 @@ import { SecretStore } from "./store/secrets";
 import { closeAllConnections, registerAllIpc } from "./ipc/index";
 import type { IpcContext } from "./ipc/index";
 import { bindWindowStore, createMainWindow, getMainWindow } from "./window";
+import { attachLockElectronAdapter } from "./lock/electron-adapter";
 import type { PersistedState } from "../shared/types";
 import { STORE_VERSION } from "../shared/constants";
 
@@ -86,6 +87,11 @@ async function bootstrap(): Promise<void> {
   }
 
   const mainWindow = createMainWindow();
+
+  // App lock (T8c): forward OS lock/suspend and window hide/minimize signals.
+  if (ctx?.lockService) {
+    attachLockElectronAdapter(ctx.lockService, getMainWindow);
+  }
 
   // Pause-when-hidden: feed window visibility into the metrics service.
   // The initial (not yet shown) state is seeded from isVisible(); the

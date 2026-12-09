@@ -19,7 +19,7 @@ import type {
 } from "../../shared/types";
 import { isTestMode } from "../paths";
 import { getMainWindow, windowActionResult } from "../window";
-import { registerHandler, type IpcContext } from "./index";
+import { getActiveLockService, registerHandler, type IpcContext } from "./index";
 
 const voidSchema = z.void();
 
@@ -64,7 +64,47 @@ function secretsStatus(ctx: IpcContext): SecretsStatus {
   return status;
 }
 
+/**
+ * Redacted bootstrap returned while the app is locked (T8c): only what the
+ * lock screen needs — theme/density-carrying settings, app version, lock
+ * state. No servers, keys, hosts, alerts or counts (collections are empty
+ * and monitoring is reported inactive).
+ */
+function buildRedactedBootstrap(ctx: IpcContext): BootstrapSnapshot {
+  const state: PersistedState = ctx.store.data;
+  return {
+    version: ctx.version,
+    platform: process.platform,
+    isTestMode: isTestMode(),
+    servers: [],
+    groups: [],
+    keys: [],
+    settings: state.settings,
+    alertRules: [],
+    tunnels: [],
+    snippets: [],
+    knownHosts: [],
+    assistant: { providers: [], conversationCount: 0 },
+    window: { maximized: getMainWindow()?.isMaximized() ?? false },
+    monitoring: {
+      active: false,
+      paused: false,
+      intervalSeconds: state.settings.monitoring.intervalSeconds,
+      serversMonitored: 0,
+    },
+    secrets: secretsStatus(ctx),
+    appLocked: true,
+    ...((ctx.lockService ?? getActiveLockService())
+      ? { lock: (ctx.lockService ?? getActiveLockService())?.status() }
+      : {}),
+  };
+}
+
 function buildBootstrap(ctx: IpcContext): BootstrapSnapshot {
+  // While locked the central gate still allows app:bootstrap through, but it
+  // must answer with the redacted snapshot only.
+  const lock = ctx.lockService ?? getActiveLockService();
+  if (lock?.isLocked()) return buildRedactedBootstrap(ctx);
   const state: PersistedState = ctx.store.data;
   const groups: Group[] = state.groups;
   const keys: KeyMeta[] = state.keys;

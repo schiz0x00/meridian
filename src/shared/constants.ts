@@ -34,6 +34,15 @@ export const TITLEBAR_HEIGHT = 38;
 export const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 export const MAX_PICK_FILE_BYTES = 2 * 1024 * 1024;
 
+/* Security backend (T8c): app-lock state file and the append-only audit log. */
+export const LOCK_FILE_NAME = "lock.json";
+export const AUDIT_LOG_FILE_NAME = "audit.log";
+export const AUDIT_MAX_BYTES = 2 * 1024 * 1024;
+/** Total files kept including the active one (audit.log + 2 rotated). */
+export const AUDIT_KEEP_FILES = 3;
+export const MAX_ENCRYPTED_BACKUP_BYTES = 50 * 1024 * 1024;
+export const ENCRYPTED_BACKUP_TOKEN_TTL_MS = 5 * 60 * 1000;
+
 export const DARK_BACKGROUND = "#08090B";
 export const LIGHT_BACKGROUND = "#F4F1EA";
 

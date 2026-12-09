@@ -990,6 +990,48 @@ export interface BootstrapSnapshot {
   };
   monitoring: MonitoringState;
   secrets: SecretsStatus;
+  /** T8c (additive): present on the redacted bootstrap returned while locked. */
+  appLocked?: boolean;
+  /** T8c (additive): lock status when the normal snapshot is redacted. */
+  lock?: LockStatus;
+}
+
+/* -------------------------------------------------------------------------- */
+/* App lock (T8c)                                                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Public lock status. Never carries passcode material. `retryAfterMs` is the
+ * remaining unlock-attempt lockout (0 when an attempt is allowed now).
+ */
+export interface LockStatus {
+  enabled: boolean;
+  locked: boolean;
+  retryAfterMs: number;
+  autoLockMinutes: number;
+  lockOnMinimize: boolean;
+}
+
+/** Result of an unlock attempt; never reveals more than ok / retry delay. */
+export interface LockUnlockResult {
+  ok: boolean;
+  retryAfterMs?: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Audit log (T8c)                                                             */
+/* -------------------------------------------------------------------------- */
+
+export type AuditOutcome = "ok" | "error";
+
+/** One append-only audit record (`{ t, action, target?, outcome, detail? }`). */
+export interface AuditEntry {
+  /** ISO timestamp. */
+  t: string;
+  action: string;
+  target?: string;
+  outcome: AuditOutcome;
+  detail?: string;
 }
 
 /* -------------------------------------------------------------------------- */

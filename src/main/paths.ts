@@ -2,7 +2,9 @@ import { app } from "electron";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import {
+  AUDIT_LOG_FILE_NAME,
   KEY_META_FILE_NAME,
+  LOCK_FILE_NAME,
   LOG_FILE_NAME,
   MASTER_KEY_FILE_NAME,
   SECRETS_FILE_NAME,
@@ -20,6 +22,8 @@ export interface AppPaths {
   masterKeyFile: string;
   keyMetaFile: string;
   logFile: string;
+  lockFile: string;
+  auditLogFile: string;
 }
 
 export function isTestMode(): boolean {
@@ -48,6 +52,8 @@ export function getAppPaths(): AppPaths {
     masterKeyFile: join(userData, MASTER_KEY_FILE_NAME),
     keyMetaFile: join(userData, KEY_META_FILE_NAME),
     logFile: join(logsDir, LOG_FILE_NAME),
+    lockFile: join(userData, LOCK_FILE_NAME),
+    auditLogFile: join(userData, AUDIT_LOG_FILE_NAME),
   };
 }
 

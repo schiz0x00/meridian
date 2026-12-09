@@ -22,6 +22,8 @@ export function registerSettingsIpc(ctx: IpcContext): void {
       ctx.store.flush();
       // Apply monitoring changes (incl. pauseWhenHidden) without a restart.
       ctx.metricsService?.syncNow();
+      // App-lock security settings take effect immediately too (T8c).
+      ctx.lockService?.syncSettings();
 
       broadcast({ type: "settings:changed", settings: validated });
       return validated;

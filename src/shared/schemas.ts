@@ -233,6 +233,14 @@ export const backupDataSchema = z.object({
   /* Assistant (T8a): additive optional collections (secret refs stripped). */
   assistantProviders: z.array(backupRecordSchema).max(5000).optional(),
   assistantConversations: z.array(backupRecordSchema).max(5000).optional(),
+  /* Encrypted backup (T8c, additive): assistant providers + known-hosts. */
+  providers: z.array(backupRecordSchema).max(5000).optional(),
+  knownHosts: z
+    .record(
+      z.string().min(1).max(512),
+      z.object({ host: z.string().min(1) }).passthrough(),
+    )
+    .optional(),
   settings: settingsSchema.partial().optional(),
 });
 
@@ -877,6 +885,100 @@ export const scriptsCancelSchema = z.object({
 export const scriptsOutputSchema = z.object({ runId: idSchema });
 
 export const scriptsDeleteBatchSchema = z.object({ batchId: idSchema });
+
+/* -------------------------------------------------------------------------- */
+/* Security backend (T8c): app lock, encrypted backup, audit                    */
+/* -------------------------------------------------------------------------- */
+
+export const PASSCODE_MIN_LENGTH = 6;
+export const PASSCODE_MAX_LENGTH = 128;
+
+export const passcodeSchema = z
+  .string()
+  .min(PASSCODE_MIN_LENGTH)
+  .max(PASSCODE_MAX_LENGTH);
+
+export const lockSetPasscodeSchema = z.object({
+  current: passcodeSchema.optional(),
+  next: passcodeSchema,
+});
+
+export const lockRemovePasscodeSchema = z.object({
+  current: passcodeSchema,
+});
+
+export const lockUnlockSchema = z.object({
+  passcode: z.string().min(1).max(PASSCODE_MAX_LENGTH),
+});
+
+export type LockSetPasscodeInput = z.infer<typeof lockSetPasscodeSchema>;
+export type LockRemovePasscodeInput = z.infer<typeof lockRemovePasscodeSchema>;
+export type LockUnlockInput = z.infer<typeof lockUnlockSchema>;
+
+/** Backup passphrase: at least 10 characters (never logged or stored). */
+export const backupPassphraseSchema = z.string().min(10).max(4096);
+
+export const backupExportEncryptedSchema = z.object({
+  passphrase: backupPassphraseSchema,
+});
+
+export const backupInspectEncryptedSchema = z.object({
+  passphrase: backupPassphraseSchema,
+});
+
+export const backupRestoreEncryptedSchema = z.object({
+  token: z.string().min(1).max(256),
+  mode: z.enum(["merge", "replace"]),
+});
+
+export type BackupExportEncryptedInput = z.infer<typeof backupExportEncryptedSchema>;
+export type BackupInspectEncryptedInput = z.infer<typeof backupInspectEncryptedSchema>;
+export type BackupRestoreEncryptedInput = z.infer<typeof backupRestoreEncryptedSchema>;
+
+/** Decrypted encrypted-backup payload (validated after decryption). */
+export const encryptedBackupPayloadSchema = z.object({
+  version: z.literal(1),
+  data: backupDataSchema,
+  secrets: z.record(z.string().min(1).max(512), z.string().max(1_048_576)),
+});
+
+export type EncryptedBackupPayload = z.infer<typeof encryptedBackupPayloadSchema>;
+
+/** `.mbak` file envelope: one JSON object; header fields are GCM AAD. */
+export const encryptedBackupFileSchema = z.object({
+  format: z.literal("meridian-backup"),
+  version: z.number().int().min(1),
+  createdAt: isoDateTimeSchema,
+  appVersion: z.string().min(1).max(64),
+  kdf: z.object({
+    name: z.literal("scrypt"),
+    N: z
+      .number()
+      .int()
+      .min(2)
+      .max(2 ** 17),
+    r: z.number().int().min(1).max(64),
+    p: z.number().int().min(1).max(64),
+    salt: z.string().min(1),
+  }),
+  cipher: z.object({
+    name: z.literal("aes-256-gcm"),
+    nonce: z.string().min(1),
+  }),
+  ciphertext: z.string().min(1),
+  tag: z.string().min(1),
+});
+
+export type EncryptedBackupFile = z.infer<typeof encryptedBackupFileSchema>;
+
+export const auditListSchema = z.object({
+  limit: z.number().int().min(1).max(500).default(100),
+  before: z.union([z.string().min(1).max(64), z.number().finite()]).optional(),
+  action: z.string().min(1).max(128).optional(),
+  outcome: z.enum(["ok", "error"]).optional(),
+});
+
+export type AuditListInputValidated = z.infer<typeof auditListSchema>;
 
 export type ScriptsSaveSnippetInput = z.infer<typeof scriptsSaveSnippetSchema>;
 export type ScriptsRunInput = z.infer<typeof scriptsRunSchema>;
