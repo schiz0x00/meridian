@@ -1337,4 +1337,15 @@ export interface SecretsStatus {
   mode: SecretStoreMode;
   locked: boolean;
   backend?: string;
+  /** T12a (additive): true when a passphrase has already been established
+   * (the key-meta file exists); false on first run in passphrase mode. */
+  initialized?: boolean;
+  /** T12a (additive): remaining unlock lockout in ms (0/absent = may try). */
+  retryAfterMs?: number;
+}
+
+/** T12a: result of `secrets:unlock` / `secrets:changePassphrase`. */
+export interface SecretsUnlockResult {
+  ok: boolean;
+  retryAfterMs?: number;
 }

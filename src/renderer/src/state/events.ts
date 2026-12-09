@@ -12,6 +12,7 @@ import { useContainersStore } from "./containers";
 import { useDiscoveryStore } from "./discovery";
 import { useTunnelsStore } from "./tunnels";
 import { useLockStore } from "./lock";
+import { useSecretsStore } from "./secrets";
 import { useAuditStore } from "./audit";
 import { useAssistantStore } from "./assistant";
 import { useUiStore } from "./ui";
@@ -68,6 +69,16 @@ export function subscribeEvents(): () => void {
       }
       case "lock:state": {
         useLockStore.getState().applyStatus(event.status);
+        break;
+      }
+      case "secrets:state": {
+        // T12a: apply the secret-store status; once unlocked, re-read
+        // bootstrap so startup secret reads (metrics, providers, tray)
+        // that failed locked now resolve.
+        useSecretsStore.getState().applyStatus(event.status);
+        if (!event.status.locked) {
+          void useAppStore.getState().refresh();
+        }
         break;
       }
       case "window:state": {

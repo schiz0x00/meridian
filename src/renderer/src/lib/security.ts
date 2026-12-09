@@ -215,6 +215,8 @@ const AUDIT_LABELS: Record<string, string> = {
   "assistant.deleteSkill": "Assistant skill deleted",
   "lock.setPasscode": "Passcode set",
   "lock.removePasscode": "Passcode removed",
+  "secrets.unlockFailed": "Secret store unlock failed",
+  "secrets.changePassphrase": "Secret store passphrase changed",
   "lock.unlockFailed": "Unlock failed",
   "lock.unlock": "Unlocked",
   "lock.lock": "Locked",
@@ -237,6 +239,7 @@ const AUDIT_GROUP_BY_PREFIX: { prefix: string; group: AuditGroup }[] = [
   { prefix: "wol.", group: "tunnels" },
   { prefix: "discovery.", group: "tunnels" },
   { prefix: "lock.", group: "security" },
+  { prefix: "secrets.", group: "security" },
   { prefix: "settings.", group: "security" },
   { prefix: "backup.", group: "backup" },
   { prefix: "assistant.", group: "assistant" },
@@ -339,6 +342,7 @@ export function humanizeAuditDetail(detail: string, action?: string): string {
   if (bareCode && ERROR_CODE_LABELS[bareCode]) {
     if (bareCode === "AUTH_FAILED") {
       if (action === "lock.unlockFailed") return "Incorrect passcode";
+      if (action === "secrets.unlockFailed") return "Wrong passphrase";
       if (action?.startsWith("backup.")) {
         return "Wrong passphrase or damaged backup file";
       }

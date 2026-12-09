@@ -122,6 +122,20 @@
 }
 
 /* ------------------------------------------------------------------ */
+/* Secret-store passphrase screen (T12a, reuses lock-screen layout)    */
+/* ------------------------------------------------------------------ */
+
+.secrets-screen__warning {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  padding: 10px 12px;
+}
+
+/* ------------------------------------------------------------------ */
 /* Settings: security + backup                                         */
 /* ------------------------------------------------------------------ */
 

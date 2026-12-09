@@ -204,6 +204,13 @@ const api: MeridianApi = {
     }) => invoke(IPC.auditList, input ?? {}),
     clear: () => invoke(IPC.auditClear, undefined),
   },
+  /* Secret store passphrase (T12a) */
+  secrets: {
+    status: () => invoke(IPC.secretsStatus, undefined),
+    unlock: (input: { passphrase: string }) => invoke(IPC.secretsUnlock, input),
+    changePassphrase: (input: { current: string; next: string }) =>
+      invoke(IPC.secretsChangePassphrase, input),
+  },
   shell: {
     pickFile: (purpose: FilePurpose, multiple?: boolean) =>
       invoke(IPC.shellPickFile, { purpose, multiple: multiple ?? false }),

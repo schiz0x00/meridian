@@ -28,13 +28,16 @@ import {
 import { LockService } from "../lock/lock-service";
 import {
   isChannelAllowedWhileLocked,
+  isChannelAllowedWhileSecretsLocked,
   shouldDeliverEventWhileLocked,
+  shouldDeliverEventWhileSecretsLocked,
 } from "../lock/gating";
 import { AuditLog } from "../audit/audit-log";
 import { deriveAuditFields } from "../audit/descriptors";
 import type { EncryptedBackupService } from "../backup/encrypted";
 import { registerAuditIpc } from "./audit";
 import { registerLockIpc } from "./lock";
+import { registerSecretsIpc } from "./secrets";
 import { registerTestIpc } from "./test";
 import { ConnectionManager } from "../ssh/connection-manager";
 import { SftpService } from "../sftp/service";
@@ -85,6 +88,9 @@ export interface IpcContext {
   encryptedBackup?: EncryptedBackupService;
   /** T10d: notified after settings are persisted (tray sync in main/index). */
   onSettingsChanged?: (settings: Settings) => void;
+  /** T12a: notified after the secret store is passphrase-unlocked, so
+   * startup work that read secrets while locked (tray snapshots) resumes. */
+  onSecretsUnlocked?: () => void;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -165,6 +171,22 @@ function isAppLockedNow(): boolean {
   return activeLockService?.isLocked() ?? false;
 }
 
+/* T12a: the active secret store, consulted by the central gate exactly like
+   the lock service. Set during registerAllIpc (or directly in tests). */
+let activeSecretStore: SecretStore | null = null;
+
+export function setActiveSecretStore(store: SecretStore | null): void {
+  activeSecretStore = store;
+}
+
+export function getActiveSecretStore(): SecretStore | null {
+  return activeSecretStore;
+}
+
+export function isSecretsLockedNow(): boolean {
+  return activeSecretStore?.needsUnlock() ?? false;
+}
+
 function errorCodeOf(error: unknown): string {
   if (error instanceof MeridianError) return error.code;
   if (error instanceof z.ZodError) return "VALIDATION";
@@ -213,6 +235,7 @@ export async function closeAllConnections(): Promise<void> {
   activeLockService?.dispose();
   activeLockService = null;
   activeAuditLog = null;
+  activeSecretStore = null;
   shutdownAllAlertEngines();
   // Metrics first: its in-flight collections use pooled connections.
   await shutdownAllMetricsServices();
@@ -366,6 +389,13 @@ export function registerHandler<S extends z.ZodType, R>(
         if (isAppLockedNow() && !isChannelAllowedWhileLocked(channel)) {
           throw new MeridianError("LOCKED", "Application is locked");
         }
+        // T12a secret-store gate: while the store needs a passphrase, only
+        // its own status/unlock channels (plus redacted bootstrap, window
+        // controls, quit, lock status) may run. Unlocking the store is the
+        // first step — it composes with the app lock by running before it.
+        if (isSecretsLockedNow() && !isChannelAllowedWhileSecretsLocked(channel)) {
+          throw new MeridianError("LOCKED", "Secret store is locked");
+        }
         const payload = schema.parse(rawPayload);
         parsedPayload = payload;
         hasParsedPayload = true;
@@ -390,6 +420,9 @@ export function broadcast(event: MeridianEvent): void {
   // events (the lock screen needs those two). Background work continues in
   // main; the renderer re-syncs from bootstrap after unlock.
   if (isAppLockedNow() && !shouldDeliverEventWhileLocked(event)) return;
+  if (isSecretsLockedNow() && !shouldDeliverEventWhileSecretsLocked(event)) {
+    return;
+  }
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed()) continue;
     try {
@@ -507,6 +540,8 @@ export function registerAllIpc(ctx: IpcContext): void {
   auditLogRef = audit;
   ctx.auditLog = audit;
   activeAuditLog = audit;
+  /* T12a: arm the secret-store gate before any handler registers. */
+  activeSecretStore = ctx.secrets;
 
   // Alerts engine subscribes to the metrics service. Real desktop
   // notifications go through Electron's Notification (guarded, never throws),
@@ -552,6 +587,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   ctx.alertEngine = alerts;
 
   registerAppIpc(ctx);
+  registerSecretsIpc(ctx);
   registerLockIpc(ctx);
   registerAuditIpc(ctx);
   registerSettingsIpc(ctx);

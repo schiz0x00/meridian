@@ -59,6 +59,30 @@ export async function launchApp(prefix = "meridian-a11y-e2e-"): Promise<{
   return { app, page, userData };
 }
 
+/**
+ * T12a: launch (or relaunch) in an existing user-data dir with extra env.
+ * Unlike launchApp it does not wait for the shell titlebar, because a
+ * passphrase-locked profile shows the unlock screen instead.
+ */
+export async function launchAppInDir(
+  userData: string,
+  extraEnv: Record<string, string> = {},
+): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await _electron.launch({
+    args: ["."],
+    env: {
+      ...process.env,
+      MERIDIAN_TEST_MODE: "1",
+      MERIDIAN_TEST_MASTER_KEY: TEST_MASTER_KEY,
+      MERIDIAN_USER_DATA: userData,
+      ...extraEnv,
+    } as Record<string, string>,
+  });
+  const page = await app.firstWindow();
+  await page.waitForLoadState("domcontentloaded");
+  return { app, page };
+}
+
 export async function closeApp(
   app: ElectronApplication,
   userData: string,

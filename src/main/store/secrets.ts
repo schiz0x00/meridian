@@ -39,6 +39,26 @@ export interface SecretStoreOptions {
   testMasterKey?: string;
   safeStorage?: SafeStorageLike;
   logger?: Pick<Logger, "info" | "warn" | "error">;
+  /**
+   * T12a test hook: force passphrase mode even in test mode / with a usable
+   * OS keychain. Honoured ONLY together with `testMode` (the caller derives
+   * it from `MERIDIAN_FORCE_PASSPHRASE_MODE=1` + `isTestMode()`, which is
+   * never true in packaged builds), so production behaviour is untouched.
+   */
+  forcePassphrase?: boolean;
+  /** Epoch-ms clock for the unlock rate limiter; defaults to Date.now. */
+  now?: () => number;
+}
+
+/** T12a: unlock rate-limit policy, mirroring the app-lock passcode policy. */
+export const SECRETS_UNLOCK_MAX_FAILURES = 5;
+export const SECRETS_UNLOCK_BASE_BACKOFF_MS = 30_000;
+export const SECRETS_UNLOCK_MAX_BACKOFF_MS = 15 * 60 * 1000;
+export const SECRETS_PASSPHRASE_MIN_LENGTH = 8;
+
+export interface SecretsUnlockAttempt {
+  ok: boolean;
+  retryAfterMs?: number;
 }
 
 interface SecretsFile {
@@ -54,6 +74,15 @@ interface KeyMetaFile {
   N: number;
   r: number;
   p: number;
+  /**
+   * T12a: the (random) master key that actually encrypts `secrets.enc`,
+   * wrapped (AES-256-GCM) under the passphrase-derived key. Present on
+   * every store created/changed by current code; absent on legacy stores
+   * where the derived key itself encrypts the secrets (still readable).
+   * Because changing the passphrase only rewrites this one file, the
+   * change is a single atomic rename — see changePassphrase().
+   */
+  wrappedKey?: EncryptedPayload;
 }
 
 export function createSecretRef(): string {
@@ -79,6 +108,8 @@ export class SecretStore {
   private readonly testMasterKey?: string;
   private readonly safeStorage?: SafeStorageLike;
   private readonly logger?: Pick<Logger, "info" | "warn" | "error">;
+  private readonly forcePassphrase: boolean;
+  private readonly nowFn: () => number;
   private readonly secretsFile: string;
   private readonly masterKeyFile: string;
   private readonly keyMetaFile: string;
@@ -88,6 +119,11 @@ export class SecretStore {
   private modeValue: SecretStoreMode = "passphrase";
   private locked = true;
   private backend?: string;
+  /* T12a unlock rate limiter (in-memory only, by design: restarting the
+     app resets it — unlike the app-lock counter which persists in
+     lock.json). */
+  private unlockFailures = 0;
+  private unlockNextRetryAt = 0;
 
   constructor(options: SecretStoreOptions) {
     this.dir = options.dir;
@@ -95,6 +131,9 @@ export class SecretStore {
     this.testMasterKey = options.testMasterKey;
     this.safeStorage = options.safeStorage;
     this.logger = options.logger;
+    // Defence in depth: the force-passphrase hook is inert outside test mode.
+    this.forcePassphrase = options.forcePassphrase === true && options.testMode;
+    this.nowFn = options.now ?? Date.now;
     this.secretsFile = join(this.dir, SECRETS_FILE_NAME);
     this.masterKeyFile = join(this.dir, MASTER_KEY_FILE_NAME);
     this.keyMetaFile = join(this.dir, KEY_META_FILE_NAME);
@@ -109,7 +148,7 @@ export class SecretStore {
   }
 
   init(): void {
-    if (this.testMode) {
+    if (this.testMode && !this.forcePassphrase) {
       this.initTestMode();
       return;
     }
@@ -118,7 +157,9 @@ export class SecretStore {
     const backend = safeStorage?.getSelectedStorageBackend?.();
     this.backend = backend;
     const available =
-      Boolean(safeStorage?.isEncryptionAvailable()) && backend !== "basic_text";
+      !this.forcePassphrase &&
+      Boolean(safeStorage?.isEncryptionAvailable()) &&
+      backend !== "basic_text";
 
     if (available && safeStorage) {
       this.modeValue = "safeStorage";
@@ -141,6 +182,17 @@ export class SecretStore {
     return this.modeValue === "passphrase" && this.locked;
   }
 
+  /** True when a passphrase has already been established (key-meta exists). */
+  isInitialized(): boolean {
+    return existsSync(this.keyMetaFile);
+  }
+
+  /** Remaining unlock lockout in ms (0 when an attempt is allowed now). */
+  unlockRetryAfterMs(): number {
+    const remaining = this.unlockNextRetryAt - this.nowFn();
+    return remaining > 0 ? Math.ceil(remaining) : 0;
+  }
+
   /**
    * Unlock the passphrase-protected store. On first use this establishes the
    * passphrase and writes the salt + verifier. Returns false for a wrong
@@ -151,11 +203,121 @@ export class SecretStore {
       this.locked = false;
       return true;
     }
+    return this.attemptUnlock(passphrase);
+  }
+
+  /**
+   * Rate-limited unlock used by the IPC boundary (T12a): same policy as the
+   * app-lock passcode — after 5 failures the next attempt is refused until
+   * a delay passes (30 s, doubling per further failure, capped at 15 min);
+   * a success resets the counter. The counter is in-memory only, so a
+   * restart resets it (deliberately unlike the persisted app-lock counter).
+   * A wrong passphrase is `{ok:false}`, never an exception; during a
+   * lockout even the correct passphrase is refused with `retryAfterMs`.
+   */
+  tryUnlock(passphrase: string): SecretsUnlockAttempt {
+    if (this.modeValue !== "passphrase") return { ok: true };
+    const retryAfterMs = this.unlockRetryAfterMs();
+    if (retryAfterMs > 0) return { ok: false, retryAfterMs };
+    if (this.attemptUnlock(passphrase)) {
+      this.unlockFailures = 0;
+      this.unlockNextRetryAt = 0;
+      return { ok: true };
+    }
+    this.unlockFailures += 1;
+    if (this.unlockFailures >= SECRETS_UNLOCK_MAX_FAILURES) {
+      const steps = this.unlockFailures - SECRETS_UNLOCK_MAX_FAILURES;
+      const delay = Math.min(
+        SECRETS_UNLOCK_BASE_BACKOFF_MS * 2 ** steps,
+        SECRETS_UNLOCK_MAX_BACKOFF_MS,
+      );
+      this.unlockNextRetryAt = this.nowFn() + delay;
+      return { ok: false, retryAfterMs: delay };
+    }
+    return { ok: false };
+  }
+
+  /**
+   * Change the passphrase, re-encrypting atomically (T12a M3).
+   *
+   * The secrets file is encrypted under a random master key; the passphrase
+   * only wraps that master key inside the single key-meta file. A change
+   * therefore rewrites exactly one file with one atomic rename: a crash
+   * before the rename leaves the old passphrase readable, a crash after it
+   * leaves the new passphrase readable — never neither, and `secrets.enc`
+   * is never touched. (Legacy stores without a wrapped key are migrated:
+   * their derived key becomes the wrapped master key.)
+   *
+   * Returns false when `current` is wrong (no state change). Throws
+   * VALIDATION for a too-short `next` and FORBIDDEN outside passphrase mode.
+   * Neither passphrase is ever logged.
+   */
+  changePassphrase(current: string, next: string): boolean {
+    this.assertUnlocked();
+    if (this.modeValue !== "passphrase") {
+      throw new MeridianError(
+        "FORBIDDEN",
+        "Passphrase change requires passphrase mode",
+      );
+    }
+    if (next.length < SECRETS_PASSPHRASE_MIN_LENGTH) {
+      throw new MeridianError(
+        "VALIDATION",
+        `Passphrase must be at least ${SECRETS_PASSPHRASE_MIN_LENGTH} characters`,
+      );
+    }
+    if (current.length === 0) return false;
+    const meta = this.readKeyMeta();
+    if (!meta) return false;
+    const salt = decodeBase64(meta.salt);
+    const expected = decodeBase64(meta.verifier);
+    const currentMaterial = derivePassphraseMaterial(current, salt);
+    if (!verifierMatches(currentMaterial.verifier, expected)) return false;
+    const masterKey = this.masterKeyFor(currentMaterial, meta);
+    if (!masterKey) return false;
+
+    const nextSalt = generateSalt();
+    const nextMaterial = derivePassphraseMaterial(next, nextSalt);
+    const nextMeta: KeyMetaFile = {
+      version: 1,
+      salt: nextSalt.toString("base64"),
+      verifier: nextMaterial.verifier.toString("base64"),
+      N: SCRYPT_N,
+      r: SCRYPT_R,
+      p: SCRYPT_P,
+      wrappedKey: encryptString(nextMaterial.key, masterKey.toString("base64")),
+    };
+    // Single atomic rename = the commit point (see doc comment above).
+    atomicWriteFileSync(
+      this.keyMetaFile,
+      `${JSON.stringify(nextMeta, null, 2)}\n`,
+      0o600,
+    );
+    this.logger?.info("Secret store passphrase changed");
+    return true;
+  }
+
+  /** Resolve the master key from derived material + meta (null on failure). */
+  private masterKeyFor(
+    material: ReturnType<typeof derivePassphraseMaterial>,
+    meta: KeyMetaFile,
+  ): Buffer | null {
+    if (!meta.wrappedKey) return material.key;
+    try {
+      const master = decodeBase64(decryptString(material.key, meta.wrappedKey));
+      return master.length === 32 ? master : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private attemptUnlock(passphrase: string): boolean {
     if (passphrase.length === 0) return false;
 
     if (!existsSync(this.keyMetaFile)) {
       const salt = generateSalt();
       const material = derivePassphraseMaterial(passphrase, salt);
+      const masterKey = generateKey();
       const meta: KeyMetaFile = {
         version: 1,
         salt: salt.toString("base64"),
@@ -163,13 +325,14 @@ export class SecretStore {
         N: SCRYPT_N,
         r: SCRYPT_R,
         p: SCRYPT_P,
+        wrappedKey: encryptString(material.key, masterKey.toString("base64")),
       };
       atomicWriteFileSync(
         this.keyMetaFile,
         `${JSON.stringify(meta, null, 2)}\n`,
         0o600,
       );
-      this.key = material.key;
+      this.key = masterKey;
       this.locked = false;
       this.values = {};
       this.loadSecrets();
@@ -183,8 +346,10 @@ export class SecretStore {
     const expected = decodeBase64(meta.verifier);
     const material = derivePassphraseMaterial(passphrase, salt);
     if (!verifierMatches(material.verifier, expected)) return false;
+    const masterKey = this.masterKeyFor(material, meta);
+    if (!masterKey) return false;
 
-    this.key = material.key;
+    this.key = masterKey;
     this.locked = false;
     this.values = {};
     this.loadSecrets();
@@ -308,7 +473,9 @@ export class SecretStore {
         typeof candidate.verifier !== "string" ||
         candidate.N !== SCRYPT_N ||
         candidate.r !== SCRYPT_R ||
-        candidate.p !== SCRYPT_P
+        candidate.p !== SCRYPT_P ||
+        (candidate.wrappedKey !== undefined &&
+          !isEncryptedPayload(candidate.wrappedKey))
       ) {
         return null;
       }

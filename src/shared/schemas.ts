@@ -1261,6 +1261,23 @@ export const encryptedBackupFileSchema = z.object({
 
 export type EncryptedBackupFile = z.infer<typeof encryptedBackupFileSchema>;
 
+/* Secret store passphrase (T12a): values are secrets — never logged/audited. */
+export const SECRETS_PASSPHRASE_MIN_LENGTH = 8;
+
+export const secretsUnlockSchema = z.object({
+  passphrase: z.string().min(1).max(4096),
+});
+
+export const secretsChangePassphraseSchema = z.object({
+  current: z.string().min(1).max(4096),
+  next: z.string().min(1).max(4096),
+});
+
+export type SecretsUnlockInput = z.infer<typeof secretsUnlockSchema>;
+export type SecretsChangePassphraseInput = z.infer<
+  typeof secretsChangePassphraseSchema
+>;
+
 export const auditListSchema = z.object({
   limit: z.number().int().min(1).max(500).default(100),
   before: z.union([z.string().min(1).max(64), z.number().finite()]).optional(),

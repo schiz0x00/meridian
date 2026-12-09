@@ -71,6 +71,9 @@ async function bootstrap(): Promise<void> {
     testMasterKey: process.env.MERIDIAN_TEST_MASTER_KEY,
     safeStorage,
     logger: appLogger,
+    // T12a test hook: force passphrase mode for E2E. isTestMode() is never
+    // true in packaged builds, so this env var is inert there.
+    forcePassphrase: isTestMode() && process.env.MERIDIAN_FORCE_PASSPHRASE_MODE === "1",
   });
   // Never block startup on secrets; surface locked state via bootstrap.
   try {
@@ -171,6 +174,12 @@ async function bootstrap(): Promise<void> {
     ctx.onSettingsChanged = (settings) => {
       tray.setEnabled(settings.tray?.showIcon === true);
       setTrayPresent(tray.isEnabled);
+      tray.refresh(true);
+    };
+    // T12a: after a passphrase unlock, tray snapshots that read secrets
+    // while locked (server health) can finally resolve — refresh without
+    // a restart. Metrics/tunnels resume in the secrets IPC handler.
+    ctx.onSecretsUnlocked = () => {
       tray.refresh(true);
     };
   }

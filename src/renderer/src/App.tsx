@@ -4,11 +4,13 @@ import { OrbitalMark } from "./components/ui/OrbitalMark";
 import { Button } from "./components/ui/Button";
 import { AppShell } from "./components/shell/AppShell";
 import { LockScreen } from "./components/shell/LockScreen";
+import { SecretsUnlockScreen } from "./components/security/SecretsUnlockScreen";
 import { useAlertsStore } from "./state/alerts";
 import { useScriptsStore } from "./state/scripts";
 import { useAssistantStore } from "./state/assistant";
 import { useAppStore } from "./state/app";
 import { useLockStore } from "./state/lock";
+import { useSecretsStore } from "./state/secrets";
 import { useMetricsStore } from "./state/metrics";
 import { useTunnelsStore } from "./state/tunnels";
 import { useUiStore } from "./state/ui";
@@ -36,16 +38,23 @@ export function App() {
 
   const lockLoaded = useLockStore((s) => s.loaded);
   const locked = useLockStore((s) => Boolean(s.status?.locked));
+  const secretsLoaded = useSecretsStore((s) => s.loaded);
+  const secretsLocked = useSecretsStore((s) => Boolean(s.status?.locked));
 
-  // Load the lock status before anything else, then bootstrap. The bootstrap
-  // may be the redacted snapshot (appLocked) carrying the lock status.
+  // Load the secret-store status first (T12a: the passphrase screen comes
+  // before the app-lock screen), then the lock status, then bootstrap.
+  // The bootstrap may be the redacted snapshot carrying either status.
   useEffect(() => {
     void (async () => {
+      await useSecretsStore.getState().loadInitial();
       await useLockStore.getState().loadInitial();
       const snap = await useAppStore.getState().refresh();
+      if (snap?.secrets) useSecretsStore.getState().applyStatus(snap.secrets);
       if (snap?.appLocked || useLockStore.getState().status?.locked) {
         if (snap?.lock) useLockStore.getState().applyStatus(snap.lock);
-        else useLockStore.getState().enterLocked();
+        else if (!useSecretsStore.getState().status?.locked) {
+          useLockStore.getState().enterLocked();
+        }
       }
     })();
   }, []);
@@ -72,9 +81,9 @@ export function App() {
 
   // Load alert rules/history at start and after unlock; kept live by events.
   useEffect(() => {
-    if (!lockLoaded || locked) return;
+    if (!lockLoaded || locked || secretsLocked) return;
     void useAlertsStore.getState().load();
-  }, [lockLoaded, locked]);
+  }, [lockLoaded, locked, secretsLocked]);
 
   // Activity reporting for auto-lock: pointer/key/wheel, throttled in the
   // lock store to at most one lock.activity() per 15 s.
@@ -94,15 +103,15 @@ export function App() {
   // Load snippets + script history at start and after unlock; kept live
   // by events afterwards.
   useEffect(() => {
-    if (!lockLoaded || locked) return;
+    if (!lockLoaded || locked || secretsLocked) return;
     void useScriptsStore.getState().load();
-  }, [lockLoaded, locked]);
+  }, [lockLoaded, locked, secretsLocked]);
 
   // Load tunnels at start and after unlock; kept live by tunnels:changed.
   useEffect(() => {
-    if (!lockLoaded || locked) return;
+    if (!lockLoaded || locked || secretsLocked) return;
     void useTunnelsStore.getState().load();
-  }, [lockLoaded, locked]);
+  }, [lockLoaded, locked, secretsLocked]);
 
   // After an unlock, re-run the normal bootstrap and reload every store,
   // returning to the route the user was on (the hash never changed).
@@ -119,20 +128,35 @@ export function App() {
     }
   }, [locked]);
 
+  // After a passphrase unlock, re-read bootstrap (the redacted snapshot
+  // becomes the full one); the data effects above re-run as secretsLocked
+  // flips false. The secrets:state event handler also refreshes.
+  const wasSecretsLockedRef = useRef(false);
+  useEffect(() => {
+    if (secretsLocked) {
+      wasSecretsLockedRef.current = true;
+      return;
+    }
+    if (wasSecretsLockedRef.current) {
+      wasSecretsLockedRef.current = false;
+      void useAppStore.getState().refresh();
+    }
+  }, [secretsLocked]);
+
   // Load assistant providers and conversations at start and after unlock.
   useEffect(() => {
-    if (!lockLoaded || locked) return;
+    if (!lockLoaded || locked || secretsLocked) return;
     void useAssistantStore.getState().load();
-  }, [lockLoaded, locked]);
+  }, [lockLoaded, locked, secretsLocked]);
 
   // Load live metrics at start and whenever the server list changes.
   const serverIdsKey = snapshot?.servers.map((s) => s.id).join(",") ?? "";
   useEffect(() => {
-    if (!lockLoaded || locked) return;
+    if (!lockLoaded || locked || secretsLocked) return;
     void useMetricsStore
       .getState()
       .loadSnapshot(serverIdsKey ? serverIdsKey.split(",") : []);
-  }, [serverIdsKey, lockLoaded, locked]);
+  }, [serverIdsKey, lockLoaded, locked, secretsLocked]);
 
   // Terminal data subscription: once, before any session opens.
   useEffect(() => {
@@ -173,7 +197,7 @@ export function App() {
 
   // Document title per route (locked: a generic title, no page/server names).
   useEffect(() => {
-    if (locked) {
+    if (locked || secretsLocked) {
       document.title = `Locked · ${APP_NAME}`;
       return;
     }
@@ -183,7 +207,13 @@ export function App() {
         : undefined;
     const title = pageTitle(route, serverName);
     document.title = title === APP_NAME ? APP_NAME : `${title} · ${APP_NAME}`;
-  }, [route, snapshot?.servers, locked]);
+  }, [route, snapshot?.servers, locked, secretsLocked]);
+
+  // T12a: while the secret store needs a passphrase, only that screen
+  // renders — it comes before the app-lock screen (store unlocks first).
+  if (secretsLoaded && secretsLocked) {
+    return <SecretsUnlockScreen />;
+  }
 
   // While locked (or before the lock status has loaded) the shell and all
   // data views stay unmounted; only the window frame + lock screen render.

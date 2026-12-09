@@ -452,6 +452,29 @@ export const AUDIT_DESCRIPTORS: AuditDescriptor[] = [
     channel: IPC.lockRemovePasscode,
     action: "lock.removePasscode",
   }),
+  /* Secret-store passphrase (T12a): never the passphrase values. Unlock is
+     recorded only on failure (the success is a plain logger line); change
+     is recorded with no target/detail at all. */
+  d({
+    channel: IPC.secretsUnlock,
+    action: "secrets.unlockFailed",
+    detail: (_p, ctx) => {
+      const result = rec(ctx.result);
+      const retry = num(result.retryAfterMs);
+      return retry !== undefined && retry > 0
+        ? `lockout retryAfterMs=${Math.round(retry)}`
+        : undefined;
+    },
+    shouldRecord: (_p, ctx) => {
+      if (ctx.errorCode !== undefined) return true;
+      const result = rec(ctx.result);
+      return result.ok === false;
+    },
+  }),
+  d({
+    channel: IPC.secretsChangePassphrase,
+    action: "secrets.changePassphrase",
+  }),
   d({
     channel: IPC.lockUnlock,
     action: "lock.unlockFailed",

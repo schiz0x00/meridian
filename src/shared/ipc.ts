@@ -49,6 +49,8 @@ import type {
   KeyInstallResult,
   LockStatus,
   LockUnlockResult,
+  SecretsStatus,
+  SecretsUnlockResult,
   KeyMeta,
   KnownHostSnapshot,
   LogEntry,
@@ -242,6 +244,10 @@ export const IPC = {
   /* Security backend (T8c): audit log */
   auditList: "audit:list",
   auditClear: "audit:clear",
+  /* Secret store passphrase (T12a) */
+  secretsStatus: "secrets:status",
+  secretsUnlock: "secrets:unlock",
+  secretsChangePassphrase: "secrets:changePassphrase",
   /* Proxy profiles (T10e) */
   proxiesList: "proxies:list",
   proxiesSave: "proxies:save",
@@ -398,6 +404,9 @@ export type MeridianEvent =
   | { type: "assistant:skills"; skills: AssistantSkill[] }
   /* Security backend (T8c) */
   | { type: "lock:state"; status: LockStatus }
+  /* Secret store (T12a): emitted after a successful passphrase unlock so
+     the renderer re-reads bootstrap and startup secret reads resume. */
+  | { type: "secrets:state"; status: SecretsStatus }
   /* Native window state the title bar lays itself out around. */
   | { type: "window:state"; fullscreen: boolean }
   | { type: "audit:appended"; entry: AuditEntry }
@@ -581,6 +590,15 @@ export interface MeridianApi {
   readonly audit: {
     list(input?: AuditListInput): Promise<AuditEntry[]>;
     clear(): Promise<void>;
+  };
+  /* Secret store passphrase (T12a) */
+  readonly secrets: {
+    status(): Promise<SecretsStatus>;
+    unlock(input: { passphrase: string }): Promise<SecretsUnlockResult>;
+    changePassphrase(input: {
+      current: string;
+      next: string;
+    }): Promise<SecretsUnlockResult>;
   };
   readonly shell: {
     pickFile(purpose: FilePurpose, multiple?: boolean): Promise<string[]>;
@@ -868,6 +886,8 @@ export type {
   LogEntry,
   MetricHistoryPoint,
   MonitoringState,
+  SecretsStatus,
+  SecretsUnlockResult,
   ServerRuntimeSnapshot,
   Settings,
   TerminalSession,

@@ -20,6 +20,7 @@ import type {
 import { isTestMode } from "../paths";
 import { getMainWindow, setAppQuitting, windowActionResult } from "../window";
 import { getActiveLockService, registerHandler, type IpcContext } from "./index";
+import { secretsStatusOf } from "./secrets";
 
 const voidSchema = z.void();
 
@@ -56,13 +57,7 @@ function toProviderSnapshot(provider: {
 }
 
 function secretsStatus(ctx: IpcContext): SecretsStatus {
-  const status: SecretsStatus = {
-    mode: ctx.secrets.mode,
-    locked: ctx.secrets.needsUnlock(),
-  };
-  const backend = ctx.secrets.storageBackend;
-  if (backend !== undefined) status.backend = backend;
-  return status;
+  return secretsStatusOf(ctx);
 }
 
 /**
@@ -94,7 +89,10 @@ function buildRedactedBootstrap(ctx: IpcContext): BootstrapSnapshot {
       serversMonitored: 0,
     },
     secrets: secretsStatus(ctx),
-    appLocked: true,
+    /* True only for the app lock; a secrets-only redaction leaves this
+       false so the renderer shows the passphrase screen, not the lock
+       screen (the secret store unlocks first, T12a). */
+    appLocked: (ctx.lockService ?? getActiveLockService())?.isLocked() ?? false,
     ...((ctx.lockService ?? getActiveLockService())
       ? { lock: (ctx.lockService ?? getActiveLockService())?.status() }
       : {}),
@@ -103,9 +101,13 @@ function buildRedactedBootstrap(ctx: IpcContext): BootstrapSnapshot {
 
 function buildBootstrap(ctx: IpcContext): BootstrapSnapshot {
   // While locked the central gate still allows app:bootstrap through, but it
-  // must answer with the redacted snapshot only.
+  // must answer with the redacted snapshot only. The same redacted shape is
+  // returned while the secret store awaits its passphrase (T12a): no
+  // servers, keys or settings beyond theme, plus the secrets status.
   const lock = ctx.lockService ?? getActiveLockService();
-  if (lock?.isLocked()) return buildRedactedBootstrap(ctx);
+  if (lock?.isLocked() || ctx.secrets.needsUnlock()) {
+    return buildRedactedBootstrap(ctx);
+  }
   const state: PersistedState = ctx.store.data;
   const groups: Group[] = state.groups;
   const keys: KeyMeta[] = state.keys;

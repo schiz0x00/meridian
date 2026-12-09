@@ -50,6 +50,18 @@ export function PasscodeSettings() {
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [removeBusy, setRemoveBusy] = useState(false);
+  /* T12a: change-passphrase form state (passphrase mode only). */
+  const [changeCurrent, setChangeCurrent] = useState("");
+  const [changeNext, setChangeNext] = useState("");
+  const [changeConfirm, setChangeConfirm] = useState("");
+  const [changeErrors, setChangeErrors] = useState<{
+    current?: string;
+    next?: string;
+    confirm?: string;
+  }>({});
+  const [changeFormError, setChangeFormError] = useState<string | null>(null);
+  const [changeSuccess, setChangeSuccess] = useState<string | null>(null);
+  const [changeBusy, setChangeBusy] = useState(false);
 
   if (!settings) return null;
   const security = settings.security;
@@ -124,6 +136,56 @@ export function PasscodeSettings() {
     }
   };
 
+  const secretsModeLabel =
+    secrets?.mode === "passphrase"
+      ? "Passphrase"
+      : secrets?.mode === "safeStorage"
+        ? "OS keychain"
+        : "a test key";
+
+  const submitChangePassphrase = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
+    const errs: { current?: string; next?: string; confirm?: string } = {};
+    if (changeCurrent.length === 0) {
+      errs.current = "Enter your current passphrase.";
+    }
+    if (changeNext.length < 8) {
+      errs.next = "Passphrase must be at least 8 characters.";
+    }
+    if (changeConfirm !== changeNext) {
+      errs.confirm = "Passphrases do not match.";
+    }
+    setChangeErrors(errs);
+    setChangeFormError(null);
+    setChangeSuccess(null);
+    if (Object.keys(errs).length > 0) return;
+
+    const input = { current: changeCurrent, next: changeNext };
+    // Clear component state after submit; the values live only for the call.
+    setChangeCurrent("");
+    setChangeNext("");
+    setChangeConfirm("");
+    setChangeBusy(true);
+    try {
+      const result = await api.secretsChangePassphrase(input);
+      if (!result.ok) {
+        setChangeErrors({ current: "Current passphrase is incorrect." });
+      } else {
+        setChangeSuccess("Passphrase changed. Use it next time you unlock.");
+        pushToast({ kind: "success", title: "Passphrase changed" });
+      }
+    } catch (error) {
+      const err = toMeridianError(error);
+      if (err.code === "VALIDATION") {
+        setChangeErrors({ next: err.message });
+      } else {
+        setChangeFormError(err.message);
+      }
+    } finally {
+      setChangeBusy(false);
+    }
+  };
+
   return (
     <div className="settings-form security-settings">
       <p className="security-settings__about">
@@ -133,6 +195,15 @@ export function PasscodeSettings() {
         files, which keep their existing protection, so it cannot stop someone who can
         read this computer&apos;s files while Meridian is closed. Use an encrypted
         backup passphrase to protect a backup in transit or at rest elsewhere.
+      </p>
+
+      <p className="security-settings__about" data-testid="security-secrets-mode">
+        Saved credentials are protected by: {secretsModeLabel}
+        {secrets?.mode === "passphrase"
+          ? " — you enter it each time Meridian starts."
+          : secrets?.mode === "safeStorage"
+            ? " — your operating system protects them automatically."
+            : "."}
       </p>
 
       <form onSubmit={(e) => void submitPasscode(e)} noValidate>
@@ -271,6 +342,81 @@ export function PasscodeSettings() {
         </div>
       )}
 
+      {secrets?.mode === "passphrase" && (
+        <form onSubmit={(e) => void submitChangePassphrase(e)} noValidate>
+          <h3 className="security-settings__subhead">Change passphrase</h3>
+          <Field label="Current passphrase" error={changeErrors.current ?? null}>
+            {(p) => (
+              <Input
+                {...p}
+                type="password"
+                autoComplete="current-password"
+                value={changeCurrent}
+                onChange={(e) => setChangeCurrent(e.target.value)}
+                data-testid="secrets-change-current"
+              />
+            )}
+          </Field>
+          <Field
+            label="New passphrase"
+            help="At least 8 characters. This passphrase cannot be recovered — without it, saved credentials are lost."
+            error={changeErrors.next ?? null}
+          >
+            {(p) => (
+              <Input
+                {...p}
+                type="password"
+                autoComplete="new-password"
+                value={changeNext}
+                onChange={(e) => setChangeNext(e.target.value)}
+                data-testid="secrets-change-new"
+              />
+            )}
+          </Field>
+          <Field label="Confirm new passphrase" error={changeErrors.confirm ?? null}>
+            {(p) => (
+              <Input
+                {...p}
+                type="password"
+                autoComplete="new-password"
+                value={changeConfirm}
+                onChange={(e) => setChangeConfirm(e.target.value)}
+                data-testid="secrets-change-confirm"
+              />
+            )}
+          </Field>
+          {changeFormError && (
+            <p
+              className="security-settings__error"
+              role="alert"
+              data-testid="secrets-change-error"
+            >
+              {changeFormError}
+            </p>
+          )}
+          {changeSuccess && (
+            <p
+              className="security-settings__about"
+              role="status"
+              data-testid="secrets-change-success"
+            >
+              {changeSuccess}
+            </p>
+          )}
+          <div className="settings-actions">
+            <Button
+              type="submit"
+              variant="primary"
+              loading={changeBusy}
+              leftIcon={<KeyRound size={15} aria-hidden="true" />}
+              data-testid="secrets-change-button"
+            >
+              Change passphrase
+            </Button>
+          </div>
+        </form>
+      )}
+
       <h3 className="security-settings__subhead">Auto-lock</h3>
       <Field
         label="Auto-lock after"
@@ -319,7 +465,8 @@ export function PasscodeSettings() {
 
       {secrets && (
         <div className="settings-note muted small">
-          Secrets mode: {secrets.mode} · {secrets.locked ? "locked" : "unlocked"}
+          Secrets are protected by {secretsModeLabel.toLowerCase()} ·{" "}
+          {secrets.locked ? "locked" : "unlocked"}
           {secrets.backend ? ` · backend ${secrets.backend}` : ""}
         </div>
       )}

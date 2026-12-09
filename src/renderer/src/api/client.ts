@@ -31,6 +31,8 @@ import type {
   KnownHostSnapshot,
   LogEntry,
   MonitoringState,
+  SecretsStatus,
+  SecretsUnlockResult,
   MetricHistoryPoint,
   ServerRuntimeSnapshot,
   ProcessSignal,
@@ -195,7 +197,10 @@ async function call<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (error) {
     const err = toMeridianError(error);
-    if (err.code === "LOCKED") {
+    // T12a: a secret-store LOCKED rejection is not the app lock — the
+    // passphrase screen (state/secrets.ts) owns that transition, and the
+    // app-lock store must not flip to locked for it.
+    if (err.code === "LOCKED" && !/secret store is locked/i.test(err.message)) {
       try {
         lockedHandler?.();
       } catch {
@@ -278,6 +283,20 @@ export const api = {
   },
   lockActivity(): Promise<void> {
     return call(() => bridge().lock.activity());
+  },
+
+  /* secret store passphrase (T12a) */
+  secretsStatus(): Promise<SecretsStatus> {
+    return call(() => bridge().secrets.status());
+  },
+  secretsUnlock(passphrase: string): Promise<SecretsUnlockResult> {
+    return call(() => bridge().secrets.unlock({ passphrase }));
+  },
+  secretsChangePassphrase(input: {
+    current: string;
+    next: string;
+  }): Promise<SecretsUnlockResult> {
+    return call(() => bridge().secrets.changePassphrase(input));
   },
 
   /* audit log (T8d) */
