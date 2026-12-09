@@ -78,8 +78,10 @@ jobs:
           - name: Linux
             os: ubuntu-latest
             flag: --linux
+          # An Intel runner: GitHub's Apple-silicon runners are often out of
+          # capacity, and either kind builds the same universal app.
           - name: macOS
-            os: macos-latest
+            os: macos-15-intel
             flag: --mac
           - name: Windows
             os: windows-latest
