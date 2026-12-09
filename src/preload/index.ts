@@ -17,7 +17,10 @@ import type {
 } from "../shared/schemas";
 import type { FilePurpose } from "../shared/ipc";
 import type {
+  AiProviderInput,
   AlertRuleInput,
+  AssistantCreateConversationInput,
+  AssistantUpdateConversationInput,
   ContainerTemplateInput,
   SnippetInput,
 } from "../shared/schemas";
@@ -337,6 +340,32 @@ const api: MeridianApi = {
     output: (runId: string) => invoke(IPC.scriptsOutput, { runId }),
     deleteBatch: (batchId: string) => invoke(IPC.scriptsDeleteBatch, { batchId }),
     clearHistory: () => invoke(IPC.scriptsClearHistory, undefined),
+  },
+  /* Assistant (T8a) */
+  assistant: {
+    listProviders: () => invoke(IPC.assistantListProviders, undefined),
+    saveProvider: (input: AiProviderInput, id?: string) =>
+      invoke(IPC.assistantSaveProvider, id === undefined ? { input } : { input, id }),
+    deleteProvider: (id: string) => invoke(IPC.assistantDeleteProvider, { id }),
+    testProvider: (id: string) => invoke(IPC.assistantTestProvider, { id }),
+    listConversations: () => invoke(IPC.assistantListConversations, undefined),
+    getConversation: (id: string) => invoke(IPC.assistantGetConversation, { id }),
+    createConversation: (input: AssistantCreateConversationInput) =>
+      invoke(IPC.assistantCreateConversation, input),
+    updateConversation: (
+      id: string,
+      patch: AssistantUpdateConversationInput["patch"],
+    ) => invoke(IPC.assistantUpdateConversation, { id, patch }),
+    deleteConversation: (id: string) => invoke(IPC.assistantDeleteConversation, { id }),
+    clearConversations: () => invoke(IPC.assistantClearConversations, undefined),
+    send: (conversationId: string, text: string) =>
+      invoke(IPC.assistantSend, { conversationId, text }),
+    stop: (conversationId: string) => invoke(IPC.assistantStop, { conversationId }),
+    resolveTool: (requestId: string, decision: "approve" | "deny", note?: string) =>
+      invoke(
+        IPC.assistantResolveTool,
+        note === undefined ? { requestId, decision } : { requestId, decision, note },
+      ),
   },
   onEvent: (listener: (event: MeridianEvent) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown): void => {

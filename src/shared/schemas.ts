@@ -230,6 +230,9 @@ export const backupDataSchema = z.object({
   tunnels: z.array(backupRecordSchema).max(5000).optional(),
   alertRules: z.array(backupRecordSchema).max(5000).optional(),
   proxyProfiles: z.array(backupRecordSchema).max(5000).optional(),
+  /* Assistant (T8a): additive optional collections (secret refs stripped). */
+  assistantProviders: z.array(backupRecordSchema).max(5000).optional(),
+  assistantConversations: z.array(backupRecordSchema).max(5000).optional(),
   settings: settingsSchema.partial().optional(),
 });
 
@@ -878,3 +881,124 @@ export const scriptsDeleteBatchSchema = z.object({ batchId: idSchema });
 export type ScriptsSaveSnippetInput = z.infer<typeof scriptsSaveSnippetSchema>;
 export type ScriptsRunInput = z.infer<typeof scriptsRunSchema>;
 export type ScriptsCancelInput = z.infer<typeof scriptsCancelSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Assistant (T8a) IPC payloads                                                */
+/* -------------------------------------------------------------------------- */
+
+export const aiReasoningEffortSchema = z.enum([
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+
+export const aiProviderKindSchema = z.enum([
+  "anthropic",
+  "openai",
+  "openai-compatible",
+]);
+
+/** RFC 7230 header field name token. */
+export const HTTP_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+const RESERVED_HEADER_NAMES = new Set([
+  "authorization",
+  "content-type",
+  "content-length",
+  "host",
+  "x-api-key",
+  "anthropic-version",
+]);
+
+export function isValidExtraHeaderName(name: string): boolean {
+  return (
+    HTTP_HEADER_NAME_RE.test(name) && !RESERVED_HEADER_NAMES.has(name.toLowerCase())
+  );
+}
+
+export const aiExtraHeadersSchema = z
+  .record(z.string(), z.string().min(1).max(4096))
+  .refine((v) => Object.keys(v).length <= 10, {
+    message: "At most 10 extra headers are allowed",
+  })
+  .refine(
+    (v) =>
+      Object.entries(v).every(
+        ([name, value]) => isValidExtraHeaderName(name) && !/[\r\n\0]/.test(value),
+      ),
+    {
+      message:
+        "Extra header names must be valid HTTP header names and must not override reserved headers (authorization, content-type, x-api-key, anthropic-version, host)",
+    },
+  );
+
+/**
+ * Provider create/update input. `baseUrl`/`model` may be omitted on create
+ * (kind defaults apply); on update an omitted field keeps the stored value.
+ * `apiKey`: string sets, null clears, undefined keeps. `extraHeaders`:
+ * object replaces all, null clears all, undefined keeps.
+ */
+export const aiProviderInputSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  kind: aiProviderKindSchema,
+  baseUrl: z.string().trim().min(1).max(2048).optional(),
+  model: z.string().trim().min(1).max(255).optional(),
+  enabled: z.boolean().optional(),
+  maxOutputTokens: z.number().int().min(1).max(200_000).optional(),
+  apiVersion: z.string().trim().min(1).max(64).optional(),
+  reasoningEffort: aiReasoningEffortSchema.optional(),
+  allowInsecure: z.boolean().optional(),
+  apiKey: z.string().min(1).max(4096).nullable().optional(),
+  extraHeaders: aiExtraHeadersSchema.nullable().optional(),
+});
+
+export const aiProviderSaveSchema = z.object({
+  input: aiProviderInputSchema,
+  id: idSchema.optional(),
+});
+
+export const aiProviderIdSchema = z.object({ id: idSchema });
+
+export const assistantCreateConversationSchema = z.object({
+  providerId: idSchema,
+  serverIds: z.array(idSchema).max(500),
+  planMode: z.boolean(),
+});
+
+export const assistantUpdateConversationSchema = z.object({
+  id: idSchema,
+  patch: z.object({
+    title: z.string().trim().min(1).max(200).optional(),
+    providerId: idSchema.optional(),
+    serverIds: z.array(idSchema).max(500).optional(),
+    planMode: z.boolean().optional(),
+  }),
+});
+
+export const assistantConversationIdSchema = z.object({ id: idSchema });
+
+export const assistantSendSchema = z.object({
+  conversationId: idSchema,
+  text: z.string().trim().min(1).max(100_000),
+});
+
+export const assistantStopSchema = z.object({ conversationId: idSchema });
+
+export const assistantResolveToolSchema = z.object({
+  requestId: idSchema,
+  decision: z.enum(["approve", "deny"]),
+  note: z.string().max(2000).optional(),
+});
+
+export type AiProviderInput = z.infer<typeof aiProviderInputSchema>;
+export type AiProviderSaveInput = z.infer<typeof aiProviderSaveSchema>;
+export type AssistantCreateConversationInput = z.infer<
+  typeof assistantCreateConversationSchema
+>;
+export type AssistantUpdateConversationInput = z.infer<
+  typeof assistantUpdateConversationSchema
+>;
+export type AssistantSendInput = z.infer<typeof assistantSendSchema>;
+export type AssistantResolveToolInput = z.infer<typeof assistantResolveToolSchema>;

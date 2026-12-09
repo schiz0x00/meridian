@@ -400,6 +400,10 @@ export interface ScriptOutputResult {
 /* AI assistant                                                                */
 /* -------------------------------------------------------------------------- */
 
+export type AiReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
+/** Wire format of a provider kind (Assistant T8a, additive). */
+export type AiProviderFormat = "anthropic" | "openai";
+
 export interface AiProvider {
   id: string;
   name: string;
@@ -411,6 +415,16 @@ export interface AiProvider {
   enabled: boolean;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
+  /* Assistant (T8a, additive optional fields). */
+  /** User-set output-token cap; undefined means the format/model default. */
+  maxOutputTokens?: number;
+  /** Anthropic-format `anthropic-version` header value. */
+  apiVersion?: string;
+  /** Extra header name → opaque secret-store reference (values are secrets). */
+  extraHeaderRefs?: Record<string, string>;
+  reasoningEffort?: AiReasoningEffort;
+  /** Allow plain http:// to private-network hosts (never public hosts). */
+  allowInsecure?: boolean;
 }
 
 export interface AiProviderSnapshot {
@@ -423,6 +437,13 @@ export interface AiProviderSnapshot {
   hasApiKey: boolean;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
+  /* Assistant (T8a, additive optional fields). Secrets are never included:
+   * extra headers are exposed by name only. */
+  maxOutputTokens?: number;
+  apiVersion?: string;
+  reasoningEffort?: AiReasoningEffort;
+  allowInsecure?: boolean;
+  extraHeaderNames?: string[];
 }
 
 export type AiRole = "system" | "user" | "assistant" | "tool";
@@ -434,6 +455,47 @@ export interface AiMessage {
   createdAt: IsoTimestamp;
 }
 
+/* Assistant (T8a, additive transcript / view types) ------------------------ */
+
+export type AssistantTurnStatus =
+  "running" | "done" | "stopped" | "error" | "refused" | "truncated";
+
+export type AssistantToolStatus =
+  "awaiting-approval" | "running" | "done" | "error" | "denied";
+
+export interface AssistantUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+}
+
+/** One visible transcript entry. Tool entries carry the call record fields. */
+export interface AssistantTranscriptEntry {
+  id: string;
+  kind: "user" | "assistant" | "tool" | "error";
+  text?: string;
+  thinking?: string;
+  /** Assistant entries partially streamed when the turn was stopped. */
+  stopped?: boolean;
+  truncated?: boolean;
+  /* Tool-call fields (kind === "tool"). */
+  requestId?: string;
+  callId?: string;
+  toolName?: string;
+  serverId?: string;
+  serverName?: string;
+  /** Human-readable command / path / arguments summary. */
+  display?: string;
+  command?: string;
+  path?: string;
+  reason?: string;
+  input?: unknown;
+  status?: AssistantToolStatus;
+  resultPreview?: string;
+  error?: string;
+  createdAt: IsoTimestamp;
+}
+
 export interface AiConversation {
   id: string;
   title: string;
@@ -441,6 +503,73 @@ export interface AiConversation {
   messages: AiMessage[];
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
+  /* Assistant (T8a, additive optional fields). `messages` is kept as the
+   * legacy text mirror; `transcript` is the rich visible record and
+   * `apiMessages` is the provider-format message list (main-process only,
+   * never sent to the renderer). */
+  serverIds?: string[];
+  planMode?: boolean;
+  format?: AiProviderFormat;
+  toolsUnavailable?: boolean;
+  readOnly?: boolean;
+  notice?: string;
+  lastTurnStatus?: AssistantTurnStatus;
+  transcript?: AssistantTranscriptEntry[];
+  apiMessages?: unknown[];
+}
+
+export interface AssistantConversationSummary {
+  id: string;
+  title: string;
+  providerId: string;
+  serverIds: string[];
+  planMode: boolean;
+  toolsUnavailable: boolean;
+  readOnly: boolean;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+/** Renderer-safe conversation view: visible transcript, never the API list. */
+export interface AssistantConversationView {
+  id: string;
+  title: string;
+  providerId: string;
+  serverIds: string[];
+  planMode: boolean;
+  toolsUnavailable: boolean;
+  readOnly: boolean;
+  notice?: string;
+  lastTurnStatus?: AssistantTurnStatus;
+  transcript: AssistantTranscriptEntry[];
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+
+/** Tool call record carried by `assistant:tool` events. */
+export interface AssistantToolCall {
+  requestId: string;
+  callId: string;
+  toolName: string;
+  serverId?: string;
+  serverName?: string;
+  /** Raw model-supplied input object (may be invalid; see `error`). */
+  input: unknown;
+  /** Exact server name, command or path for approval prompts. */
+  display: string;
+  command?: string;
+  path?: string;
+  reason?: string;
+  status: AssistantToolStatus;
+  resultPreview?: string;
+  error?: string;
+}
+
+export interface AiProviderTestResult {
+  ok: boolean;
+  model: string;
+  latencyMs: number;
+  message?: string;
 }
 
 /* -------------------------------------------------------------------------- */

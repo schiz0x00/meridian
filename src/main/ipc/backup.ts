@@ -17,7 +17,13 @@ import { closeAllPooledConnections, registerHandler, type IpcContext } from "./i
 
 const BACKUP_VERSION = 1;
 
-const SECRET_REF_KEYS = new Set(["passwordRef", "keyPassphraseRef", "apiKeyRef"]);
+const SECRET_REF_KEYS = new Set([
+  "passwordRef",
+  "keyPassphraseRef",
+  "apiKeyRef",
+  /* Assistant (T8a): extra header values live behind these refs. */
+  "extraHeaderRefs",
+]);
 
 /** Array collections carried in a backup envelope. */
 const BACKUP_ARRAY_COLLECTIONS = [
@@ -93,6 +99,12 @@ export function registerBackupIpc(ctx: IpcContext): void {
         data[key] = stripSecretRefs(readCollection(state, key));
       }
       data.settings = stripSecretRefs(state.settings);
+      /* Assistant (T8a): providers/conversations ride along additively;
+       * secret refs (API key + extra headers) are stripped above. */
+      data.assistantProviders = stripSecretRefs(state.assistant?.providers ?? []);
+      data.assistantConversations = stripSecretRefs(
+        state.assistant?.conversations ?? [],
+      );
 
       const envelope = {
         kind: "meridian-config" as const,
@@ -218,6 +230,46 @@ function applyImport(
     if (data.settings) {
       const merged = deepMerge<Settings>(draft.settings, data.settings);
       draft.settings = settingsSchema.parse(merged);
+    }
+
+    /* Assistant (T8a): additive merge/replace of stripped records. */
+    draft.assistant ??= { providers: [], conversations: [] };
+    const mergeAssistant = <T extends { id: string }>(
+      existing: T[],
+      incoming: T[],
+    ): T[] => {
+      if (mode === "replace") return [...incoming];
+      const next = [...existing];
+      for (const record of incoming) {
+        const idx = next.findIndex((r) => r.id === record.id);
+        if (idx >= 0) next[idx] = record;
+        else next.push(record);
+      }
+      return next;
+    };
+    if (data.assistantProviders !== undefined) {
+      const incoming = data.assistantProviders
+        .filter(isIdRecord)
+        .map((r) =>
+          stripSecretRefs(r),
+        ) as unknown as PersistedState["assistant"]["providers"];
+      draft.assistant.providers = mergeAssistant(
+        draft.assistant.providers ?? [],
+        incoming,
+      );
+      counts.assistantProviders = incoming.length;
+    }
+    if (data.assistantConversations !== undefined) {
+      const incoming = data.assistantConversations
+        .filter(isIdRecord)
+        .map((r) =>
+          stripSecretRefs(r),
+        ) as unknown as PersistedState["assistant"]["conversations"];
+      draft.assistant.conversations = mergeAssistant(
+        draft.assistant.conversations ?? [],
+        incoming,
+      );
+      counts.assistantConversations = incoming.length;
     }
   });
 

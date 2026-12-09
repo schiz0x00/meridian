@@ -34,6 +34,8 @@ import { MetricsService } from "../metrics/service";
 import { registerMetricsIpc } from "./metrics";
 import { AlertEngine } from "../alerts/engine";
 import { registerAlertsIpc } from "./alerts";
+import { AssistantService } from "../assistant/service";
+import { registerAssistantIpc } from "./assistant";
 import { DiscoveryService } from "../discovery/service";
 import { registerTunnelsIpc } from "./tunnels";
 import { TunnelService } from "../tunnels/service";
@@ -53,6 +55,8 @@ export interface IpcContext {
   wolService?: WolService;
   discoveryService?: DiscoveryService;
   scriptsService?: ScriptsService;
+  /* Assistant (T8a) */
+  assistantService?: AssistantService;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -97,6 +101,9 @@ export const registeredDiscoveryServices: DiscoveryService[] = [];
 /** Scripts services created by registerAllIpc; shut down on app quit. */
 export const registeredScriptsServices: ScriptsService[] = [];
 
+/** Assistant services (T8a) created by registerAllIpc; shut down on app quit. */
+export const registeredAssistantServices: AssistantService[] = [];
+
 /**
  * Shut down every registered connection manager (app quit path).
  * Managers are de-registered and reject further acquires.
@@ -132,6 +139,11 @@ export async function closeAllConnections(): Promise<void> {
   const scriptsServices = [...registeredScriptsServices];
   registeredScriptsServices.length = 0;
   await Promise.all(scriptsServices.map((s) => s.shutdown().catch(() => undefined)));
+  // Assistant (T8a): aborts running turns and denies pending approvals
+  // before pooled connections close underneath tool executions.
+  const assistantServices = [...registeredAssistantServices];
+  registeredAssistantServices.length = 0;
+  await Promise.all(assistantServices.map((s) => s.shutdown().catch(() => undefined)));
   const managers = [...registeredConnectionManagers];
   registeredConnectionManagers.length = 0;
   await Promise.all(managers.map((m) => m.shutdown().catch(() => undefined)));
@@ -372,6 +384,20 @@ export function registerAllIpc(ctx: IpcContext): void {
     });
   ctx.scriptsService = scripts;
 
+  const assistant =
+    ctx.assistantService ??
+    new AssistantService({
+      store: ctx.store,
+      secrets: ctx.secrets,
+      logger: ctx.logger,
+      emit: broadcast,
+      connectionManager,
+      metricsService: metrics,
+      sftpService: sftp,
+      containersService: containers,
+    });
+  ctx.assistantService = assistant;
+
   registerServersIpc(ctx, inventory, alerts, tunnels);
   registerGroupsIpc(ctx, inventory);
   registerKeysIpc(ctx, keys);
@@ -386,6 +412,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   // state in the service and never block app startup.
   void tunnels.startAutoStart().catch(() => undefined);
   registerScriptsIpc(ctx, scripts);
+  registerAssistantIpc(ctx, assistant);
 
   // Register connection manager + metrics shutdown on app quit handled by caller.
   registeredConnectionManagers.push(connectionManager);
@@ -397,4 +424,5 @@ export function registerAllIpc(ctx: IpcContext): void {
   registeredWolServices.push(wol);
   registeredDiscoveryServices.push(discovery);
   registeredScriptsServices.push(scripts);
+  registeredAssistantServices.push(assistant);
 }

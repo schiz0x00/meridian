@@ -1,5 +1,8 @@
 import type {
+  AiProviderInput,
   AlertRuleInput,
+  AssistantCreateConversationInput,
+  AssistantUpdateConversationInput,
   ContainerTemplateInput,
   DiscoveryScanInput,
   FilePurpose,
@@ -14,8 +17,15 @@ import type {
   WolWakeInputPayload,
 } from "./schemas";
 import type {
+  AiProviderSnapshot,
+  AiProviderTestResult,
   AlertEvent,
   AlertRule,
+  AssistantConversationSummary,
+  AssistantConversationView,
+  AssistantToolCall,
+  AssistantTurnStatus,
+  AssistantUsage,
   BootstrapSnapshot,
   ComposeProject,
   ContainerAction,
@@ -171,6 +181,20 @@ export const IPC = {
   scriptsOutput: "scripts:output",
   scriptsDeleteBatch: "scripts:deleteBatch",
   scriptsClearHistory: "scripts:clearHistory",
+  /* Assistant (T8a) */
+  assistantListProviders: "assistant:listProviders",
+  assistantSaveProvider: "assistant:saveProvider",
+  assistantDeleteProvider: "assistant:deleteProvider",
+  assistantTestProvider: "assistant:testProvider",
+  assistantListConversations: "assistant:listConversations",
+  assistantGetConversation: "assistant:getConversation",
+  assistantCreateConversation: "assistant:createConversation",
+  assistantUpdateConversation: "assistant:updateConversation",
+  assistantDeleteConversation: "assistant:deleteConversation",
+  assistantClearConversations: "assistant:clearConversations",
+  assistantSend: "assistant:send",
+  assistantStop: "assistant:stop",
+  assistantResolveTool: "assistant:resolveTool",
 } as const;
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC];
@@ -197,6 +221,8 @@ export type ErrorCode =
   | "DECRYPT_FAILED"
   | "UNSUPPORTED"
   | "QUOTA"
+  /* Assistant (T8a, additive): provider HTTP 429. */
+  | "RATE_LIMITED"
   | "INTERNAL";
 
 export interface SerializedError {
@@ -290,7 +316,32 @@ export type MeridianEvent =
   /* Scripts (T7a) */
   | { type: "scripts:snippets"; snippets: Snippet[] }
   | { type: "scripts:batch"; batch: ScriptBatch }
-  | { type: "scripts:output"; runId: string; batchId: string; chunk: string };
+  | { type: "scripts:output"; runId: string; batchId: string; chunk: string }
+  /* Assistant (T8a) */
+  | { type: "assistant:providers"; providers: AiProviderSnapshot[] }
+  | { type: "assistant:conversations"; conversations: AssistantConversationSummary[] }
+  | {
+      type: "assistant:delta";
+      conversationId: string;
+      turnId: string;
+      kind: "text" | "thinking";
+      text: string;
+    }
+  | {
+      type: "assistant:tool";
+      conversationId: string;
+      turnId: string;
+      call: AssistantToolCall;
+    }
+  | {
+      type: "assistant:turn";
+      conversationId: string;
+      turnId: string;
+      status: AssistantTurnStatus;
+      error?: string;
+      usage?: AssistantUsage;
+    }
+  | { type: "assistant:conversation"; conversation: AssistantConversationView };
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */
@@ -314,6 +365,9 @@ export interface BackupImportCounts {
   tunnels: number;
   alertRules: number;
   proxyProfiles: number;
+  /* Assistant (T8a, additive optional). */
+  assistantProviders?: number;
+  assistantConversations?: number;
 }
 
 export interface BackupImportResult {
@@ -521,6 +575,31 @@ export interface MeridianApi {
     output(runId: string): Promise<ScriptOutputResult>;
     deleteBatch(batchId: string): Promise<void>;
     clearHistory(): Promise<{ removed: number }>;
+  };
+  /* Assistant (T8a) */
+  readonly assistant: {
+    listProviders(): Promise<AiProviderSnapshot[]>;
+    saveProvider(input: AiProviderInput, id?: string): Promise<AiProviderSnapshot>;
+    deleteProvider(id: string): Promise<void>;
+    testProvider(id: string): Promise<AiProviderTestResult>;
+    listConversations(): Promise<AssistantConversationSummary[]>;
+    getConversation(id: string): Promise<AssistantConversationView>;
+    createConversation(
+      input: AssistantCreateConversationInput,
+    ): Promise<AssistantConversationView>;
+    updateConversation(
+      id: string,
+      patch: AssistantUpdateConversationInput["patch"],
+    ): Promise<AssistantConversationView>;
+    deleteConversation(id: string): Promise<void>;
+    clearConversations(): Promise<{ removed: number }>;
+    send(conversationId: string, text: string): Promise<{ turnId: string }>;
+    stop(conversationId: string): Promise<void>;
+    resolveTool(
+      requestId: string,
+      decision: "approve" | "deny",
+      note?: string,
+    ): Promise<void>;
   };
   onEvent(listener: (event: MeridianEvent) => void): () => void;
 }
