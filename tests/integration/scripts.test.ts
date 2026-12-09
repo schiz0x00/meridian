@@ -61,12 +61,8 @@ function baseInput(overrides: Partial<ServerInput> = {}): ServerInput {
 }
 
 function poolRefs(serverId: string): number | undefined {
-  const pool = (
-    connectionManager as unknown as {
-      pool: Map<string, { refs: number }>;
-    }
-  ).pool;
-  return pool.get(serverId)?.refs;
+  // T9b: refs are summed across the per-server pool (was: single entry).
+  return connectionManager.refCount(serverId);
 }
 
 async function expectRefsBack(): Promise<void> {

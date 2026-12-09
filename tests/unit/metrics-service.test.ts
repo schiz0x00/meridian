@@ -81,9 +81,21 @@ class FakeConnectionManager {
   execStarted = 0;
   released = 0;
 
-  async acquire(): Promise<FakeConnection> {
+  async acquire(): Promise<{
+    connection: FakeConnection;
+    release(): void;
+    markChannelOpen(): void;
+  }> {
     if (this.acquireDelayMs > 0) await sleep(this.acquireDelayMs);
-    return new FakeConnection(this);
+    return {
+      connection: new FakeConnection(this),
+      release: (): void => {
+        this.released += 1;
+      },
+      markChannelOpen: (): void => {
+        // no-op fake
+      },
+    };
   }
 
   release(): void {

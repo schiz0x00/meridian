@@ -172,40 +172,86 @@ export function parseCliTimestamp(value: unknown): string {
 /* Container list (`ps`)                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** Parse docker `ps` Ports text into structured port mappings. */
+function isWildcardHostIp(hostIp: string | undefined): boolean {
+  return hostIp === "0.0.0.0" || hostIp === "::";
+}
+
+/** De-duplicate ports that differ solely by address-family wildcard
+ *  (`0.0.0.0` vs `::`); all other hostIp differences are kept. Appends
+ *  `port` to `out` (mutated) when it is not such a duplicate. */
+function pushPortDeduped(out: DockerPort[], port: DockerPort): void {
+  const duplicate = out.some((existing) => {
+    if (
+      existing.privatePort !== port.privatePort ||
+      existing.publicPort !== port.publicPort ||
+      existing.type !== port.type
+    ) {
+      return false;
+    }
+    if (existing.hostIp === port.hostIp) return true;
+    return isWildcardHostIp(existing.hostIp) && isWildcardHostIp(port.hostIp);
+  });
+  if (!duplicate) out.push(port);
+}
+
+/** Parse docker `ps` Ports text into structured port mappings, keeping
+ *  the bind address (`hostIp`) when present. Examples:
+ *  `0.0.0.0:8080->80/tcp`, `:::8080->80/tcp`, `[::]:9000->9000/tcp`,
+ *  `127.0.0.1:8443->443/tcp`, `8080->80/tcp`, `162/udp`. */
 export function parseDockerPorts(text: string): DockerPort[] {
   if (typeof text !== "string" || text.trim().length === 0) return [];
   const ports: DockerPort[] = [];
-  const seen = new Set<string>();
   for (const segmentRaw of text.split(",")) {
     const segment = segmentRaw.trim();
     if (segment.length === 0) continue;
     const m =
-      /^(?:.*:(\d+)\s*->)?(\d+)\/(tcp|udp|sctp)$/i.exec(segment) ??
-      /^(?:.*:(\d+)\s*->)?(\d+)$/.exec(segment);
+      /^(?:(.+?)\s*->)?(\d+)(?:\/(tcp|udp|sctp))?$/i.exec(segment) ??
+      /^(\d+)\/(tcp|udp|sctp)$/i.exec(segment);
     if (!m) continue;
     const privatePort = Number(m[2]);
-    const publicPort = m[1] !== undefined ? Number(m[1]) : undefined;
     const type = ((m[3] as string | undefined) ?? "tcp").toLowerCase();
     if (type !== "tcp" && type !== "udp") continue; // DockerPort is tcp|udp
     if (!Number.isInteger(privatePort) || privatePort < 1 || privatePort > 65535) {
       continue;
     }
-    if (
-      publicPort !== undefined &&
-      (!Number.isInteger(publicPort) || publicPort < 1 || publicPort > 65535)
-    ) {
-      continue;
+    // Left side of `->`: `[host]:port`, `host:port`, `:::port`, or `port`.
+    let hostIp: string | undefined;
+    let publicPort: number | undefined;
+    const lhs = m[1]?.trim();
+    if (lhs !== undefined && lhs.length > 0) {
+      let hostPart: string | undefined;
+      let portPart: string;
+      if (lhs.startsWith("[")) {
+        const close = lhs.indexOf("]");
+        if (close < 0) continue;
+        hostPart = lhs.slice(1, close);
+        const rest = lhs.slice(close + 1);
+        if (!rest.startsWith(":")) continue;
+        portPart = rest.slice(1);
+      } else {
+        const colon = lhs.lastIndexOf(":");
+        if (colon >= 0) {
+          hostPart = lhs.slice(0, colon);
+          portPart = lhs.slice(colon + 1);
+        } else {
+          portPart = lhs;
+        }
+      }
+      if (!/^\d+$/.test(portPart)) continue;
+      publicPort = Number(portPart);
+      if (!Number.isInteger(publicPort) || publicPort < 1 || publicPort > 65535) {
+        continue;
+      }
+      if (hostPart !== undefined && hostPart.length > 0) {
+        hostIp = hostPart;
+      }
     }
-    const port: DockerPort = {
+    pushPortDeduped(ports, {
       privatePort,
       ...(publicPort !== undefined ? { publicPort } : {}),
+      ...(hostIp !== undefined ? { hostIp } : {}),
       type: type as DockerPort["type"],
-    };
-    const key = `${port.privatePort}:${port.publicPort ?? ""}/${port.type}`;
-    if (seen.has(key)) continue; // IPv4+IPv6 duplicates of the same mapping
-    seen.add(key);
-    ports.push(port);
+    });
   }
   return ports;
 }
@@ -226,9 +272,13 @@ function parsePodmanPorts(value: unknown): DockerPort[] {
     const type = rawType.toLowerCase();
     if (privatePort === undefined) continue;
     if (type !== "tcp" && type !== "udp") continue;
-    ports.push({
+    const hostIp = asString(
+      pick(rec, ["host_ip", "HostIP", "hostIp", "HostIp", "host_ip_string"]),
+    );
+    pushPortDeduped(ports, {
       privatePort,
       ...(publicPort !== undefined ? { publicPort } : {}),
+      ...(hostIp !== undefined ? { hostIp } : {}),
       type: type as DockerPort["type"],
     });
   }

@@ -14,7 +14,7 @@ import type { ProxyProfile, ServerProfile } from "../../shared/types";
 import type { Logger } from "../logger";
 import type { KnownHostsState } from "./host-keys";
 import { verifyHostKey } from "./host-keys";
-import { normalizeSshError, sshErrorMessage } from "./errors";
+import { isChannelOpenFailure, normalizeSshError, sshErrorMessage } from "./errors";
 import type { SshErrorContext } from "./errors";
 import type { HostKeyInfo } from "../../shared/types";
 
@@ -45,6 +45,10 @@ export interface ExecResult {
 export interface ExecOptions {
   timeoutMs?: number;
   maxBytes?: number;
+  /** Called once when the exec channel has opened (the command is about to
+   *  run). The connection manager uses it to hand a session reservation
+   *  over to the connection's own open-session count. */
+  onChannelOpen?: () => void;
 }
 
 /* Containers (T6a): streaming exec ----------------------------------------- */
@@ -306,6 +310,10 @@ export class SshConnection {
     TcpConnectionHandler,
     TcpConnectionListener
   >();
+  /* Session-channel accounting (T9b): exec/execStream/shell/sftp channels
+   * currently open (forwardOut/forwardIn channels are not counted). */
+  private sessionCountValue = 0;
+  private channelOpenFailureHandler: ((openSessions: number) => void) | null = null;
 
   constructor(deps: SshConnectionDeps) {
     this.server = deps.server;
@@ -333,6 +341,52 @@ export class SshConnection {
 
   get latencyMs(): number | null {
     return this.latencyMsValue;
+  }
+
+  /** Number of session channels (exec, streaming exec, shell, SFTP) open. */
+  get openSessionCount(): number {
+    return this.sessionCountValue;
+  }
+
+  /**
+   * Register a callback invoked when a session channel fails to open
+   * (e.g. server `MaxSessions` exhausted). Receives the count of other
+   * session channels open on this connection at that moment. Returns an
+   * unsubscribe function.
+   */
+  onChannelOpenFailure(handler: (openSessions: number) => void): () => void {
+    this.channelOpenFailureHandler = handler;
+    return () => {
+      if (this.channelOpenFailureHandler === handler) {
+        this.channelOpenFailureHandler = null;
+      }
+    };
+  }
+
+  private incSession(): void {
+    this.sessionCountValue += 1;
+  }
+
+  private decSession(): void {
+    this.sessionCountValue = Math.max(0, this.sessionCountValue - 1);
+  }
+
+  /** Normalize a channel-open error and tag channel-open failures so the
+   *  connection manager can learn the server's session limit and retry on
+   *  another connection. The command never started in this case. */
+  private channelError(error: unknown, context: SshErrorContext): MeridianError {
+    const normalized = normalizeSshError(error, context);
+    if (!isChannelOpenFailure(error)) return normalized;
+    try {
+      this.channelOpenFailureHandler?.(this.sessionCountValue);
+    } catch {
+      // best effort
+    }
+    const causeMessage = error instanceof Error ? error.message : String(error ?? "");
+    return new MeridianError(normalized.code, normalized.message, {
+      channelOpenFailure: true,
+      causeMessage,
+    });
   }
 
   /** Host key observed on the wire during verification, if any. */
@@ -453,9 +507,14 @@ export class SshConnection {
       let stderrBytes = 0;
       let exitCode: number | null = null;
 
+      let counted = false;
       const cleanup = (): void => {
         clearTimeout(timer);
         this.pending.delete(rejectOnce);
+        if (counted) {
+          counted = false;
+          this.decSession();
+        }
       };
 
       const rejectOnce = (error: MeridianError): void => {
@@ -512,9 +571,16 @@ export class SshConnection {
         client.exec(command, (err, s) => {
           if (err) {
             rejectOnce(
-              normalizeSshError(err, { operation: "exec", host: this.server.host }),
+              this.channelError(err, { operation: "exec", host: this.server.host }),
             );
             return;
+          }
+          counted = true;
+          this.incSession();
+          try {
+            options.onChannelOpen?.();
+          } catch {
+            // accounting hook only; never affects the command
           }
           stream = s;
           s.on("data", (chunk: Buffer) => {
@@ -556,7 +622,7 @@ export class SshConnection {
         });
       } catch (error) {
         rejectOnce(
-          normalizeSshError(error, { operation: "exec", host: this.server.host }),
+          this.channelError(error, { operation: "exec", host: this.server.host }),
         );
       }
     });
@@ -584,8 +650,13 @@ export class SshConnection {
         this.pending.delete(failWhileOpening);
         reject(error);
       };
+      let counted = false;
       const onEnded = (): void => {
         this.pending.delete(failHandler);
+        if (counted) {
+          counted = false;
+          this.decSession();
+        }
       };
       const failHandler = (error: MeridianError): void => {
         if (!settled) {
@@ -600,7 +671,7 @@ export class SshConnection {
         client.exec(command, (err, stream) => {
           if (err) {
             failWhileOpening(
-              normalizeSshError(err, {
+              this.channelError(err, {
                 operation: "execStream",
                 host: this.server.host,
               }),
@@ -619,12 +690,14 @@ export class SshConnection {
           }
           settled = true;
           this.pending.delete(failWhileOpening);
+          counted = true;
+          this.incSession();
           handle.attach(stream, onEnded);
           resolve();
         });
       } catch (error) {
         failWhileOpening(
-          normalizeSshError(error, { operation: "execStream", host: this.server.host }),
+          this.channelError(error, { operation: "execStream", host: this.server.host }),
         );
       }
     });
@@ -648,10 +721,17 @@ export class SshConnection {
     };
     return new Promise<ClientChannel>((resolve, reject) => {
       let settled = false;
+      let counted = false;
+      const decOnce = (): void => {
+        if (!counted) return;
+        counted = false;
+        this.decSession();
+      };
       const rejectOnce = (error: MeridianError): void => {
         if (settled) return;
         settled = true;
         this.pending.delete(rejectOnce);
+        decOnce();
         reject(error);
       };
       this.pending.add(rejectOnce);
@@ -659,21 +739,32 @@ export class SshConnection {
         client.shell(window, (err, stream) => {
           if (err) {
             rejectOnce(
-              normalizeSshError(err, {
+              this.channelError(err, {
                 operation: "openShell",
                 host: this.server.host,
               }),
             );
             return;
           }
-          if (settled) return;
+          if (settled) {
+            try {
+              stream.close();
+            } catch {
+              // best effort
+            }
+            return;
+          }
           settled = true;
           this.pending.delete(rejectOnce);
+          counted = true;
+          this.incSession();
+          stream.on("close", decOnce);
+          stream.on("error", decOnce);
           resolve(stream);
         });
       } catch (error) {
         rejectOnce(
-          normalizeSshError(error, { operation: "openShell", host: this.server.host }),
+          this.channelError(error, { operation: "openShell", host: this.server.host }),
         );
       }
     });
@@ -683,10 +774,17 @@ export class SshConnection {
     const client = this.assertReady("openSftp");
     return new Promise<SFTPWrapper>((resolve, reject) => {
       let settled = false;
+      let counted = false;
+      const decOnce = (): void => {
+        if (!counted) return;
+        counted = false;
+        this.decSession();
+      };
       const rejectOnce = (error: MeridianError): void => {
         if (settled) return;
         settled = true;
         this.pending.delete(rejectOnce);
+        decOnce();
         reject(error);
       };
       this.pending.add(rejectOnce);
@@ -694,18 +792,22 @@ export class SshConnection {
         client.sftp((err, sftp) => {
           if (err) {
             rejectOnce(
-              normalizeSshError(err, { operation: "openSftp", host: this.server.host }),
+              this.channelError(err, { operation: "openSftp", host: this.server.host }),
             );
             return;
           }
           if (settled) return;
           settled = true;
           this.pending.delete(rejectOnce);
+          counted = true;
+          this.incSession();
+          sftp.on("close", decOnce);
+          sftp.on("error", decOnce);
           resolve(sftp);
         });
       } catch (error) {
         rejectOnce(
-          normalizeSshError(error, { operation: "openSftp", host: this.server.host }),
+          this.channelError(error, { operation: "openSftp", host: this.server.host }),
         );
       }
     });
@@ -868,6 +970,7 @@ export class SshConnection {
       "CANCELLED",
       `Connection to ${this.server.name} closed`,
     );
+    this.sessionCountValue = 0;
     this.notifyDisconnect();
     for (const reject of pending) reject(cancelled);
     await this.teardownClient();
@@ -1289,6 +1392,7 @@ export class SshConnection {
   private failPending(error: MeridianError): void {
     const pending = [...this.pending];
     this.pending.clear();
+    this.sessionCountValue = 0;
     for (const reject of pending) reject(error);
   }
 

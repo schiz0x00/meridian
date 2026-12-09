@@ -136,12 +136,8 @@ async function waitForLogEnd(
 }
 
 function poolRefs(): number | undefined {
-  const pool = (
-    connectionManager as unknown as {
-      pool: Map<string, { refs: number }>;
-    }
-  ).pool;
-  return pool.get(serverId)?.refs;
+  // T9b: refs are summed across the per-server pool (was: single entry).
+  return connectionManager.refCount(serverId);
 }
 
 beforeAll(async () => {
@@ -502,7 +498,11 @@ describe("containers service against local sshd + docker", () => {
     try {
       const results = await containers.deployTemplate(template.id, [serverId]);
       expect(results).toHaveLength(1);
-      expect(results[0]).toMatchObject({ serverId, ok: true });
+      expect(results[0]).toMatchObject({
+        serverId,
+        ok: true,
+        containerName: templateName,
+      });
       const deployedId = results[0]!.containerId!;
       createdIds.push(deployedId);
       const found = await waitForState(deployedId, (s) => s === "running");

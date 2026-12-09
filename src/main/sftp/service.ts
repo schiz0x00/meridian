@@ -22,6 +22,7 @@ import type { SecretStore } from "../store/secrets";
 import type { JsonStore } from "../store/store";
 import type { SshLogger } from "../ssh/connection";
 import { ConnectionManager } from "../ssh/connection-manager";
+import type { ConnectionLease } from "../ssh/connection-manager";
 import { normalizeSshError } from "../ssh/errors";
 
 /* -------------------------------------------------------------------------- */
@@ -534,6 +535,7 @@ interface ChannelEntry {
   serverId: string;
   sftp: SFTPWrapper | null;
   connection: { status: string } | null;
+  lease: ConnectionLease | null;
   opening: Promise<SFTPWrapper> | null;
   idleTimer: NodeJS.Timeout | null;
   refHeld: boolean;
@@ -605,6 +607,7 @@ export class SftpService {
         serverId,
         sftp: null,
         connection: null,
+        lease: null,
         opening: null,
         idleTimer: null,
         refHeld: false,
@@ -614,13 +617,16 @@ export class SftpService {
     if (!entry.opening) {
       const current = entry;
       current.opening = (async (): Promise<SFTPWrapper> => {
-        const connection = await this.connectionManager.acquire(serverId);
-        current.connection = connection;
+        // Pool placement + channel-open retry live in the manager; the
+        // lease names the exact connection holding this SFTP channel.
+        const opened = await this.connectionManager.openSftp(serverId);
+        current.connection = opened.lease.connection;
+        current.lease = opened.lease;
         current.refHeld = true;
         if (this.closed) {
           throw new MeridianError("CANCELLED", "SFTP service is closed");
         }
-        const sftp = await connection.openSftp();
+        const sftp = opened.sftp;
         current.sftp = sftp;
         const onGone = (): void => {
           if (this.channels.get(serverId) === current) {
@@ -695,9 +701,11 @@ export class SftpService {
     const sftp = entry.sftp;
     entry.sftp = null;
     entry.connection = null;
-    if (entry.refHeld) {
+    if (entry.lease) {
+      const lease = entry.lease;
+      entry.lease = null;
       entry.refHeld = false;
-      this.connectionManager.release(entry.serverId);
+      lease.release();
     }
     if (endSftp && sftp) {
       try {
@@ -721,9 +729,11 @@ export class SftpService {
       const sftp = entry.sftp;
       entry.sftp = null;
       entry.connection = null;
-      if (entry.refHeld) {
+      if (entry.lease) {
+        const lease = entry.lease;
+        entry.lease = null;
         entry.refHeld = false;
-        this.connectionManager.release(entry.serverId);
+        lease.release();
       }
       if (sftp) {
         try {

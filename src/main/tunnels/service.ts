@@ -16,6 +16,7 @@ import type { SecretStore } from "../store/secrets";
 import type { JsonStore } from "../store/store";
 import type { SshConnection, SshLogger, TcpConnectionHandler } from "../ssh/connection";
 import { ConnectionManager } from "../ssh/connection-manager";
+import type { ConnectionLease } from "../ssh/connection-manager";
 import { normalizeSshError } from "../ssh/errors";
 import {
   SOCKS_CMD_CONNECT,
@@ -325,8 +326,7 @@ interface TunnelEntry {
   generation: number;
   server: Server | null;
   connection: SshConnection | null;
-  refHeld: boolean;
-  refServerId: string | null;
+  lease: ConnectionLease | null;
   disconnectUnsub: (() => void) | null;
   remoteHandler: TcpConnectionHandler | null;
   sockets: Set<Duplex>;
@@ -578,8 +578,7 @@ export class TunnelService {
         generation: 0,
         server: null,
         connection: null,
-        refHeld: false,
-        refServerId: null,
+        lease: null,
         disconnectUnsub: null,
         remoteHandler: null,
         sockets: new Set(),
@@ -621,9 +620,15 @@ export class TunnelService {
     delete entry.error;
     this.emitChanged();
 
+    let lease: ConnectionLease;
     let connection: SshConnection;
     try {
-      connection = await this.connectionManager.acquire(def.serverId);
+      // Tunnels hold a reference but their forwardOut channels are not
+      // session channels, so they do not reserve a session slot.
+      lease = await this.connectionManager.acquire(def.serverId, {
+        countsAsSession: false,
+      });
+      connection = lease.connection;
     } catch (error) {
       const normalized =
         error instanceof MeridianError
@@ -640,13 +645,12 @@ export class TunnelService {
       throw normalized;
     }
     if (this.isStale(entry, generation)) {
-      this.connectionManager.release(def.serverId);
+      lease.release();
       const current = this.findTunnel(entry.tunnelId) ?? def;
       return this.snapshotFor(current);
     }
     entry.connection = connection;
-    entry.refHeld = true;
-    entry.refServerId = def.serverId;
+    entry.lease = lease;
     const captured = connection;
     entry.disconnectUnsub = connection.onDisconnect(() => {
       void this.handleConnectionDrop(entry, generation, captured);
@@ -804,8 +808,6 @@ export class TunnelService {
     }
     const def = this.findTunnel(entry.tunnelId);
     if (entry.remoteHandler && entry.connection) {
-      const serverId = entry.refServerId ?? entry.serverId;
-      void serverId;
       try {
         await entry.connection.unforwardIn(
           def?.bindHost ?? "127.0.0.1",
@@ -836,12 +838,11 @@ export class TunnelService {
         }
       });
     }
-    if (entry.refHeld) {
-      entry.refHeld = false;
-      const serverId = entry.refServerId;
-      entry.refServerId = null;
+    if (entry.lease) {
+      const lease = entry.lease;
+      entry.lease = null;
       entry.connection = null;
-      if (serverId) this.connectionManager.release(serverId);
+      lease.release();
     } else {
       entry.connection = null;
     }

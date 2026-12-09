@@ -8,7 +8,7 @@ import type {
   TerminalSession,
 } from "../../shared/types";
 import type { JsonStore } from "../store/store";
-import type { ConnectionManager } from "../ssh/connection-manager";
+import type { ConnectionLease, ConnectionManager } from "../ssh/connection-manager";
 import type { SshConnection, SshLogger } from "../ssh/connection";
 import { normalizeSshError } from "../ssh/errors";
 import { TerminalOutputBuffer } from "./output-buffer";
@@ -60,6 +60,7 @@ interface InternalSession {
   serverId: string;
   channel: ClientChannel | null;
   connection: SshConnection | null;
+  lease: ConnectionLease | null;
   buffer: TerminalOutputBuffer;
   flow: TerminalFlowController;
   /** Set once the connection reference has been released. */
@@ -163,6 +164,7 @@ export class TerminalService {
       serverId: server.id,
       channel: null,
       connection: null,
+      lease: null,
       flow,
       buffer: new TerminalOutputBuffer((bytes) => {
         try {
@@ -187,43 +189,21 @@ export class TerminalService {
     this.sessions.set(sessionId, session);
     this.emitSessions();
 
-    let connection: SshConnection;
-    try {
-      connection = await this.connectionManager.acquire(server.id);
-    } catch (error) {
-      // No session, no leaked reference (acquire rolls its ref back on
-      // failure), no exit event: the caller never received a session id.
-      this.sessions.delete(sessionId);
-      session.flow.end();
-      session.buffer.dispose();
-      this.emitSessions();
-      throw normalizeSshError(error, {
-        operation: "terminal-open",
-        host: server.host,
-        port: server.port,
-        serverName: server.name,
-      });
-    }
-    session.connection = connection;
-
-    if (this.shuttingDown || session.ended) {
-      this.releaseOnce(session);
-      this.sessions.delete(sessionId);
-      session.flow.end();
-      session.buffer.dispose();
-      this.emitSessions();
-      throw new MeridianError("CANCELLED", "Terminal service is shut down");
-    }
-
     let channel: ClientChannel;
     try {
-      channel = await connection.openShell({
+      // Pool placement + channel-open retry live in the manager; the
+      // returned lease names the exact connection holding this shell.
+      const opened = await this.connectionManager.openShell(server.id, {
         term: TERMINAL_TYPE,
         cols: input.cols,
         rows: input.rows,
       });
+      session.lease = opened.lease;
+      session.connection = opened.lease.connection;
+      channel = opened.channel;
     } catch (error) {
-      this.releaseOnce(session);
+      // No session, no leaked reference (the manager rolls its lease back
+      // on failure), no exit event: the caller never received a session id.
       this.sessions.delete(sessionId);
       session.flow.end();
       session.buffer.dispose();
@@ -235,7 +215,6 @@ export class TerminalService {
         serverName: server.name,
       });
     }
-    session.channel = channel;
 
     if (this.shuttingDown || session.ended || !this.sessions.has(sessionId)) {
       try {
@@ -250,6 +229,7 @@ export class TerminalService {
       this.emitSessions();
       throw new MeridianError("CANCELLED", "Terminal service is shut down");
     }
+    session.channel = channel;
 
     this.attachChannelListeners(session, channel);
 
@@ -438,10 +418,12 @@ export class TerminalService {
   }
 
   private releaseOnce(session: InternalSession): void {
-    if (session.released || !session.connection) return;
+    if (session.released || !session.lease) return;
     session.released = true;
+    const lease = session.lease;
+    session.lease = null;
     try {
-      this.connectionManager.release(session.serverId);
+      lease.release();
     } catch {
       // best effort; release must never throw into finalize()
     }

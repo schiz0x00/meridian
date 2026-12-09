@@ -409,6 +409,19 @@ export const metricsRefreshSchema = z.object({
 
 export const metricsSetPausedSchema = z.object({ paused: z.boolean() });
 
+export const metricsSearchProcessesSchema = z.object({
+  serverId: idSchema,
+  query: z
+    .string()
+    .min(1)
+    .max(200)
+    .refine((v) => !/[\0\r\n]/.test(v), {
+      message: "Process search query must not contain NUL or newline characters",
+    }),
+  limit: z.number().int().min(1).max(500).optional(),
+});
+
+export type MetricsSearchProcessesInput = z.infer<typeof metricsSearchProcessesSchema>;
 export type MetricsHistoryInput = z.infer<typeof metricsHistorySchema>;
 export type MetricsRefreshInput = z.infer<typeof metricsRefreshSchema>;
 export type MetricsSetPausedInput = z.infer<typeof metricsSetPausedSchema>;
@@ -594,16 +607,85 @@ export const containerIdSchema = z
   .string()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/, "Invalid container id or name");
 
+/* Mirror of validateImageReference in src/main/containers/commands.ts:
+ * `[registry[:port]/]repository[:tag][@digest]` — a ':' followed by
+ * digits then '/' is a registry port; the tag ':' is only in the last
+ * segment; repository components are lowercase. Keep the two in step. */
+function isValidImageReference(v: string): boolean {
+  if (!noBadChars(v) || v.startsWith("-") || v.length === 0 || v.length > 255) {
+    return false;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._\-/:@]*$/.test(v)) return false;
+  if (
+    v.includes("//") ||
+    v.startsWith("/") ||
+    v.endsWith("/") ||
+    v.endsWith(":") ||
+    v.endsWith("@")
+  ) {
+    return false;
+  }
+  let rest = v;
+  const at = rest.indexOf("@");
+  if (at !== -1) {
+    if (rest.indexOf("@", at + 1) !== -1) return false;
+    if (!/^[A-Za-z][A-Za-z0-9]*:[A-Fa-f0-9]{32,}$/.test(rest.slice(at + 1))) {
+      return false;
+    }
+    rest = rest.slice(0, at);
+    if (rest.length === 0) return false;
+  }
+  const lastSlash = rest.lastIndexOf("/");
+  const lastColon = rest.lastIndexOf(":");
+  let namePart = rest;
+  if (lastColon > lastSlash) {
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(rest.slice(lastColon + 1))) {
+      return false;
+    }
+    namePart = rest.slice(0, lastColon);
+    if (namePart.length === 0 || namePart.endsWith("/")) return false;
+  }
+  const segments = namePart.split("/");
+  if (segments.some((s) => s.length === 0)) return false;
+  let pathSegments = segments;
+  if (segments.length > 1) {
+    const first = segments[0]!;
+    if (first.includes(".") || first.includes(":") || first === "localhost") {
+      const colon = first.indexOf(":");
+      let host = first;
+      if (colon !== -1) {
+        if (first.indexOf(":", colon + 1) !== -1) return false;
+        const portText = first.slice(colon + 1);
+        host = first.slice(0, colon);
+        if (!/^\d{1,5}$/.test(portText)) return false;
+        const port = Number(portText);
+        if (port < 1 || port > 65535) return false;
+      }
+      if (host.length === 0 || host.length > 253 || host.includes("..")) return false;
+      if (
+        host.startsWith(".") ||
+        host.endsWith(".") ||
+        !host
+          .split(".")
+          .every((label) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label))
+      ) {
+        return false;
+      }
+      pathSegments = segments.slice(1);
+    }
+  }
+  if (pathSegments.length === 0) return false;
+  return pathSegments.every(
+    (segment) =>
+      !segment.includes(":") && /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/.test(segment),
+  );
+}
+
 export const imageReferenceSchema = z
   .string()
   .min(1)
   .max(255)
-  .refine((v) => !v.startsWith("-") && noBadChars(v), {
-    message: "Invalid image reference",
-  })
-  .refine((v) => /^[A-Za-z0-9][A-Za-z0-9._\-/:@]*$/.test(v), {
-    message: "Invalid image reference",
-  });
+  .refine(isValidImageReference, { message: "Invalid image reference" });
 
 export const composeProjectNameSchema = z
   .string()

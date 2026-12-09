@@ -6,6 +6,7 @@ import type {
   MetricSample,
   MonitoringState,
   PersistedState,
+  ProcessInfo,
   ProcessSignal,
   ServerProfile,
   ServerRuntimeSnapshot,
@@ -14,10 +15,20 @@ import type {
 import type { JsonStore } from "../store/store";
 import type { SshLogger } from "../ssh/connection";
 import type { ConnectionManager } from "../ssh/connection-manager";
-import { normalizeSshError } from "../ssh/errors";
-import { COLLECTOR_COMMAND, STEADY_STATE_COLLECTOR_COMMAND } from "./collector";
+import { isChannelOpenFailure, normalizeSshError } from "../ssh/errors";
+import {
+  COLLECTOR_COMMAND,
+  PROCESS_SEARCH_COMMAND,
+  STEADY_STATE_COLLECTOR_COMMAND,
+} from "./collector";
 import { MetricsHistory } from "./history";
-import { buildSample, parseCollectorOutput, validateCollectorOutput } from "./parser";
+import {
+  buildSample,
+  filterProcesses,
+  parseCollectorOutput,
+  parsePsOutput,
+  validateCollectorOutput,
+} from "./parser";
 import type { RawSnapshot } from "./parser";
 import { VisibilityPauseTracker } from "./visibility";
 import type { VisibilityPauseState, WindowVisibilityEvent } from "./visibility";
@@ -36,6 +47,10 @@ export interface MetricsServiceDeps {
 
 const COLLECT_TIMEOUT_MS = 20_000;
 const COLLECT_MAX_BYTES = 2_000_000;
+const SEARCH_TIMEOUT_MS = 10_000;
+const SEARCH_MAX_BYTES = 4_000_000;
+export const PROCESS_SEARCH_DEFAULT_LIMIT = 200;
+export const PROCESS_SEARCH_MAX_LIMIT = 500;
 const MAX_CONCURRENT_COLLECTIONS = 4;
 const OFFLINE_AFTER_MS = 90_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
@@ -208,6 +223,48 @@ export class MetricsService {
     // Do not await: the process list will refresh on the next cycle.
     void this.refresh(serverId).catch(() => undefined);
     return result;
+  }
+
+  /**
+   * On-demand process search (T9b): lists ALL processes on the server with
+   * one fixed `ps` command (the query is never placed in a remote command)
+   * and filters locally, so idle processes outside the collector's top-200
+   * by CPU can be found. Sorted by CPU descending, then PID.
+   */
+  async searchProcesses(
+    serverId: string,
+    query: string,
+    limit?: number,
+  ): Promise<ProcessInfo[]> {
+    if (typeof query !== "string" || /[\0\r\n]/.test(query)) {
+      throw new MeridianError(
+        "VALIDATION",
+        "Process search query must not contain NUL or newline characters",
+      );
+    }
+    const trimmed = query.trim();
+    if (trimmed.length < 1 || trimmed.length > 200) {
+      throw new MeridianError(
+        "VALIDATION",
+        "Process search query must be between 1 and 200 characters",
+      );
+    }
+    let cap = PROCESS_SEARCH_DEFAULT_LIMIT;
+    if (limit !== undefined) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > PROCESS_SEARCH_MAX_LIMIT) {
+        throw new MeridianError(
+          "VALIDATION",
+          `Process search limit must be an integer between 1 and ${PROCESS_SEARCH_MAX_LIMIT}`,
+        );
+      }
+      cap = limit;
+    }
+    const result = await this.connectionManager.exec(serverId, PROCESS_SEARCH_COMMAND, {
+      timeoutMs: SEARCH_TIMEOUT_MS,
+      maxBytes: SEARCH_MAX_BYTES,
+    });
+    const all = parsePsOutput(result.stdout);
+    return filterProcesses(all, trimmed, cap);
   }
 
   /**
@@ -527,25 +584,32 @@ export class MetricsService {
     await this.acquireSlot();
     try {
       if (this.shutDown) return;
-      const connection = await this.connectionManager.acquire(serverId);
       let rawText = "";
       let latencyMs = 0;
-      try {
-        // Latency measures the exec round trip only — not semaphore queue
-        // time or connection acquisition.
-        const startedAt = Date.now();
-        const command =
-          entry.previousRaw !== null
-            ? STEADY_STATE_COLLECTOR_COMMAND
-            : COLLECTOR_COMMAND;
-        const result = await connection.exec(command, {
-          timeoutMs: COLLECT_TIMEOUT_MS,
-          maxBytes: COLLECT_MAX_BYTES,
-        });
-        latencyMs = Date.now() - startedAt;
-        rawText = result.stdout;
-      } finally {
-        this.connectionManager.release(serverId);
+      const command =
+        entry.previousRaw !== null ? STEADY_STATE_COLLECTOR_COMMAND : COLLECTOR_COMMAND;
+      // A channel-open failure means the server's session limit was hit
+      // before the command started: the connection records the learned
+      // limit, and the next acquire spreads onto another connection.
+      for (let attempt = 0; ; attempt += 1) {
+        const lease = await this.connectionManager.acquire(serverId);
+        try {
+          // Latency measures the exec round trip only — not semaphore queue
+          // time or connection acquisition.
+          const startedAt = Date.now();
+          const result = await lease.connection.exec(command, {
+            timeoutMs: COLLECT_TIMEOUT_MS,
+            maxBytes: COLLECT_MAX_BYTES,
+            onChannelOpen: () => lease.markChannelOpen(),
+          });
+          latencyMs = Date.now() - startedAt;
+          rawText = result.stdout;
+          break;
+        } catch (error) {
+          if (!isChannelOpenFailure(error) || attempt >= 3) throw error;
+        } finally {
+          lease.release();
+        }
       }
 
       // Late result after shutdown(): ignore it silently.

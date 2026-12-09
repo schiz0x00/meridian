@@ -81,14 +81,33 @@ describe("parseDockerPorts", () => {
   it("parses docker ports text and dedupes v4/v6 duplicates", () => {
     expect(parseDockerPorts("")).toEqual([]);
     expect(parseDockerPorts("0.0.0.0:8080->80/tcp, :::8080->80/tcp, 162/udp")).toEqual([
-      { privatePort: 80, publicPort: 8080, type: "tcp" },
+      { privatePort: 80, publicPort: 8080, hostIp: "0.0.0.0", type: "tcp" },
       { privatePort: 162, type: "udp" },
     ]);
     expect(parseDockerPorts("127.0.0.1:8443->443/tcp")).toEqual([
-      { privatePort: 443, publicPort: 8443, type: "tcp" },
+      { privatePort: 443, publicPort: 8443, hostIp: "127.0.0.1", type: "tcp" },
     ]);
     expect(parseDockerPorts("[::]:9000->9000/tcp")).toEqual([
-      { privatePort: 9000, publicPort: 9000, type: "tcp" },
+      { privatePort: 9000, publicPort: 9000, hostIp: "::", type: "tcp" },
+    ]);
+    expect(parseDockerPorts("8080->80/tcp")).toEqual([
+      { privatePort: 80, publicPort: 8080, type: "tcp" },
+    ]);
+  });
+
+  it("keeps distinct hostIps and dedupes only wildcard address families", () => {
+    expect(
+      parseDockerPorts(
+        "127.0.0.1:8080->80/tcp, 192.168.1.5:8080->80/tcp, :::8080->80/tcp, 0.0.0.0:8080->80/tcp",
+      ),
+    ).toEqual([
+      { privatePort: 80, publicPort: 8080, hostIp: "127.0.0.1", type: "tcp" },
+      { privatePort: 80, publicPort: 8080, hostIp: "192.168.1.5", type: "tcp" },
+      { privatePort: 80, publicPort: 8080, hostIp: "::", type: "tcp" },
+    ]);
+    // Reverse order: the first wildcard (here ::) wins the dedupe.
+    expect(parseDockerPorts(":::9000->90/tcp, 0.0.0.0:9000->90/tcp")).toEqual([
+      { privatePort: 90, publicPort: 9000, hostIp: "::", type: "tcp" },
     ]);
   });
 });
@@ -105,8 +124,8 @@ describe("parseContainerList (docker)", () => {
       image: "nginx:1.25",
     });
     expect(items[0]!.ports).toEqual([
-      { privatePort: 80, publicPort: 8080, type: "tcp" },
-      { privatePort: 443, publicPort: 8443, type: "tcp" },
+      { privatePort: 80, publicPort: 8080, hostIp: "0.0.0.0", type: "tcp" },
+      { privatePort: 443, publicPort: 8443, hostIp: "127.0.0.1", type: "tcp" },
       { privatePort: 162, type: "udp" },
     ]);
     expect(items[1]).toMatchObject({ name: "zeta", state: "exited" });
@@ -147,7 +166,7 @@ describe("parseContainerList (podman)", () => {
       id: "pod111",
       name: "podbox",
       state: "running",
-      ports: [{ privatePort: 9001, publicPort: 9000, type: "tcp" }],
+      ports: [{ privatePort: 9001, publicPort: 9000, hostIp: "0.0.0.0", type: "tcp" }],
     });
     expect(items[0]!.createdAt).toBe(new Date(1700000000 * 1000).toISOString());
     expect(items[1]).toMatchObject({ name: "sleepy", state: "created" });

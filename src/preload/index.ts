@@ -185,6 +185,11 @@ const api: MeridianApi = {
     setPaused: (paused: boolean) => invoke(IPC.metricsSetPaused, { paused }),
     signalProcess: (serverId: string, pid: number, signal: ProcessSignal) =>
       invoke(IPC.metricsSignalProcess, { serverId, pid, signal }),
+    searchProcesses: (serverId: string, query: string, limit?: number) =>
+      invoke(
+        IPC.metricsSearchProcesses,
+        limit === undefined ? { serverId, query } : { serverId, query, limit },
+      ),
   },
   alerts: {
     listRules: () => invoke(IPC.alertsListRules, undefined),

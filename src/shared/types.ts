@@ -788,6 +788,8 @@ export interface QuickKey {
 export interface DockerPort {
   privatePort: number;
   publicPort?: number;
+  /** Bind address on the host (`0.0.0.0`, `127.0.0.1`, `::`, …) when known. */
+  hostIp?: string;
   type: "tcp" | "udp";
 }
 
@@ -836,6 +838,9 @@ export interface DockerSystemInfo {
   networks: number;
   diskUsed: number;
   diskTotal: number;
+  /** False when the runtime reports no disk total (diskTotal then mirrors
+   *  diskUsed for compatibility). */
+  diskTotalKnown?: boolean;
 }
 
 export interface ComposeProject {
@@ -899,6 +904,9 @@ export interface TemplateDeployResult {
   serverId: string;
   ok: boolean;
   containerId?: string;
+  /** Name the deployed container was given (or its generated name read
+   *  back from the runtime). */
+  containerName?: string;
   error?: { code: string; message: string };
 }
 

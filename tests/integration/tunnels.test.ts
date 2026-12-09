@@ -526,16 +526,14 @@ describe("tunnel service against local sshd", () => {
         (await echoRoundTrip(port, Buffer.from("before-stop"))).toString("utf8"),
       ).toBe("before-stop");
 
-      const pool = (
-        connectionManager as unknown as { pool: Map<string, { refs: number }> }
-      ).pool;
-      const refsWhileRunning = pool.get(serverId)?.refs ?? -1;
+      // T9b: refs are summed across the per-server pool (was: single entry).
+      const refsWhileRunning = connectionManager.refCount(serverId);
       expect(refsWhileRunning).toBeGreaterThanOrEqual(1);
 
       const stopped = await tunnels.stop(t.id);
       expect(stopped.runtime.state).toBe("stopped");
       expect(await connectFails(port)).toBe(true);
-      expect(pool.get(serverId)?.refs ?? 0).toBe(refsWhileRunning - 1);
+      expect(connectionManager.refCount(serverId)).toBe(refsWhileRunning - 1);
       await tunnels.remove(t.id);
     },
     TIMEOUT,

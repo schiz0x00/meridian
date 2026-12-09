@@ -880,7 +880,10 @@ export class ContainerService {
       volumes: df.volumes ?? 0,
       networks,
       diskUsed: df.diskUsed,
+      // The runtime reports no disk total; keep mirroring for
+      // compatibility but say so explicitly.
       diskTotal: df.diskUsed,
+      diskTotalKnown: false,
     };
   }
 
@@ -1150,7 +1153,16 @@ export class ContainerService {
         const serverId = serverIds[index]!;
         try {
           const { containerId } = await this.run(serverId, spec);
-          results[index] = { serverId, ok: true, containerId };
+          let deployedName = containerName;
+          if (deployedName === undefined) {
+            deployedName = await this.readContainerName(serverId, containerId);
+          }
+          results[index] = {
+            serverId,
+            ok: true,
+            containerId,
+            ...(deployedName !== undefined ? { containerName: deployedName } : {}),
+          };
         } catch (error) {
           const normalized = toMeridianError(error);
           results[index] = {
@@ -1165,6 +1177,28 @@ export class ContainerService {
       Array.from({ length: Math.min(concurrency, serverIds.length) }, () => worker()),
     );
     return results;
+  }
+
+  /** Best-effort read-back of a container's name via inspect (the name
+   *  Docker/Podman generated when the run spec gave none). */
+  private async readContainerName(
+    serverId: string,
+    containerId: string,
+  ): Promise<string | undefined> {
+    try {
+      const raw = await this.inspect(serverId, containerId);
+      const parsed: unknown = JSON.parse(raw);
+      const first = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (typeof first !== "object" || first === null || Array.isArray(first)) {
+        return undefined;
+      }
+      const nameValue = (first as Record<string, unknown>).Name;
+      if (typeof nameValue !== "string" || nameValue.length === 0) return undefined;
+      const stripped = nameValue.startsWith("/") ? nameValue.slice(1) : nameValue;
+      return validateContainerIdOrName(stripped, "Container name");
+    } catch {
+      return undefined;
+    }
   }
 
   /* ---------------------------------------------------------------------- */

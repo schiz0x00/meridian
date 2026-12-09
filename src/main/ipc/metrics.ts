@@ -3,6 +3,7 @@ import { IPC } from "../../shared/ipc";
 import {
   metricsHistorySchema,
   metricsRefreshSchema,
+  metricsSearchProcessesSchema,
   metricsSetPausedSchema,
   signalProcessSchema,
 } from "../../shared/schemas";
@@ -45,6 +46,13 @@ export function registerMetricsIpc(ctx: IpcContext, metrics: MetricsService): vo
     IPC.metricsSignalProcess,
     signalProcessSchema,
     ({ serverId, pid, signal }) => metrics.signalProcess(serverId, pid, signal),
+    { logger },
+  );
+
+  registerHandler(
+    IPC.metricsSearchProcesses,
+    metricsSearchProcessesSchema,
+    ({ serverId, query, limit }) => metrics.searchProcesses(serverId, query, limit),
     { logger },
   );
 }

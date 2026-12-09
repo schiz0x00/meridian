@@ -496,9 +496,11 @@ describe("transport edge cases", () => {
       draft.knownHosts = acceptHostKey(draft, probe.hostKey!, false);
     });
 
-    const conn = await connectionManager.acquire(server.id);
+    const lease = await connectionManager.acquire(server.id);
+    const conn = lease.connection;
     try {
       const sftp = await conn.openSftp();
+      lease.markChannelOpen();
       const entries = await new Promise<unknown>((resolve, reject) =>
         sftp.readdir("/", (err, list) => (err ? reject(err) : resolve(list))),
       );
@@ -506,6 +508,7 @@ describe("transport edge cases", () => {
       sftp.end();
 
       const stream = await conn.openShell({ cols: 80, rows: 24 });
+      lease.markChannelOpen();
       const got = new Promise<string>((resolve) => {
         let buf = "";
         stream.on("data", (d: Buffer) => {
@@ -527,7 +530,7 @@ describe("transport edge cases", () => {
       // (settled was set before rejectOnce, making it a no-op).
       await expect(conn.forwardOut(SSHD_HOST, 1)).rejects.toBeInstanceOf(MeridianError);
     } finally {
-      connectionManager.release(server.id);
+      lease.release();
     }
   }, 30_000);
 

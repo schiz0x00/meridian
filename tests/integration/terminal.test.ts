@@ -250,8 +250,8 @@ async function setupServer(
   );
   // Learn + trust the host key via one deliberately-failing acquire.
   try {
-    await h.connectionManager.acquire(server.id);
-    h.connectionManager.release(server.id);
+    const lease = await h.connectionManager.acquire(server.id);
+    lease.release();
   } catch (error) {
     const hostKey = hostKeyFromError(error);
     if (errorCode(error) !== "HOST_KEY_UNKNOWN" || !hostKey) throw error;
@@ -263,9 +263,9 @@ async function setupServer(
 }
 
 function pooledRefCount(cm: ConnectionManager, serverId: string): number {
-  const pool = (cm as unknown as { pool: Map<string, { refs: number } | undefined> })
-    .pool;
-  return pool.get(serverId)?.refs ?? 0;
+  // T9b: the pool is now per-server lists of connections; refCount() sums
+  // references across the pool (the previous helper read a single entry).
+  return cm.refCount(serverId);
 }
 
 async function openOk(

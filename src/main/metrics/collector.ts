@@ -67,3 +67,16 @@ export const COLLECTOR_COMMAND = quoteForShC(buildScript(true));
 
 /** Steady-state command: single `/proc/stat` read, no sleep. */
 export const STEADY_STATE_COLLECTOR_COMMAND = quoteForShC(buildScript(false));
+
+/**
+ * On-demand process search (T9b): one fixed `ps` listing of ALL processes
+ * with the same columns as the collector (but no `--sort`/`head` cap).
+ * The search query is never placed in this command; filtering happens
+ * locally in the main process.
+ */
+export const PROCESS_SEARCH_COMMAND = quoteForShC(
+  [
+    "export LC_ALL=C",
+    "ps -eo pid,ppid,user,pcpu,pmem,rss,stat,etime,nlwp,comm,args 2>/dev/null | cut -c1-600 || true",
+  ].join("\n"),
+);

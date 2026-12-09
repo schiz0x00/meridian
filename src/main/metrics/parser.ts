@@ -624,7 +624,11 @@ function parseEtimeToSeconds(etime: string): number {
 
 const MAX_COMMAND_CHARS = 400;
 
-function parseProcesses(lines: string[], capturedAt: number): ProcessInfo[] {
+function parseProcesses(
+  lines: string[],
+  capturedAt: number,
+  maxProcesses = 200,
+): ProcessInfo[] {
   const processes: ProcessInfo[] = [];
   // Current collector emits an NLWP column between etime and comm; older
   // output may not. Detect from the header so both layouts parse.
@@ -660,9 +664,50 @@ function parseProcesses(lines: string[], capturedAt: number): ProcessInfo[] {
           : 0,
       startedAt: new Date(Math.max(0, startedMs)).toISOString(),
     });
-    if (processes.length >= 200) break;
+    if (processes.length >= maxProcesses) break;
   }
   return processes;
+}
+
+/**
+ * Parse a full `ps -eo …` listing (same columns as the collector's
+ * processes section) into processes, without the collector's top-200 cap.
+ * Used by on-demand process search.
+ */
+export function parsePsOutput(text: string, capturedAt?: number): ProcessInfo[] {
+  const at =
+    capturedAt !== undefined && Number.isFinite(capturedAt) ? capturedAt : Date.now();
+  const source = typeof text === "string" ? text : "";
+  return parseProcesses(source.split(/\r?\n/), at, Number.POSITIVE_INFINITY);
+}
+
+/**
+ * Filter a full process list locally by a user query, sorted by CPU
+ * descending then PID ascending and capped at `limit`. A numeric query
+ * matches the PID exactly or as a substring of the command; otherwise the
+ * match is a case-insensitive substring over user and command (name +
+ * arguments, as carried in `command`).
+ */
+export function filterProcesses(
+  processes: ProcessInfo[],
+  query: string,
+  limit = 200,
+): ProcessInfo[] {
+  const q = query.trim();
+  if (q.length === 0) return [];
+  const cap = Math.max(1, Math.min(500, Math.floor(limit) || 200));
+  const numeric = /^\d+$/.test(q);
+  const lower = q.toLowerCase();
+  const matched = processes.filter((p) => {
+    if (numeric) {
+      return p.pid === Number(q) || p.command.includes(q);
+    }
+    return (
+      p.user.toLowerCase().includes(lower) || p.command.toLowerCase().includes(lower)
+    );
+  });
+  matched.sort((a, b) => b.cpuPercent - a.cpuPercent || a.pid - b.pid);
+  return matched.slice(0, cap);
 }
 
 /* -------------------------------------------------------------------------- */

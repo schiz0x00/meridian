@@ -61,6 +61,28 @@ export function validateContainerIdOrName(
   return value;
 }
 
+/** One lowercase repository path component: alphanumerics joined by single
+ *  `.`/`_`/`__` separators or runs of `-` (so `..`, leading/trailing
+ *  separators and uppercase are all rejected). */
+const IMAGE_COMPONENT_RE = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
+const IMAGE_TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const IMAGE_DIGEST_RE = /^[A-Za-z][A-Za-z0-9]*:[A-Fa-f0-9]{32,}$/;
+const HOST_LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+
+function isValidRegistryHost(host: string): boolean {
+  if (host.length === 0 || host.length > 253) return false;
+  if (host.startsWith(".") || host.endsWith(".") || host.includes("..")) return false;
+  return host.split(".").every((label) => HOST_LABEL_RE.test(label));
+}
+
+/**
+ * Grammar for a Docker/OCI image reference:
+ *   `[registry[:port]/]repository[/component…][:tag][@algo:hexdigest]`
+ * A `:` followed by digits and then `/` is a registry port; the tag is
+ * only the `:` after the last `/` segment. The registry is present only
+ * when the first segment contains `.` or `:` or is exactly `localhost`.
+ * Repository components are lowercase (uppercase is invalid there).
+ */
 export function validateImageReference(
   value: string,
   label = "Image reference",
@@ -77,36 +99,90 @@ export function validateImageReference(
   }
   if (
     value.includes("//") ||
+    value.startsWith("/") ||
     value.endsWith("/") ||
     value.endsWith(":") ||
     value.endsWith("@")
   ) {
     throw validation(`${label} '${value}' is malformed`);
   }
-  // Digest portion (`@<algo>:<hex>`) when present; validated, then stripped
-  // only for the tag/port checks below (the original reference is returned).
   const original = value;
-  const at = value.indexOf("@");
+  // Digest (`@<algo>:<hex>`) when present: exactly one `@`, validated, then
+  // stripped for the name/tag checks (the original reference is returned).
+  let rest = value;
+  const at = rest.indexOf("@");
   if (at !== -1) {
-    const digest = value.slice(at + 1);
-    if (!/^[A-Za-z][A-Za-z0-9]*:[A-Fa-f0-9]{32,}$/.test(digest)) {
+    if (rest.indexOf("@", at + 1) !== -1) {
       throw validation(`${label} '${value}' has an invalid digest`);
     }
-    value = value.slice(0, at);
+    const digest = rest.slice(at + 1);
+    if (!IMAGE_DIGEST_RE.test(digest)) {
+      throw validation(`${label} '${value}' has an invalid digest`);
+    }
+    rest = rest.slice(0, at);
+    if (rest.length === 0) {
+      throw validation(`${label} '${value}' is malformed`);
+    }
   }
-  // Registry port / tag: a ':' after the last '/' introduces the tag and
-  // must be a well-formed tag; a ':' before it is a registry port.
-  const lastSlash = value.lastIndexOf("/");
-  const lastColon = value.lastIndexOf(":");
+  // Tag: only a ':' in the last path segment introduces one, and there may
+  // be at most one ':' in that segment.
+  const lastSlash = rest.lastIndexOf("/");
+  const lastColon = rest.lastIndexOf(":");
+  let namePart = rest;
   if (lastColon > lastSlash) {
-    const tag = value.slice(lastColon + 1);
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(tag)) {
+    const tag = rest.slice(lastColon + 1);
+    if (!IMAGE_TAG_RE.test(tag)) {
       throw validation(`${label} '${value}' has an invalid tag`);
     }
-  } else if (lastColon !== -1) {
-    const port = value.slice(lastColon + 1);
-    if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
-      throw validation(`${label} '${value}' has an invalid registry port`);
+    namePart = rest.slice(0, lastColon);
+    if (namePart.length === 0 || namePart.endsWith("/")) {
+      throw validation(`${label} '${value}' is malformed`);
+    }
+  }
+  const segments = namePart.split("/");
+  if (segments.some((segment) => segment.length === 0)) {
+    throw validation(`${label} '${value}' is malformed`);
+  }
+  // Registry (first segment) when it looks like a host: contains '.' or
+  // ':' or is exactly 'localhost'. A ':' there must be a numeric port
+  // followed by '/' (which is exactly this segment position).
+  let pathSegments = segments;
+  if (segments.length > 1) {
+    const first = segments[0]!;
+    if (first.includes(".") || first.includes(":") || first === "localhost") {
+      const colon = first.indexOf(":");
+      let host = first;
+      if (colon !== -1) {
+        if (first.indexOf(":", colon + 1) !== -1) {
+          throw validation(`${label} '${value}' has an invalid registry port`);
+        }
+        const portText = first.slice(colon + 1);
+        host = first.slice(0, colon);
+        if (
+          !/^\d{1,5}$/.test(portText) ||
+          Number(portText) < 1 ||
+          Number(portText) > 65535
+        ) {
+          throw validation(`${label} '${value}' has an invalid registry port`);
+        }
+      }
+      if (!isValidRegistryHost(host)) {
+        throw validation(`${label} '${value}' has an invalid registry host`);
+      }
+      pathSegments = segments.slice(1);
+    }
+  }
+  if (pathSegments.length === 0) {
+    throw validation(`${label} '${value}' is malformed`);
+  }
+  for (const segment of pathSegments) {
+    if (segment.includes(":")) {
+      throw validation(`${label} '${value}' is malformed`);
+    }
+    if (!IMAGE_COMPONENT_RE.test(segment)) {
+      throw validation(
+        `${label} '${value}' has an invalid repository path (lowercase alphanumerics separated by '.', '_' or '-')`,
+      );
     }
   }
   return original;

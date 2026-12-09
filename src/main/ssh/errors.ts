@@ -25,6 +25,9 @@ interface Ssh2LikeError {
   name?: unknown;
   /** Some libraries nest the underlying error. */
   cause?: unknown;
+  details?: unknown;
+  channelOpenFailure?: unknown;
+  causeMessage?: unknown;
 }
 
 const TIMEOUT_MESSAGE_PATTERN =
@@ -142,6 +145,27 @@ export function normalizeSshError(
   }
 
   return new MeridianError("INTERNAL", sshErrorMessage("INTERNAL", context));
+}
+
+/**
+ * True when an error is an SSH channel-open failure (e.g. the server
+ * rejected a new session channel because `MaxSessions` is exhausted:
+ * ssh2 reports "Channel open failure: open failed"). The raw ssh2 error
+ * carries that message; normalized errors carry it in
+ * `details.causeMessage` (see SshConnection tagging).
+ */
+export function isChannelOpenFailure(error: unknown): boolean {
+  if (typeof error === "string") return /channel open failure|open failed/i.test(error);
+  const record = asRecord(error);
+  if (!record) return false;
+  const details = asRecord(record.details);
+  if (details && details.channelOpenFailure === true) return true;
+  return (
+    /channel open failure|open failed/i.test(messageOf(error)) ||
+    /channel open failure|open failed/i.test(
+      typeof details?.causeMessage === "string" ? details.causeMessage : "",
+    )
+  );
 }
 
 export function sshErrorMessage(code: ErrorCode, context: SshErrorContext): string {

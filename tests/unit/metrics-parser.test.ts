@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   COLLECTOR_COMMAND,
+  PROCESS_SEARCH_COMMAND,
   STEADY_STATE_COLLECTOR_COMMAND,
 } from "../../src/main/metrics/collector";
 import {
   buildSample,
+  filterProcesses,
   parseCollectorOutput,
+  parsePsOutput,
   validateCollectorOutput,
   type RawSnapshot,
 } from "../../src/main/metrics/parser";
@@ -430,5 +433,59 @@ describe("parseCollectorOutput + buildSample", () => {
     ].join("\n");
     const sample = buildSample(parseCollectorOutput(text, T0));
     expect(sample.network.defaultInterface).toBe("eth1");
+  });
+});
+
+describe("process search (T9b)", () => {
+  const psText = [
+    "    PID    PPID USER     %CPU %MEM    RSS STAT     ELAPSED NLWP COMMAND         COMMAND",
+    "   1234       1 alice     55.0  1.0  20480 S      01:23:45   17 node            /usr/bin/node server.js --port 9000",
+    "   2345       1 bob        0.0  0.1   1024 S          05:00    1 sleep           sleep 61234.98765",
+    "   3456    1234 alice      0.0  0.2   2048 S          02:00    3 python3         python3 worker.py",
+    "   4567       1 carol     55.0  0.1   1024 R          00:10    1 busy            busy-loop",
+    "",
+  ].join("\n");
+
+  it("parses a full ps listing without the top-200 cap", () => {
+    const all = parsePsOutput(psText, T0);
+    expect(all).toHaveLength(4);
+    expect(all.find((p) => p.pid === 2345)?.command).toContain("61234.98765");
+  });
+
+  it("numeric query matches PID exactly or as a command substring", () => {
+    const all = parsePsOutput(psText, T0);
+    expect(filterProcesses(all, "2345").map((p) => p.pid)).toEqual([2345]);
+    expect(filterProcesses(all, "61234").map((p) => p.pid)).toEqual([2345]);
+    expect(filterProcesses(all, "9999")).toEqual([]);
+  });
+
+  it("text query matches user and command case-insensitively, CPU desc then PID", () => {
+    const all = parsePsOutput(psText, T0);
+    expect(filterProcesses(all, "ALICE").map((p) => p.pid)).toEqual([1234, 3456]);
+    expect(filterProcesses(all, "worker").map((p) => p.pid)).toEqual([3456]);
+    const both = filterProcesses(
+      [...all, ...parsePsOutput(psText, T0)].filter(
+        (p, i, arr) =>
+          arr.findIndex((x) => x.pid === p.pid && x.command === p.command) === i,
+      ),
+      "alice",
+    );
+    expect(both.map((p) => p.pid)).toEqual([1234, 3456]);
+    // Same CPU (55.0): pid 1234 and 4567 — pid ascending breaks the tie.
+    const busy = filterProcesses(all, "o");
+    const busyPids = busy.map((p) => p.pid);
+    expect(busyPids.indexOf(1234)).toBeLessThan(busyPids.indexOf(4567));
+  });
+
+  it("respects the limit", () => {
+    const all = parsePsOutput(psText, T0);
+    expect(filterProcesses(all, "alice", 1)).toHaveLength(1);
+  });
+
+  it("search command is fixed and carries no query text", () => {
+    expect(PROCESS_SEARCH_COMMAND).toContain(
+      "ps -eo pid,ppid,user,pcpu,pmem,rss,stat,etime,nlwp,comm,args",
+    );
+    expect(PROCESS_SEARCH_COMMAND).not.toContain("head");
   });
 });

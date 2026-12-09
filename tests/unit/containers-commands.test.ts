@@ -28,6 +28,7 @@ import {
 } from "../../src/main/containers/commands";
 import { shellQuote } from "../../src/main/services/keys";
 import type { ContainerRunSpec } from "../../src/shared/types";
+import { imageReferenceSchema } from "../../src/shared/schemas";
 
 function validSpec(overrides: Partial<ContainerRunSpec> = {}): ContainerRunSpec {
   return {
@@ -89,6 +90,91 @@ describe("validators", () => {
       expect(() => validateImageReference(bad)).toThrowError(
         expect.objectContaining({ code: "VALIDATION" }),
       );
+    }
+  });
+
+  it("image reference grammar: table-driven valid and invalid references (T9b)", () => {
+    const hex64 = "a".repeat(64);
+    const valid = [
+      "busybox",
+      "busybox:1.36",
+      "busybox:latest",
+      "docker.io/library/nginx:1.25",
+      "localhost:5000/myimg",
+      "registry.example.com:5000/team/app",
+      "host:5000/img:tag",
+      `host:5000/img@sha256:${hex64}`,
+      `host:5000/img:v1@sha256:${hex64}`,
+      `img@sha256:${hex64}`,
+      `img:v1@sha256:${hex64}`,
+      "myregistry/myimage",
+      "myregistry:443/myimage:2.0",
+      "a/b/c/d/e",
+      "registry-1.example.com:8443/a/b:c-d_e.f",
+      "localhost/myimg",
+      "localhost:5000/myimg:v2",
+      "127.0.0.1:5000/img",
+      "my-img_1/my.img:v1.2.3-beta.1",
+      "img:_private",
+      "img:UPPER_Tag-1.2",
+      "a1/b2",
+      "x",
+      `docker.io/library/busybox@sha256:${hex64}`,
+      "example.com:1/img",
+      "host-name.example.com/img",
+      "img:5000",
+      "my__img/img2",
+      "a.b/c",
+    ];
+    expect(valid.length).toBeGreaterThanOrEqual(25);
+    for (const ref of valid) {
+      expect(validateImageReference(ref), ref).toBe(ref);
+      expect(imageReferenceSchema.safeParse(ref).success, `zod: ${ref}`).toBe(true);
+    }
+    const invalid = [
+      "",
+      "-img",
+      "img name",
+      "img;rm",
+      "IMG",
+      "BusyBox",
+      "library/NGINX",
+      "img..",
+      "a..b/img",
+      "a//b",
+      "/img",
+      "img/",
+      "img:",
+      "img:<tag>",
+      `img:${"a".repeat(129)}`,
+      "img@sha256:xyz",
+      "img@sha256:",
+      "img@",
+      `img@@sha256:${hex64}`,
+      "host:abc/img",
+      "host:0/img",
+      "host:65536/img",
+      "host:999999/img",
+      "host:/img",
+      "-host:5000/img",
+      "img/-bad",
+      "img/bad-",
+      "img/.hidden",
+      "img:tag:extra",
+      "img\npayload",
+      "a".repeat(256),
+      "ho_st:5000/img",
+      `img@sha256:${"g".repeat(64)}`,
+      "a/b@c",
+      "img:$tag",
+      "example.com/UPPER/img",
+    ];
+    expect(invalid.length).toBeGreaterThanOrEqual(25);
+    for (const ref of invalid) {
+      expect(() => validateImageReference(ref), ref).toThrowError(
+        expect.objectContaining({ code: "VALIDATION" }),
+      );
+      expect(imageReferenceSchema.safeParse(ref).success, `zod: ${ref}`).toBe(false);
     }
   });
 

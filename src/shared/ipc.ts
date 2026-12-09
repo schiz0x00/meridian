@@ -49,6 +49,7 @@ import type {
   LogEntry,
   MetricHistoryPoint,
   MonitoringState,
+  ProcessInfo,
   ProcessSignal,
   ServerRuntimeSnapshot,
   ServerSnapshot,
@@ -111,6 +112,7 @@ export const IPC = {
   metricsHistory: "metrics:history",
   metricsRefresh: "metrics:refresh",
   metricsSetPaused: "metrics:setPaused",
+  metricsSearchProcesses: "metrics:searchProcesses",
   /* Terminal (T4a) */
   terminalOpen: "terminal:open",
   terminalWrite: "terminal:write",
@@ -543,6 +545,12 @@ export interface MeridianApi {
       pid: number,
       signal: ProcessSignal,
     ): Promise<{ delivered: true }>;
+    /** On-demand search over all processes (not just the top-200 sample). */
+    searchProcesses(
+      serverId: string,
+      query: string,
+      limit?: number,
+    ): Promise<ProcessInfo[]>;
   };
   /* Alerts */
   readonly alerts: {

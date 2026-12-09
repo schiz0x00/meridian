@@ -544,6 +544,79 @@ describe("ContainerService with a stub connection manager", () => {
     });
   });
 
+  it("system reports diskTotalKnown=false when the runtime gives no total", async () => {
+    const { service } = makeService((command) => {
+      if (command.includes("version")) {
+        return { stdout: JSON.stringify({ Version: "24.0.7" }), stderr: "", code: 0 };
+      }
+      if (command.includes("info")) {
+        return {
+          stdout: JSON.stringify({ Containers: 3, ContainersRunning: 1, Images: 4 }),
+          stderr: "",
+          code: 0,
+        };
+      }
+      if (command.includes("system df")) {
+        return {
+          stdout: [
+            JSON.stringify({ Type: "Images", Total: 4, Size: "100MB" }),
+            JSON.stringify({ Type: "Containers", Total: 3, Size: "2MB" }),
+          ].join("\n"),
+          stderr: "",
+          code: 0,
+        };
+      }
+      if (command.includes("network")) {
+        return {
+          stdout: JSON.stringify({ ID: "n1", Name: "bridge" }),
+          stderr: "",
+          code: 0,
+        };
+      }
+      return { stdout: "", stderr: "", code: 0 };
+    });
+    const info = await service.system("server-1");
+    expect(info.diskUsed).toBe(102_000_000);
+    expect(info.diskTotal).toBe(102_000_000);
+    expect(info.diskTotalKnown).toBe(false);
+  });
+
+  it("deployTemplate reads back the generated container name when none was given", async () => {
+    const { service } = makeService((command) => {
+      if (command.startsWith("docker run")) {
+        return { stdout: "generatedid42\n", stderr: "", code: 0 };
+      }
+      if (command.startsWith("docker inspect")) {
+        return {
+          stdout: JSON.stringify([{ Id: "generatedid42", Name: "/generated42" }]),
+          stderr: "",
+          code: 0,
+        };
+      }
+      return { stdout: "", stderr: "", code: 0 };
+    });
+    // A template name that is not a valid container name → no --name given.
+    const template = await service.saveTemplate({
+      name: "Deploy Me!",
+      image: "busybox:1.36",
+      command: "sleep 60",
+      ports: [],
+      env: [],
+      mounts: [],
+      labels: [],
+      serverIds: ["server-1"],
+    });
+    const results = await service.deployTemplate(template.id, ["server-1"]);
+    expect(results).toEqual([
+      {
+        serverId: "server-1",
+        ok: true,
+        containerId: "generatedid42",
+        containerName: "generated42",
+      },
+    ]);
+  });
+
   it("deployTemplate returns one result per server and never rejects wholesale", async () => {
     const { service } = makeService((command) => {
       if (command.startsWith("docker run")) {
@@ -566,7 +639,12 @@ describe("ContainerService with a stub connection manager", () => {
       "missing-server",
     ]);
     expect(results).toEqual([
-      { serverId: "server-1", ok: true, containerId: "newcontainerid42" },
+      {
+        serverId: "server-1",
+        ok: true,
+        containerId: "newcontainerid42",
+        containerName: "deployme",
+      },
       {
         serverId: "missing-server",
         ok: false,
