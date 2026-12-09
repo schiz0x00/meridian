@@ -51,12 +51,12 @@ test("renderer shell: titlebar, sidebar, status bar", async () => {
     // monitoring chip honest
     await expect(page.getByTestId("monitoring-chip")).toContainText("Monitoring off");
 
-    // window dots
-    await expect(page.getByRole("button", { name: "Close window" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Minimize window" })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: /Maximize window|Restore window/ }),
-    ).toBeVisible();
+    // Window buttons are the platform's own; the app draws none.
+    await expect(page.getByRole("button", { name: "Close window" })).toHaveCount(0);
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-chrome",
+      /^(mac|windows|system)$/,
+    );
   } finally {
     await app.close().catch(() => undefined);
     rmSync(userData, { recursive: true, force: true });

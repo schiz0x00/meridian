@@ -398,6 +398,8 @@ export type MeridianEvent =
   | { type: "assistant:skills"; skills: AssistantSkill[] }
   /* Security backend (T8c) */
   | { type: "lock:state"; status: LockStatus }
+  /* Native window state the title bar lays itself out around. */
+  | { type: "window:state"; fullscreen: boolean }
   | { type: "audit:appended"; entry: AuditEntry }
   /* Proxy profiles (T10e) */
   | { type: "proxies:changed"; proxies: ProxySnapshot[] }

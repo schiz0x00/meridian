@@ -1,18 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { relativeTime } from "@shared/format";
-import {
-  Bell,
-  Command,
-  Maximize2,
-  Minus,
-  Monitor,
-  Moon,
-  PanelLeft,
-  Square,
-  Sun,
-  X,
-} from "lucide-react";
-import { api } from "../../api/client";
+import { Bell, Command, Monitor, Moon, PanelLeft, Sun } from "lucide-react";
 import {
   isActiveAlert,
   severityLabel,
@@ -31,76 +19,6 @@ import { Kbd } from "../ui/Kbd";
 import { Tooltip } from "../ui/Tooltip";
 import { OrbitalMark } from "../ui/OrbitalMark";
 import type { ThemeMode } from "@shared/types";
-
-export function WindowDots() {
-  const [maximized, setMaximized] = useState(false);
-
-  const refreshMax = (): void => {
-    void api
-      .window("isMaximized")
-      .then((r) => setMaximized(r.maximized))
-      .catch(() => undefined);
-  };
-
-  useEffect(() => {
-    refreshMax();
-  }, []);
-
-  const minimize = (): void => {
-    void api.window("minimize").catch(() => undefined);
-  };
-  const toggleMaximize = (): void => {
-    void api
-      .window("maximize")
-      .then((r) => setMaximized(r.maximized))
-      .catch(() => undefined);
-  };
-  const close = (): void => {
-    void api.window("close").catch(() => undefined);
-  };
-
-  return (
-    <div className="window-dots" aria-label="Window controls">
-      <button
-        type="button"
-        className="window-dot window-dot--close"
-        aria-label="Close window"
-        title="Close window"
-        onClick={close}
-      >
-        <span className="window-dot__glyph" aria-hidden="true">
-          <X size={8} strokeWidth={3} />
-        </span>
-      </button>
-      <button
-        type="button"
-        className="window-dot window-dot--minimize"
-        aria-label="Minimize window"
-        title="Minimize window"
-        onClick={minimize}
-      >
-        <span className="window-dot__glyph" aria-hidden="true">
-          <Minus size={8} strokeWidth={3} />
-        </span>
-      </button>
-      <button
-        type="button"
-        className="window-dot window-dot--maximize"
-        aria-label={maximized ? "Restore window" : "Maximize window"}
-        title={maximized ? "Restore window" : "Maximize window"}
-        onClick={toggleMaximize}
-      >
-        <span className="window-dot__glyph" aria-hidden="true">
-          {maximized ? (
-            <Square size={7} strokeWidth={3} />
-          ) : (
-            <Maximize2 size={7} strokeWidth={3} />
-          )}
-        </span>
-      </button>
-    </div>
-  );
-}
 
 const THEME_ICON: Record<ThemeMode, React.ReactNode> = {
   light: <Sun size={15} />,
@@ -198,9 +116,8 @@ export function Titlebar() {
 
   return (
     <header className="titlebar app-drag" data-testid="titlebar">
-      <div className="titlebar__left app-no-drag">
-        <WindowDots />
-      </div>
+      {/* Empty on purpose: the native window buttons sit here on macOS. */}
+      <div className="titlebar__left" aria-hidden="true" />
 
       <div className="titlebar__center app-drag">
         <span className="titlebar__brand" aria-hidden="true">

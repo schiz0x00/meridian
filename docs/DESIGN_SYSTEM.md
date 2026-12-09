@@ -100,10 +100,13 @@ Spacing scale: 4, 8, 12, 16, 20, 24, 32, 40, 56. Page gutter 28 px (desktop), 18
 
 ## 3. Shell
 
-- **Titlebar** (38 px): left = macOS-style window dots (or native controls on mac) with
-  hover glyphs; center = draggable region; right = global status chip (fleet online /
-  monitoring paused), command palette button `⌘K`, notifications bell, theme toggle.
-  `-webkit-app-region: drag`; interactive elements `no-drag`.
+- **Titlebar** (38 px): the app draws no window buttons of its own. macOS keeps its real
+  traffic lights, inset at the left (the bar reserves 80 px, released in full screen);
+  Windows shows its real caption buttons as an overlay at the right, coloured to the
+  theme; Linux keeps the desktop's own window frame above the bar, so button side, order
+  and look follow the host theme. Center = draggable region; right = global status chip
+  (fleet online / monitoring paused), command palette button `⌘K`, notifications bell,
+  theme toggle. `-webkit-app-region: drag`; interactive elements `no-drag`.
 - **Sidebar**: brand mark + wordmark; nav groups:
   - FLEET: Overview, Servers, Alerts
   - OPERATE: Terminal, Files, Containers, Processes, Scripts, Tunnels

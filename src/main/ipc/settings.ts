@@ -2,6 +2,7 @@ import { settingsPatchSchema, settingsSchema } from "../../shared/schemas";
 import { IPC } from "../../shared/ipc";
 import type { Settings } from "../../shared/types";
 import { deepMerge } from "../store/store";
+import { refreshWindowChrome } from "../window";
 import { broadcast, registerHandler, type IpcContext } from "./index";
 
 export function registerSettingsIpc(ctx: IpcContext): void {
@@ -26,6 +27,8 @@ export function registerSettingsIpc(ctx: IpcContext): void {
       ctx.lockService?.syncSettings();
 
       broadcast({ type: "settings:changed", settings: validated });
+      // The Windows caption-button overlay is coloured to match the theme.
+      refreshWindowChrome();
       // T10d: let the shell (tray) react to tray settings immediately.
       ctx.onSettingsChanged?.(validated);
       return validated;

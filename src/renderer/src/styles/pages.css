@@ -108,39 +108,27 @@
   color: var(--muted);
 }
 
-/* window dots */
-.window-dots {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  -webkit-app-region: no-drag;
-  padding-left: 4px;
+/* Native window buttons. The app draws none of its own: the title bar (and
+   the lock screen's top strip) only leaves room for the platform's.
+   - mac: traffic lights inset at the left; hidden in full screen.
+   - windows: caption-button overlay at the right; its real width comes from
+     the Window Controls Overlay variables, 138px (3 x 46) if they are absent.
+   - system (Linux and others): the desktop draws its own frame above the
+     app, so nothing is reserved. */
+[data-chrome="mac"] .titlebar,
+[data-chrome="mac"] .lock-screen__frame {
+  padding-left: 80px;
 }
-.window-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: rgb(0 0 0 / 0.55);
-  transition: filter var(--fast) var(--ease);
+[data-chrome="mac"][data-fullscreen="true"] .titlebar,
+[data-chrome="mac"][data-fullscreen="true"] .lock-screen__frame {
+  padding-left: 12px;
 }
-.window-dot--close {
-  background: #ff5f57;
-}
-.window-dot--minimize {
-  background: #febc2e;
-}
-.window-dot--maximize {
-  background: #28c840;
-}
-.window-dot__glyph {
-  opacity: 0;
-  transition: opacity var(--fast) var(--ease);
-}
-.window-dots:hover .window-dot__glyph {
-  opacity: 1;
+[data-chrome="windows"] .titlebar,
+[data-chrome="windows"] .lock-screen__frame {
+  padding-right: calc(
+    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)) +
+      6px
+  );
 }
 
 /* ------------------------------------------------------------------ */

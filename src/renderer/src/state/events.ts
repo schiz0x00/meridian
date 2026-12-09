@@ -2,6 +2,7 @@ import type { MeridianEvent, ToastPayload } from "@shared/ipc";
 import { api } from "../api/client";
 import { severityRank } from "../lib/alerts";
 import { applyDocumentSettings } from "../lib/theme";
+import { applyWindowFullscreen } from "../lib/window-chrome";
 import { useAlertsStore } from "./alerts";
 import { useAppStore } from "./app";
 import { useMetricsStore } from "./metrics";
@@ -67,6 +68,10 @@ export function subscribeEvents(): () => void {
       }
       case "lock:state": {
         useLockStore.getState().applyStatus(event.status);
+        break;
+      }
+      case "window:state": {
+        applyWindowFullscreen(event.fullscreen);
         break;
       }
       case "menu:action": {

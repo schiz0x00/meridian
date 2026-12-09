@@ -16,6 +16,9 @@ import "./styles/security.css";
 import "./styles/assistant.css";
 import "./styles/settings.css";
 import { App } from "./App";
+import { applyWindowChrome } from "./lib/window-chrome";
+
+applyWindowChrome();
 
 const container = document.getElementById("root");
 if (!container) {

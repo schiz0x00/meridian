@@ -7,7 +7,6 @@ import { useLockStore } from "../../state/lock";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { OrbitalMark } from "../ui/OrbitalMark";
-import { WindowDots } from "./Titlebar";
 
 /**
  * The lock screen (T8d). Rendered in place of the whole shell while locked:
@@ -78,10 +77,6 @@ export function LockScreen() {
   return (
     <div className="lock-screen" data-testid="lock-screen">
       <header className="lock-screen__frame app-drag">
-        {/* Window controls on the left, same side as the normal title bar. */}
-        <span className="app-no-drag">
-          <WindowDots />
-        </span>
         <span className="lock-screen__frame-brand app-no-drag">
           <OrbitalMark size={18} />
           <span>{APP_NAME}</span>

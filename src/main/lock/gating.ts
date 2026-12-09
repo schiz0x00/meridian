@@ -34,6 +34,9 @@ export const LOCK_ALLOWED_EVENT_TYPES: ReadonlySet<string> = new Set([
   // Settings-theme events: the lock screen follows the app theme. The
   // `settings:changed` payload carries no secrets or inventory.
   "settings:changed",
+  // Full-screen flag only; the lock screen's top strip lays out around the
+  // native window buttons like the title bar does.
+  "window:state",
 ]);
 
 export function shouldDeliverEventWhileLocked(event: MeridianEvent): boolean {
