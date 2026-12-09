@@ -18,7 +18,7 @@ import type {
   SecretsStatus,
 } from "../../shared/types";
 import { isTestMode } from "../paths";
-import { getMainWindow, windowActionResult } from "../window";
+import { getMainWindow, setAppQuitting, windowActionResult } from "../window";
 import { getActiveLockService, registerHandler, type IpcContext } from "./index";
 
 const voidSchema = z.void();
@@ -182,6 +182,7 @@ export function registerAppIpc(ctx: IpcContext): void {
     IPC.appQuit,
     voidSchema,
     () => {
+      setAppQuitting(true);
       app.quit();
     },
     { logger },

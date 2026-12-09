@@ -51,6 +51,33 @@ export interface NotificationSettings {
   alerts: boolean;
   scripts: boolean;
   desktop: boolean;
+  /** T10d additive: notify when an alert resolves (default off). */
+  alertResolved?: boolean;
+  /** T10d additive: notify when a script batch finishes while unfocused (default off). */
+  scriptsUnfocused?: boolean;
+}
+
+export interface TraySettings {
+  showIcon: boolean;
+  keepRunningInTray: boolean;
+}
+
+/** T10d (M7): one user-defined custom metric for a server. */
+export interface CustomMetricDefinition {
+  label: string;
+  command: string;
+  unit: string;
+  warnThreshold?: number;
+  criticalThreshold?: number;
+}
+
+/** T10d (M7): a collected custom-metric value in a sample. */
+export interface CustomMetricValue {
+  label: string;
+  unit: string;
+  value: number | null;
+  state: "ok" | "warn" | "critical" | "unknown";
+  reason?: string;
 }
 
 export interface SecuritySettings {
@@ -76,6 +103,8 @@ export interface Settings {
   security: SecuritySettings;
   network: NetworkSettings;
   assistant: AssistantSettings;
+  /** T10d additive: tray behaviour (absent in older configs = defaults off). */
+  tray?: TraySettings;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -119,6 +148,8 @@ export interface ServerProfile {
   wolBroadcast?: string;
   defaultInterface?: string;
   hiddenDisks: string[];
+  /** T10d (M7, additive): user-defined custom metrics (max 8). */
+  customMetrics?: CustomMetricDefinition[];
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
 }
@@ -151,6 +182,8 @@ export interface ServerSnapshot {
   wolBroadcast?: string;
   defaultInterface?: string;
   hiddenDisks: string[];
+  /** T10d (M7, additive). */
+  customMetrics?: CustomMetricDefinition[];
   hasPassword: boolean;
   hasKey: boolean;
   hasKeyPassphrase: boolean;
@@ -246,6 +279,8 @@ export interface AlertRule {
   severity: Severity;
   cooldownSeconds: number;
   enabled: boolean;
+  /** T10d (M6b, additive): container name for `container` metric rules. */
+  containerName?: string;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
 }
@@ -381,7 +416,10 @@ export interface ScriptBatch {
   runs: ScriptRunSummary[];
 }
 
-/** Input for `scripts.run` (validated by zod at the IPC boundary). */
+/** Input for `scripts.run` (validated by zod at the IPC boundary).
+ * T10d (M5): when `command` is given, `snippetId` may also be passed purely
+ * as the label/link for history (the snippet must exist); `command` stays
+ * the text that is executed. */
 export interface ScriptRunInput {
   command?: string;
   snippetId?: string;
@@ -707,6 +745,8 @@ export interface MetricSample {
   protocols: ProtocolCounters;
   gpus: GpuInfo[];
   processes: ProcessInfo[];
+  /** T10d (M7, additive): collected custom-metric values. */
+  custom?: CustomMetricValue[];
   timestamp: IsoTimestamp;
   source: "builtin" | "custom";
 }
@@ -743,6 +783,9 @@ export interface ServerRuntimeSnapshot {
   health: HealthAssessment;
   latencyMs: number | null;
   lastSample: MetricSample | null;
+  /** T10d (M6b, additive): latest containers overview when fetched for
+   * container alert rules; absent means "unknown" for those rules. */
+  containers?: DockerContainer[];
   lastError?: { code: string; message: string };
   updatedAt: IsoTimestamp;
 }

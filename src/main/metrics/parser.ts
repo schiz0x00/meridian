@@ -1,5 +1,7 @@
 import type {
   CpuBreakdown,
+  CustomMetricDefinition,
+  CustomMetricValue,
   DiskStats,
   GpuInfo,
   MetricSample,
@@ -7,6 +9,7 @@ import type {
   ProcessInfo,
   ProtocolCounters,
 } from "../../shared/types";
+import { CUSTOM_TIMEOUT_MARKER } from "./collector";
 
 /* -------------------------------------------------------------------------- */
 /* Raw snapshot                                                                */
@@ -1168,4 +1171,88 @@ export function buildSample(
     source: "builtin",
   };
   return sample;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Custom metrics (T10d M7)                                                    */
+/* -------------------------------------------------------------------------- */
+
+export const CUSTOM_METRIC_MAX_BYTES = 256;
+
+function capBytes(text: string, maxBytes: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  return buf.subarray(0, maxBytes).toString("utf8");
+}
+
+function customState(
+  value: number,
+  def: CustomMetricDefinition,
+): CustomMetricValue["state"] {
+  if (def.criticalThreshold !== undefined && value >= def.criticalThreshold) {
+    return "critical";
+  }
+  if (def.warnThreshold !== undefined && value >= def.warnThreshold) return "warn";
+  return "ok";
+}
+
+/**
+ * Parse one custom-metric section's text. Value extraction:
+ * - JSON object with a numeric `value` (optional `label`/`unit` overrides),
+ * - otherwise the first number in the output,
+ * - otherwise "no value" with a reason. A timeout marker always wins.
+ * Output is capped at 256 bytes before parsing (the collector caps too).
+ */
+export function parseCustomMetricOutput(
+  def: CustomMetricDefinition,
+  rawText: string,
+): CustomMetricValue {
+  const text = capBytes(rawText, CUSTOM_METRIC_MAX_BYTES);
+  const base = { label: def.label, unit: def.unit };
+  if (text.includes(CUSTOM_TIMEOUT_MARKER)) {
+    return { ...base, value: null, state: "unknown", reason: "timed out" };
+  }
+  const trimmed = text.trim();
+  if (trimmed.length === 0) {
+    return { ...base, value: null, state: "unknown", reason: "no output" };
+  }
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (typeof parsed === "object" && parsed !== null) {
+        const rec = parsed as Record<string, unknown>;
+        if (typeof rec.value === "number" && Number.isFinite(rec.value)) {
+          return {
+            label: typeof rec.label === "string" && rec.label ? rec.label : def.label,
+            unit: typeof rec.unit === "string" ? rec.unit.slice(0, 12) : def.unit,
+            value: rec.value,
+            state: customState(rec.value, def),
+          };
+        }
+      }
+    } catch {
+      // Fall through to the plain-number extraction below.
+    }
+  }
+  const match = trimmed.match(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/);
+  if (!match) {
+    return { ...base, value: null, state: "unknown", reason: "no number in output" };
+  }
+  const value = Number(match[0]);
+  if (!Number.isFinite(value)) {
+    return { ...base, value: null, state: "unknown", reason: "no number in output" };
+  }
+  return { ...base, value, state: customState(value, def) };
+}
+
+/** Parse all `custom-<i>` sections from a collector output, in definition order. */
+export function parseCustomMetrics(
+  text: string,
+  definitions: readonly CustomMetricDefinition[],
+): CustomMetricValue[] {
+  if (definitions.length === 0) return [];
+  const sections = splitSections(text);
+  return definitions.map((def, i) =>
+    parseCustomMetricOutput(def, sectionLines(sections, `custom-${i}`).join("\n")),
+  );
 }

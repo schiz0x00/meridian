@@ -26,6 +26,8 @@ export function registerSettingsIpc(ctx: IpcContext): void {
       ctx.lockService?.syncSettings();
 
       broadcast({ type: "settings:changed", settings: validated });
+      // T10d: let the shell (tray) react to tray settings immediately.
+      ctx.onSettingsChanged?.(validated);
       return validated;
     },
     { logger },

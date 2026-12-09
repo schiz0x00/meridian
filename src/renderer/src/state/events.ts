@@ -69,6 +69,41 @@ export function subscribeEvents(): () => void {
         useLockStore.getState().applyStatus(event.status);
         break;
       }
+      case "menu:action": {
+        // T10d M3/M4: native-menu actions and notification clicks reach the
+        // renderer as enumerated ids; handle them with existing navigation.
+        const ui = useUiStore.getState();
+        switch (event.action) {
+          case "new-terminal":
+            ui.navigate({ name: "terminal" });
+            break;
+          case "command-palette":
+            ui.openPalette();
+            break;
+          case "settings":
+            ui.navigate({ name: "settings" });
+            break;
+          case "lock-now":
+            void useLockStore
+              .getState()
+              .lockNow()
+              .catch(() => undefined);
+            break;
+          case "reload":
+            window.location.reload();
+            break;
+          case "devtools":
+            // Toggled natively in the main process.
+            break;
+          case "open-alert":
+            ui.navigate({ name: "alerts" });
+            break;
+          case "open-batch":
+            ui.navigate({ name: "scripts" });
+            break;
+        }
+        break;
+      }
       case "audit:appended": {
         useAuditStore.getState().prepend(event.entry);
         break;

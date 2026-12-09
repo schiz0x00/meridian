@@ -46,6 +46,9 @@ export interface LockSecuritySettings {
   lockOnMinimize: boolean;
 }
 
+/** T10d M6a: why the lock engaged (recorded as the audit detail). */
+export type LockReason = "manual" | "idle" | "minimize" | "suspend";
+
 export interface LockServiceDeps {
   /** Path of the persisted lock state file (written mode 0600). */
   filePath: string;
@@ -57,6 +60,10 @@ export interface LockServiceDeps {
   onStateChange?: (status: LockStatus) => void;
   /** Called when the lock engages (e.g. to flush held terminal data on unlock). */
   onUnlocked?: () => void;
+  /** T10d M6a: audit sink for successful unlock / lock engagement.
+   * Receives (`lock.unlock`, no detail) or (`lock.lock`, reason). The
+   * passcode is never passed here. */
+  onAudit?: (action: "lock.unlock" | "lock.lock", detail?: string) => void;
 }
 
 interface LockFileShape {
@@ -87,6 +94,7 @@ export class LockService {
   private readonly nowFn: () => number;
   private readonly onStateChange?: (status: LockStatus) => void;
   private readonly onUnlocked?: () => void;
+  private readonly onAudit?: LockServiceDeps["onAudit"];
 
   private passcodeHash: StoredPasscodeHash | null = null;
   private failures = 0;
@@ -102,6 +110,7 @@ export class LockService {
     this.nowFn = deps.now ?? Date.now;
     this.onStateChange = deps.onStateChange;
     this.onUnlocked = deps.onUnlocked;
+    this.onAudit = deps.onAudit;
     this.load();
     // With a passcode set the app starts locked.
     this.lockedState = this.passcodeHash !== null;
@@ -140,6 +149,14 @@ export class LockService {
       autoLockMinutes: settings.autoLockMinutes,
       lockOnMinimize: settings.lockOnMinimize,
     };
+  }
+
+  private audit(action: "lock.unlock" | "lock.lock", detail?: string): void {
+    try {
+      this.onAudit?.(action, detail);
+    } catch {
+      // Auditing must never break lock transitions.
+    }
   }
 
   private emit(): void {
@@ -225,6 +242,7 @@ export class LockService {
       this.lastActivityAt = this.nowFn();
       this.persist();
       this.reschedule();
+      this.audit("lock.unlock");
       this.emit();
       try {
         this.onUnlocked?.();
@@ -247,10 +265,11 @@ export class LockService {
     return result;
   }
 
-  lockNow(): LockStatus {
+  lockNow(reason: LockReason = "manual"): LockStatus {
     if (this.passcodeHash && !this.lockedState) {
       this.lockedState = true;
       this.clearTimer();
+      this.audit("lock.lock", reason);
       this.emit();
     }
     return this.status();
@@ -285,7 +304,7 @@ export class LockService {
     const minutes = this.getSecuritySettings().autoLockMinutes;
     if (minutes <= 0) return false;
     if (this.nowFn() - this.lastActivityAt >= minutes * 60_000) {
-      this.lockNow();
+      this.lockNow("idle");
       return true;
     }
     return false;
@@ -327,12 +346,12 @@ export class LockService {
 
   /** Window minimised or hidden: locks only when `lockOnMinimize` is set. */
   handleWindowHidden(): void {
-    if (this.getSecuritySettings().lockOnMinimize) this.lockNow();
+    if (this.getSecuritySettings().lockOnMinimize) this.lockNow("minimize");
   }
 
   /** OS lock-screen or suspend: always locks (when a passcode is set). */
   handleOsLockOrSuspend(): void {
-    this.lockNow();
+    this.lockNow("suspend");
   }
 
   dispose(): void {

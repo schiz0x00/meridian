@@ -16,7 +16,33 @@
  * script always exits 0 so one missing source never sinks the whole sample.
  */
 
-function buildScript(doubleStatRead: boolean): string {
+/** Marker printed inside a custom-metric section when `timeout` killed it. */
+export const CUSTOM_TIMEOUT_MARKER = "__MERIDIAN_CUSTOM_TIMEOUT__";
+
+/** Single-quote a value for safe embedding in a POSIX sh command. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * T10d M7: one delimited custom-metric section. Runs the user command in
+ * the SAME exec as the normal collection — `timeout 2 …` when available —
+ * with output capped at 256 bytes; a timeout appends the marker line so
+ * the parser can report "no value (timed out)" without affecting others.
+ */
+function customSectionLines(index: number, command: string): string[] {
+  const quoted = shellQuote(command);
+  return [
+    // The trailing printf guarantees the next @@section starts on its own
+    // line even when the command output has no trailing newline.
+    `sec custom-${index}; if command -v timeout >/dev/null 2>&1; then _co=$(timeout 2 sh -c ${quoted} 2>/dev/null); _ce=$?; printf '%s' "$_co" | head -c 256; printf '\\n'; if [ "$_ce" -eq 124 ]; then printf '${CUSTOM_TIMEOUT_MARKER}\\n'; fi; else _co=$(sh -c ${quoted} 2>/dev/null); printf '%s' "$_co" | head -c 256; printf '\\n'; fi`,
+  ];
+}
+
+function buildScript(
+  doubleStatRead: boolean,
+  customCommands: readonly string[] = [],
+): string {
   const statSection = doubleStatRead
     ? [
         "sec stat1; cat /proc/stat 2>/dev/null || true",
@@ -50,6 +76,7 @@ function buildScript(doubleStatRead: boolean): string {
     'sec thermal; for z in /sys/class/thermal/thermal_zone*; do [ -e "$z/temp" ] || continue; cat "$z/temp" 2>/dev/null || true; done 2>/dev/null || true',
     "sec nvidia; if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-gpu=index,name,utilization.gpu,memory.total,memory.used,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | sed 's/^/GPU,/' || true; nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null | sed 's/^/PROC,/' || true; fi",
     "sec processes; ps -eo pid,ppid,user,pcpu,pmem,rss,stat,etime,nlwp,comm,args --sort=-pcpu 2>/dev/null | head -n 201 | cut -c1-600 || true",
+    ...customCommands.flatMap((command, i) => customSectionLines(i, command)),
     "printf '@@end\\n'",
     "exit 0",
   ];
@@ -67,6 +94,21 @@ export const COLLECTOR_COMMAND = quoteForShC(buildScript(true));
 
 /** Steady-state command: single `/proc/stat` read, no sleep. */
 export const STEADY_STATE_COLLECTOR_COMMAND = quoteForShC(buildScript(false));
+
+/**
+ * Collector command including up to 8 user custom-metric sections
+ * (T10d M7). With no custom metrics this is exactly the steady/first
+ * command above.
+ */
+export function buildCollectorCommand(
+  doubleStatRead: boolean,
+  customCommands: readonly string[] = [],
+): string {
+  if (customCommands.length === 0) {
+    return doubleStatRead ? COLLECTOR_COMMAND : STEADY_STATE_COLLECTOR_COMMAND;
+  }
+  return quoteForShC(buildScript(doubleStatRead, customCommands.slice(0, 8)));
+}
 
 /**
  * On-demand process search (T9b): one fixed `ps` listing of ALL processes

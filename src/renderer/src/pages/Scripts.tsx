@@ -376,6 +376,11 @@ export function Scripts() {
       input.snippetId = pending.snippetId;
     } else {
       input.command = finalScript;
+      // T10d M5: a placeholder-substituted snippet run keeps its snippet
+      // label/link for history while the substituted text executes.
+      if (pending.snippetId) {
+        input.snippetId = pending.snippetId;
+      }
     }
     const batch = await useScriptsStore.getState().runScript(input);
     if (batch) {
@@ -394,8 +399,17 @@ export function Scripts() {
       placeholderRun.script,
       placeholderValues,
     );
-    // Values are used only for this run and never stored.
-    proceedToConfirm({ ...placeholderRun, useSnippetId: false }, finalScript);
+    // Values are used only for this run and never stored. Keep snippetId as
+    // the history label only when the run originated from the saved snippet
+    // (not an edited/dirty copy).
+    proceedToConfirm(
+      {
+        ...placeholderRun,
+        useSnippetId: false,
+        ...(placeholderRun.useSnippetId ? {} : { snippetId: undefined }),
+      },
+      finalScript,
+    );
   };
 
   const handleRunSnippet = (): void => {

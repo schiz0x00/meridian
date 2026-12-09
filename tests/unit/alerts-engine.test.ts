@@ -171,6 +171,8 @@ function makeEngine(
     });
     draft.settings.notifications.alerts = true;
     draft.settings.notifications.desktop = options.notifyDesktop ?? true;
+    // T10d M4: resolution notifications are opt-in via alertResolved.
+    draft.settings.notifications.alertResolved = true;
   });
   const events: MeridianEvent[] = [];
   const notifications: AlertNotification[] = [];
@@ -258,13 +260,16 @@ describe("AlertEngine", () => {
     if (lastChanged.type === "alerts:changed") expect(lastChanged.activeCount).toBe(0);
   });
 
-  it("warning resolution does not notify", () => {
-    const { engine, notifications, metrics } = makeEngine();
+  it("warning resolution does not notify when resolved notifications are off", () => {
+    const { store, engine, notifications, metrics } = makeEngine();
     engine.createRule(ruleInput({ severity: "warning" }));
     metrics.push(snapshot(95));
     expect(notifications).toHaveLength(1); // fire notifies regardless of severity
+    store.update((draft) => {
+      draft.settings.notifications.alertResolved = false;
+    });
     metrics.push(snapshot(1));
-    expect(notifications).toHaveLength(1); // resolve only for critical
+    expect(notifications).toHaveLength(1);
   });
 
   it("acknowledge then resolve still resolves normally", () => {

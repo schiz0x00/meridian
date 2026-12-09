@@ -207,6 +207,8 @@ const AUDIT_LABELS: Record<string, string> = {
   "lock.setPasscode": "Passcode set",
   "lock.removePasscode": "Passcode removed",
   "lock.unlockFailed": "Unlock failed",
+  "lock.unlock": "Unlocked",
+  "lock.lock": "Locked",
 };
 
 /** Human label for an audit action id; falls back to the raw id. */
@@ -278,6 +280,10 @@ const DETAIL_VALUE_LABELS: Record<string, string> = {
   denied: "Denied",
   merge: "Merge",
   replace: "Replace",
+  manual: "Locked by the user",
+  idle: "Locked after inactivity",
+  minimize: "Locked when the window was minimised",
+  suspend: "Locked when the computer slept or the screen locked",
 };
 
 /**

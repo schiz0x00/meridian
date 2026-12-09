@@ -36,6 +36,7 @@ import { AreaChart } from "../components/ui/AreaChart";
 import { DataTable, type Column } from "../components/ui/DataTable";
 import { Skeleton } from "../components/ui/Skeleton";
 import { HealthBadge, RuntimeErrorActions } from "../components/HealthBadge";
+import { CustomMetricTiles } from "../components/servers/CustomMetricTiles";
 import { WakeServerButton } from "../components/WakeServerButton";
 import { describeTunnel } from "../lib/networking";
 import { useTunnelsStore } from "../state/tunnels";
@@ -721,6 +722,7 @@ function OverviewTab({
           />
         )}
       </dl>
+      <CustomMetricTiles custom={sample.custom} />
       <ChartBlock
         title="CPU usage"
         testId="chart-cpu"

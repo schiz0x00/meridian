@@ -16,16 +16,13 @@ import type { JsonStore } from "../store/store";
 import type { SshLogger } from "../ssh/connection";
 import type { ConnectionManager } from "../ssh/connection-manager";
 import { isChannelOpenFailure, normalizeSshError } from "../ssh/errors";
-import {
-  COLLECTOR_COMMAND,
-  PROCESS_SEARCH_COMMAND,
-  STEADY_STATE_COLLECTOR_COMMAND,
-} from "./collector";
+import { PROCESS_SEARCH_COMMAND, buildCollectorCommand } from "./collector";
 import { MetricsHistory } from "./history";
 import {
   buildSample,
   filterProcesses,
   parseCollectorOutput,
+  parseCustomMetrics,
   parsePsOutput,
   validateCollectorOutput,
 } from "./parser";
@@ -586,8 +583,14 @@ export class MetricsService {
       if (this.shutDown) return;
       let rawText = "";
       let latencyMs = 0;
-      const command =
-        entry.previousRaw !== null ? STEADY_STATE_COLLECTOR_COMMAND : COLLECTOR_COMMAND;
+      // T10d M7: custom metrics ride along in the SAME exec (delimited
+      // sections) — no extra channel is opened for them.
+      const profile = this.store.data.servers.find((s) => s.id === serverId);
+      const customDefinitions = profile?.customMetrics ?? [];
+      const command = buildCollectorCommand(
+        entry.previousRaw === null,
+        customDefinitions.map((d) => d.command),
+      );
       // A channel-open failure means the server's session limit was hit
       // before the command started: the connection records the learned
       // limit, and the next acquire spreads onto another connection.
@@ -626,6 +629,9 @@ export class MetricsService {
       }
       if (this.shutDown) return;
       const sample: MetricSample = buildSample(raw, entry.previousRaw);
+      if (customDefinitions.length > 0) {
+        sample.custom = parseCustomMetrics(rawText, customDefinitions);
+      }
       entry.previousRaw = raw;
       entry.failures = 0;
       entry.blocked = false;

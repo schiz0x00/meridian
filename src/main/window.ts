@@ -3,8 +3,6 @@ import type { Display, Rectangle } from "electron";
 import { join } from "node:path";
 import {
   DARK_BACKGROUND,
-  DEFAULT_WINDOW_HEIGHT,
-  DEFAULT_WINDOW_WIDTH,
   LIGHT_BACKGROUND,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
@@ -14,10 +12,53 @@ import type { PersistedState, ThemeMode, WindowState } from "../shared/types";
 import type { WindowAction, WindowActionResult } from "../shared/ipc";
 import { applySecurity, hardenedWebPreferences } from "./security";
 import type { JsonStore } from "./store/store";
+import { mergeWindowState, resolveWindowBounds } from "./window-state";
 
 let mainWindow: BrowserWindow | null = null;
 let windowStore: JsonStore<PersistedState> | null = null;
 let persistTimer: NodeJS.Timeout | null = null;
+/** Set on a real quit (app menu / tray / app:quit) so hide-on-close never
+ * swallows the quit-initiated close. */
+let quitting = false;
+
+export function setAppQuitting(value: boolean): void {
+  quitting = value;
+}
+
+export function isAppQuitting(): boolean {
+  return quitting;
+}
+
+/** True only while a tray icon actually exists (the desktop may not support
+ * one, or the user may have turned it off). */
+let trayPresent = false;
+
+export function setTrayPresent(value: boolean): void {
+  trayPresent = value;
+}
+
+/**
+ * "Keep running in the tray when the window is closed". Requires a tray
+ * icon that really exists: hiding the window without one would leave the
+ * app running with no way to bring it back.
+ */
+export function shouldHideOnClose(): boolean {
+  return (
+    !quitting &&
+    trayPresent &&
+    windowStore?.data.settings.tray?.keepRunningInTray === true
+  );
+}
+
+/** Show + focus the main window (tray open, notification click, 2nd launch). */
+export function focusMainWindow(): boolean {
+  const win = getMainWindow();
+  if (!win) return false;
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+  return true;
+}
 
 const PERSIST_DEBOUNCE_MS = 250;
 
@@ -38,83 +79,19 @@ function resolveTheme(): "dark" | "light" {
   return theme === "light" ? "light" : "dark";
 }
 
-function clampNumber(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(Math.max(value, min), max);
-}
-
-function pickDisplay(x: number, y: number): Display {
-  const displays = screen.getAllDisplays();
-  const containing = displays.find((display) => {
-    const area = display.workArea;
-    return (
-      x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height
-    );
-  });
-  return containing ?? screen.getPrimaryDisplay();
-}
-
-/** Clamp persisted bounds to a visible display. */
+/** Clamp persisted bounds to a visible display (pure logic in window-state). */
 function clampBounds(state: WindowState): Rectangle {
-  const width = clampNumber(
-    state.width || DEFAULT_WINDOW_WIDTH,
-    MIN_WINDOW_WIDTH,
-    100_000,
+  const displays = screen.getAllDisplays();
+  const areas = displays.map((d: Display) => d.workArea);
+  const primaryWorkArea = screen.getPrimaryDisplay().workArea;
+  const found = areas.findIndex(
+    (a) => a.x === primaryWorkArea.x && a.y === primaryWorkArea.y,
   );
-  const height = clampNumber(
-    state.height || DEFAULT_WINDOW_HEIGHT,
-    MIN_WINDOW_HEIGHT,
-    100_000,
-  );
-
-  const hasPosition =
-    typeof state.x === "number" &&
-    typeof state.y === "number" &&
-    Number.isFinite(state.x) &&
-    Number.isFinite(state.y);
-
-  if (!hasPosition) {
-    const area = screen.getPrimaryDisplay().workArea;
-    const w = Math.min(width, area.width);
-    const h = Math.min(height, area.height);
-    return {
-      x: Math.round(area.x + (area.width - w) / 2),
-      y: Math.round(area.y + (area.height - h) / 2),
-      width: w,
-      height: h,
-    };
-  }
-
-  const display = pickDisplay(state.x as number, state.y as number);
-  const area: Rectangle = display.workArea;
-
-  // Shrink to fit the target display.
-  const finalWidth = Math.min(width, area.width);
-  const finalHeight = Math.min(height, area.height);
-
-  // Clamp origin so the window stays (mostly) on a visible display.
-  const minX = area.x;
-  const maxX = area.x + area.width - finalWidth;
-  const minY = area.y;
-  const maxY = area.y + area.height - finalHeight;
-
-  return {
-    x: Math.round(clampNumber(state.x as number, minX, Math.max(minX, maxX))),
-    y: Math.round(clampNumber(state.y as number, minY, Math.max(minY, maxY))),
-    width: finalWidth,
-    height: finalHeight,
-  };
+  return resolveWindowBounds(state, areas, found >= 0 ? found : 0);
 }
 
 function readWindowState(): WindowState {
-  const persisted = windowStore?.data.window;
-  return {
-    x: persisted?.x,
-    y: persisted?.y,
-    width: persisted?.width ?? DEFAULT_WINDOW_WIDTH,
-    height: persisted?.height ?? DEFAULT_WINDOW_HEIGHT,
-    maximized: persisted?.maximized ?? false,
-  };
+  return mergeWindowState(windowStore?.data.window);
 }
 
 function persistWindowState(): void {
@@ -157,6 +134,9 @@ export function createMainWindow(): BrowserWindow {
     title: APP_NAME,
     frame: false,
     titleBarStyle: "hidden",
+    // T10d M3: the native menu bar stays hidden (frameless window) while its
+    // accelerators keep working; shown with Alt where the platform supports it.
+    autoHideMenuBar: true,
     backgroundColor: resolveTheme() === "dark" ? DARK_BACKGROUND : LIGHT_BACKGROUND,
     show: false,
     minWidth: MIN_WINDOW_WIDTH,
@@ -184,12 +164,18 @@ export function createMainWindow(): BrowserWindow {
   win.on("unmaximize", () => {
     schedulePersist();
   });
-  win.on("close", () => {
+  win.on("close", (event) => {
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
     }
     persistWindowState();
+    // T10d M2: with "keep running in the tray" on, closing hides the window
+    // and monitoring continues; a real quit (setAppQuitting) still closes.
+    if (shouldHideOnClose()) {
+      event.preventDefault();
+      win.hide();
+    }
   });
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;

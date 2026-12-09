@@ -8,6 +8,7 @@ import {
 import { LockService } from "../lock/lock-service";
 import {
   broadcast,
+  getActiveAuditLog,
   registerHandler,
   setActiveLockService,
   type IpcContext,
@@ -21,6 +22,17 @@ export function resolveLockService(ctx: IpcContext): LockService {
     filePath: ctx.paths.lockFile,
     getSecuritySettings: () => ctx.store.data.settings.security,
     onStateChange: (status) => broadcast({ type: "lock:state", status }),
+    onAudit: (action, detail) => {
+      try {
+        getActiveAuditLog()?.append({
+          action,
+          outcome: "ok",
+          ...(detail !== undefined ? { detail } : {}),
+        });
+      } catch {
+        // Best effort.
+      }
+    },
   });
   ctx.lockService = service;
   return service;

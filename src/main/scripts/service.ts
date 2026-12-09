@@ -78,10 +78,14 @@ export interface ScriptsServiceDeps {
   connectionManager?: ConnectionManager;
   logger: SshLogger;
   emit: ScriptsEventEmitter;
+  /** T10d (M4): called once when a batch reaches a terminal state. */
+  onBatchFinished?: (batch: ScriptBatch) => void;
 }
 
 export interface ScriptRunRequest {
   command?: string;
+  /** T10d (M5): with `command`, only a history label/link (must exist);
+   * without `command`, the snippet's text is executed. */
   snippetId?: string;
   serverIds: string[];
   groupIds?: string[];
@@ -580,6 +584,7 @@ export class ScriptsService {
   readonly logger: SshLogger;
   readonly emit: ScriptsEventEmitter;
   readonly connectionManager: ConnectionManager;
+  private readonly onBatchFinished?: (batch: ScriptBatch) => void;
 
   private readonly batchesById = new Map<string, BatchEntry>();
   private readonly runsById = new Map<string, { entry: BatchEntry; run: RunEntry }>();
@@ -590,6 +595,7 @@ export class ScriptsService {
     this.store = deps.store;
     this.logger = deps.logger;
     this.emit = deps.emit;
+    this.onBatchFinished = deps.onBatchFinished;
     if (deps.connectionManager) {
       this.connectionManager = deps.connectionManager;
     } else if (deps.secrets) {
@@ -876,11 +882,8 @@ export class ScriptsService {
     }
     const hasCommand = input.command !== undefined;
     const hasSnippet = input.snippetId !== undefined;
-    if (hasCommand === hasSnippet) {
-      throw new MeridianError(
-        "VALIDATION",
-        "Exactly one of command or snippetId must be provided",
-      );
+    if (!hasCommand && !hasSnippet) {
+      throw new MeridianError("VALIDATION", "A command or snippetId must be provided");
     }
 
     let commandText: string;
@@ -901,7 +904,11 @@ export class ScriptsService {
       }
       snippetId = snippet.id;
       name = snippet.name;
-      commandText = validateScriptCommand(snippet.command);
+      // T10d M5: with an explicit command, snippetId is only the label —
+      // the substituted command text is what executes.
+      commandText = validateScriptCommand(
+        hasCommand ? (input.command as string) : snippet.command,
+      );
     } else {
       commandText = validateScriptCommand(input.command);
       name = "Ad-hoc command";
@@ -1259,6 +1266,11 @@ export class ScriptsService {
     entry.finished = true;
     entry.batch.status = entry.batchCancelRequested ? "cancelled" : "completed";
     entry.batch.finishedAt = nowIso();
+    try {
+      this.onBatchFinished?.({ ...entry.batch });
+    } catch {
+      // Notification hook must never break batch completion.
+    }
     this.emitBatch(entry);
     this.persistBatch(entry, true);
     this.pruneMemoryEntries();

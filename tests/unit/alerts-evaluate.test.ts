@@ -312,7 +312,7 @@ describe("evaluateAlertRule", () => {
     expect(res.tracking.activeAlertId).toBeNull();
   });
 
-  it("container rules are skipped without error or state change", () => {
+  it("container rules without an overview are unknown: no fire, no state change (T10d M6b)", () => {
     const r = rule({ metric: "container" as AlertMetric });
     const tracking: AlertTrackingState = {
       conditionSince: 123,
@@ -320,7 +320,7 @@ describe("evaluateAlertRule", () => {
       lastResolvedAt: 456,
     };
     const res = evalAt(r, snapshot("online", sample({ cpu: 99 })), tracking, 1000);
-    expect(res.transition).toBe("skip");
+    expect(res.transition).toBe("none");
     expect(res.value).toBeNull();
     expect(res.tracking).toEqual(tracking);
   });

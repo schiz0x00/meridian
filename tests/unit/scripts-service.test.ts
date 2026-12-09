@@ -580,7 +580,7 @@ describe("ScriptsService with a fake connection manager", () => {
     await service.shutdown();
   });
 
-  it("validates run input exactly-one-of and target existence", async () => {
+  it("validates run input (command and/or existing snippetId) and targets", async () => {
     const { manager } = fakeManager({});
     const service = new ScriptsService({
       store,
@@ -588,9 +588,10 @@ describe("ScriptsService with a fake connection manager", () => {
       emit: () => {},
       connectionManager: manager,
     });
+    // T10d M5: command + snippetId is allowed, but the label snippet must exist.
     await expect(
       service.run({ command: "echo x", snippetId: "nope", serverIds: ["s1"] }),
-    ).rejects.toMatchObject({ code: "VALIDATION" });
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(service.run({ serverIds: ["s1"] })).rejects.toMatchObject({
       code: "VALIDATION",
     });
@@ -600,6 +601,43 @@ describe("ScriptsService with a fake connection manager", () => {
     await expect(
       service.run({ command: "echo x", serverIds: ["s1"], concurrency: 99 }),
     ).rejects.toMatchObject({ code: "VALIDATION" });
+    await service.shutdown();
+  });
+
+  it("T10d M5: command + snippetId labels the batch with the snippet, executes the command", async () => {
+    const finished: ScriptBatch[] = [];
+    const { manager, opened } = fakeManager({
+      onScript: (written, handle) => {
+        expect(written).toContain("echo substituted-value");
+        handle.emitData("substituted-value\n");
+        handle.finish(0);
+      },
+    });
+    const service = new ScriptsService({
+      store,
+      logger: noopLogger,
+      emit: () => {},
+      connectionManager: manager,
+      onBatchFinished: (b) => finished.push(b),
+    });
+    const snippet = await service.saveSnippet({
+      name: "greet",
+      command: "echo {{name}}",
+      description: "",
+      tags: [],
+    });
+    const batch = await service.run({
+      command: "echo substituted-value",
+      snippetId: snippet.id,
+      serverIds: ["s1"],
+    });
+    expect(batch.name).toBe("greet");
+    expect(batch.snippetId).toBe(snippet.id);
+    expect(batch.command).toBe("echo substituted-value");
+    expect(batch.runs[0]?.snippetId).toBe(snippet.id);
+    await waitFor(() => finished.some((b) => b.id === batch.id));
+    expect(opened.length).toBeGreaterThan(0);
+    expect(finished.some((b) => b.id === batch.id)).toBe(true);
     await service.shutdown();
   });
 

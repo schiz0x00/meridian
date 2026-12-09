@@ -51,6 +51,23 @@ export interface ServerFormState {
   proxyId: string;
   defaultInterface: string;
   hiddenDisks: string[];
+  /** T10d M7: editable custom-metric rows (thresholds as text). */
+  customMetrics: CustomMetricFormRow[];
+}
+
+/** One editable custom-metric row in the server form (T10d M7). */
+export interface CustomMetricFormRow {
+  label: string;
+  command: string;
+  unit: string;
+  warnThreshold: string;
+  criticalThreshold: string;
+}
+
+export const MAX_CUSTOM_METRICS = 8;
+
+export function emptyCustomMetricRow(): CustomMetricFormRow {
+  return { label: "", command: "", unit: "", warnThreshold: "", criticalThreshold: "" };
 }
 
 export type ServerFormErrors = Partial<Record<string, string>>;
@@ -105,6 +122,7 @@ export function createDefaultServerForm(): ServerFormState {
     proxyId: "",
     defaultInterface: "",
     hiddenDisks: [],
+    customMetrics: [],
   };
 }
 
@@ -145,6 +163,14 @@ export function serverFormFromSnapshot(server: ServerSnapshot): ServerFormState 
     proxyId: server.proxyId ?? "",
     defaultInterface: server.defaultInterface ?? "",
     hiddenDisks: [...server.hiddenDisks],
+    customMetrics: (server.customMetrics ?? []).map((m) => ({
+      label: m.label,
+      command: m.command,
+      unit: m.unit,
+      warnThreshold: m.warnThreshold !== undefined ? String(m.warnThreshold) : "",
+      criticalThreshold:
+        m.criticalThreshold !== undefined ? String(m.criticalThreshold) : "",
+    })),
   };
 }
 
@@ -232,6 +258,22 @@ export function toServerInput(state: ServerFormState): ServerInput {
   if (wolBroadcast) {
     input.wolBroadcast = wolBroadcast;
   }
+  const customMetrics = state.customMetrics
+    .filter((row) => row.label.trim() || row.command.trim())
+    .map((row) => ({
+      label: row.label.trim(),
+      command: row.command.trim(),
+      unit: row.unit.trim(),
+      ...(row.warnThreshold.trim()
+        ? { warnThreshold: Number(row.warnThreshold.trim()) }
+        : {}),
+      ...(row.criticalThreshold.trim()
+        ? { criticalThreshold: Number(row.criticalThreshold.trim()) }
+        : {}),
+    }));
+  if (customMetrics.length > 0) {
+    input.customMetrics = customMetrics;
+  }
   return input;
 }
 
@@ -303,6 +345,38 @@ export function validateServerForm(
     const n = Number(keepalive);
     if (!Number.isInteger(n) || n < 0 || n > 3600) {
       errors.keepaliveSeconds = "Keepalive must be a whole number between 0 and 3600";
+    }
+  }
+
+  // T10d M7 custom metrics: blank rows are ignored; started rows must be
+  // complete (label + single-line command ≤512 chars, unit ≤12 chars).
+  const startedRows = state.customMetrics.filter(
+    (row) => row.label.trim() || row.command.trim() || row.unit.trim(),
+  );
+  if (startedRows.length > MAX_CUSTOM_METRICS) {
+    errors.customMetrics = `At most ${MAX_CUSTOM_METRICS} custom metrics are allowed`;
+  }
+  for (const [i, row] of state.customMetrics.entries()) {
+    if (!row.label.trim() && !row.command.trim() && !row.unit.trim()) continue;
+    if (!row.label.trim()) errors[`customMetrics.${i}.label`] = "Label is required";
+    if (row.label.trim().length > 64) {
+      errors[`customMetrics.${i}.label`] = "Label must be at most 64 characters";
+    }
+    if (!row.command.trim()) {
+      errors[`customMetrics.${i}.command`] = "Command is required";
+    } else if (row.command.trim().length > 512) {
+      errors[`customMetrics.${i}.command`] = "Command must be at most 512 characters";
+    } else if (/[\n\r\0]/.test(row.command)) {
+      errors[`customMetrics.${i}.command`] = "Command must be a single line";
+    }
+    if (row.unit.trim().length > 12) {
+      errors[`customMetrics.${i}.unit`] = "Unit must be at most 12 characters";
+    }
+    for (const key of ["warnThreshold", "criticalThreshold"] as const) {
+      const text = row[key].trim();
+      if (text && !Number.isFinite(Number(text))) {
+        errors[`customMetrics.${i}.${key}`] = "Threshold must be a number";
+      }
     }
   }
 

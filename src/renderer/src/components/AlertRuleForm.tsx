@@ -42,6 +42,7 @@ const FIELD_TESTID: Record<string, string> = {
   scopeId: "alert-rule-scope-target",
   severity: "alert-rule-severity",
   enabled: "alert-rule-enabled",
+  containerName: "alert-rule-container-name",
 };
 
 const SELECT_FIELDS = new Set(["metric", "operator", "scope", "scopeId", "severity"]);
@@ -141,11 +142,7 @@ export function AlertRuleForm({
     onClose();
   };
 
-  const metricOptions = METRIC_OPTIONS.filter(
-    (o) => o.value !== "container" || form.metric === "container",
-  ).map((o) =>
-    o.value === "container" ? { ...o, label: "Container (not evaluated yet)" } : o,
-  );
+  const metricOptions = METRIC_OPTIONS;
   const unit = metricUnit(form.metric);
   const isOffline = form.metric === "offline";
 
@@ -220,9 +217,16 @@ export function AlertRuleForm({
                   label="Metric"
                   hideLabel
                   value={form.metric}
-                  onChange={(v) =>
-                    update({ metric: v as AlertRuleFormState["metric"] })
-                  }
+                  onChange={(v) => {
+                    const metric = v as AlertRuleFormState["metric"];
+                    // Container value is 1 running / 0 not running: default
+                    // to "= 0" (fire when not running).
+                    update(
+                      metric === "container"
+                        ? { metric, operator: "eq", threshold: "0" }
+                        : { metric },
+                    );
+                  }}
                   options={metricOptions}
                 />
               )}
@@ -247,14 +251,23 @@ export function AlertRuleForm({
         </div>
 
         {form.metric === "container" && (
-          <p
-            className="alert-rule-note"
-            role="note"
-            data-testid="alert-rule-container-note"
+          <Field
+            label="Container name"
+            required
+            error={err("containerName")}
+            help="Fires when this container is not running on a matching server with containers enabled."
           >
-            Container rules are stored but not evaluated yet — this rule will not fire
-            until container metric support ships.
-          </p>
+            {(p) => (
+              <Input
+                {...p}
+                data-testid="alert-rule-container-name"
+                value={form.containerName}
+                onChange={(e) => update({ containerName: e.target.value })}
+                placeholder="e.g. db"
+                autoComplete="off"
+              />
+            )}
+          </Field>
         )}
 
         <div className="form-grid-2">

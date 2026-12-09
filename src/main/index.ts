@@ -5,10 +5,21 @@ import { addAllowedOrigin } from "./security";
 import { createDefaultState } from "./store/defaults";
 import { JsonStore } from "./store/store";
 import { SecretStore } from "./store/secrets";
-import { closeAllConnections, registerAllIpc } from "./ipc/index";
+import { broadcast, closeAllConnections, registerAllIpc } from "./ipc/index";
 import type { IpcContext } from "./ipc/index";
-import { bindWindowStore, createMainWindow, getMainWindow } from "./window";
+import {
+  bindWindowStore,
+  createMainWindow,
+  focusMainWindow,
+  getMainWindow,
+  setAppQuitting,
+  setTrayPresent,
+  shouldHideOnClose,
+} from "./window";
 import { attachLockElectronAdapter } from "./lock/electron-adapter";
+import { installAppMenu } from "./shell/app-menu";
+import { TrayManager } from "./shell/tray";
+import type { MenuActionId } from "../shared/ipc";
 import type { PersistedState } from "../shared/types";
 import { STORE_VERSION } from "../shared/constants";
 
@@ -16,6 +27,7 @@ let store: JsonStore<PersistedState> | null = null;
 let secrets: SecretStore | null = null;
 let logger: Logger | null = null;
 let ipcRegistered = false;
+let trayManager: TrayManager | null = null;
 
 function resolveAppOrigin(): void {
   // The app always loads its own bundle; `file://` is allowed by default.
@@ -105,6 +117,63 @@ async function bootstrap(): Promise<void> {
     mainWindow.on("show", () => metricsService.setWindowHidden(false));
     mainWindow.on("restore", () => metricsService.setWindowHidden(false));
   }
+
+  // Native shell (T10d M2/M3): application menu + tray. Both are guarded —
+  // failures here must never break startup.
+  const sendMenuAction = (action: MenuActionId): void => {
+    broadcast({ type: "menu:action", action });
+  };
+  installAppMenu({
+    sendAction: sendMenuAction,
+    toggleDevTools: () => {
+      const win = getMainWindow();
+      if (win && !win.isDestroyed()) win.webContents.toggleDevTools();
+    },
+    reload: () => {
+      const win = getMainWindow();
+      if (win && !win.isDestroyed()) win.webContents.reload();
+    },
+    showDevTools: isTestMode() || !app.isPackaged,
+  });
+
+  if (ctx) {
+    const tray = new TrayManager({
+      logger: appLogger,
+      getInput: () => ({
+        locked: ctx.lockService?.isLocked() ?? false,
+        hasPasscode: ctx.lockService?.enabled ?? false,
+        paused: ctx.metricsService?.isPaused() ?? false,
+        activeAlerts: appStore.data.alerts.filter((a) => a.state !== "resolved").length,
+        servers: appStore.data.servers.map((s) => ({ id: s.id, name: s.name })),
+        snapshots: ctx.metricsService?.getSnapshots() ?? [],
+      }),
+      onOpen: () => {
+        if (!focusMainWindow()) {
+          createMainWindow();
+        }
+      },
+      onTogglePause: () => {
+        const svc = ctx.metricsService;
+        if (svc) svc.setPaused(!svc.isPaused());
+        tray.refresh(true);
+      },
+      onLock: () => {
+        ctx.lockService?.lockNow();
+      },
+      onQuit: () => {
+        setAppQuitting(true);
+        app.quit();
+      },
+    });
+    trayManager = tray;
+    tray.setEnabled(appStore.data.settings.tray?.showIcon === true);
+    setTrayPresent(tray.isEnabled);
+    ctx.onSettingsChanged = (settings) => {
+      tray.setEnabled(settings.tray?.showIcon === true);
+      setTrayPresent(tray.isEnabled);
+      tray.refresh(true);
+    };
+  }
 }
 
 function flushAndLog(message: string, error?: unknown): void {
@@ -136,10 +205,7 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    const win = getMainWindow();
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
+    focusMainWindow();
   });
 
   void app
@@ -150,12 +216,18 @@ if (!gotSingleInstanceLock) {
     });
 
   app.on("window-all-closed", () => {
-    // Single-window app: quit when the window closes (except macOS convention
-    // is intentionally not used here to keep behavior uniform).
+    // Single-window app: quit when the window closes — unless the user
+    // enabled "keep running in the tray" (T10d M2), in which case closing
+    // only hides the window and this event does not fire.
+    if (shouldHideOnClose()) return;
     app.quit();
   });
 
   app.on("before-quit", () => {
+    setAppQuitting(true);
+    trayManager?.destroy();
+    trayManager = null;
+    setTrayPresent(false);
     void closeAllConnections();
     try {
       store?.flush();

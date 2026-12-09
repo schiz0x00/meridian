@@ -49,6 +49,28 @@ export const notificationSettingsSchema = z.object({
   alerts: z.boolean(),
   scripts: z.boolean(),
   desktop: z.boolean(),
+  /** T10d additive (default off when absent). */
+  alertResolved: z.boolean().optional(),
+  scriptsUnfocused: z.boolean().optional(),
+});
+
+export const traySettingsSchema = z.object({
+  showIcon: z.boolean(),
+  keepRunningInTray: z.boolean(),
+});
+
+export const customMetricSchema = z.object({
+  label: z.string().trim().min(1).max(64),
+  command: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((v) => !/[\n\r\0]/.test(v), {
+      message: "Custom metric command must be a single line",
+    }),
+  unit: z.string().max(12),
+  warnThreshold: z.number().finite().min(-1_000_000).max(1_000_000).optional(),
+  criticalThreshold: z.number().finite().min(-1_000_000).max(1_000_000).optional(),
 });
 
 export const securitySettingsSchema = z.object({
@@ -74,6 +96,7 @@ export const settingsSchema = z.object({
   security: securitySettingsSchema,
   network: networkSettingsSchema,
   assistant: assistantSettingsSchema,
+  tray: traySettingsSchema.optional(),
 });
 
 export const settingsPatchSchema = z.object({
@@ -86,6 +109,7 @@ export const settingsPatchSchema = z.object({
   security: securitySettingsSchema.partial().optional(),
   network: networkSettingsSchema.partial().optional(),
   assistant: assistantSettingsSchema.partial().optional(),
+  tray: traySettingsSchema.partial().optional(),
 });
 
 /* -------------------------------------------------------------------------- */
@@ -143,6 +167,8 @@ export const serverInputSchema = z.object({
     .optional(),
   defaultInterface: z.string().min(1).max(64).optional(),
   hiddenDisks: z.array(z.string().min(1).max(512)).max(200),
+  /** T10d (M7, additive): up to 8 custom metrics. */
+  customMetrics: z.array(customMetricSchema).max(8).optional(),
   /** Write-only credential input. Never persisted directly. */
   password: z.string().max(4096).optional(),
   /** Write-only key passphrase input. Never persisted directly. */
@@ -201,6 +227,8 @@ export const alertRuleSchema = z.object({
   severity: z.enum(["info", "warning", "critical"]),
   cooldownSeconds: z.number().int().min(0).max(86_400),
   enabled: z.boolean(),
+  /** T10d (M6b): container name for `container` metric rules. */
+  containerName: z.string().trim().min(1).max(128).optional(),
 });
 
 export const proxySchema = z.object({
@@ -328,6 +356,8 @@ export type BackupEnvelope = z.infer<typeof backupEnvelopeSchema>;
 export type BackupData = z.infer<typeof backupDataSchema>;
 export type BackupImportInput = z.infer<typeof backupImportSchema>;
 export type WindowAction = z.infer<typeof windowActionSchema>;
+export type CustomMetricInput = z.infer<typeof customMetricSchema>;
+export type TraySettingsInput = z.infer<typeof traySettingsSchema>;
 export type FilePurpose = z.infer<typeof filePurposeSchema>;
 export type PickFileInput = z.infer<typeof pickFileSchema>;
 export type PickSaveFileInput = z.infer<typeof pickSaveFileSchema>;
@@ -985,8 +1015,10 @@ export const scriptsRunSchema = z
     concurrency: z.number().int().min(1).max(16).optional(),
     timeoutSeconds: z.number().int().min(1).max(86_400).optional(),
   })
-  .refine((v) => (v.command === undefined) !== (v.snippetId === undefined), {
-    message: "Exactly one of command or snippetId must be provided",
+  // T10d (M5): `command` + `snippetId` together is allowed — snippetId is
+  // then only the history label; the command text is what executes.
+  .refine((v) => v.command !== undefined || v.snippetId !== undefined, {
+    message: "A command or snippetId must be provided",
   });
 
 export const scriptsCancelSchema = z.object({

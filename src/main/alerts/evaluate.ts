@@ -17,7 +17,12 @@ import type {
  *   rule was disabled / fell out of scope).
  * - `none`: nothing changes (still pending the duration/cooldown, or still
  *   active, or condition does not hold and nothing is active).
- * - `skip`: container rules are not evaluated yet.
+ * - `skip`: reserved (unused by current metrics).
+ *
+ * Container rules (T10d M6b): value is 1 when the named container is
+ * running, else 0, read from `snapshot.containers`. When that overview is
+ * absent (fetch failed / not fetched) the value is "unknown": the rule
+ * neither fires nor resolves and tracking is left untouched.
  */
 
 export interface AlertTrackingState {
@@ -93,14 +98,41 @@ export function compareMetricValue(
  * - disk: highest disk usage %
  * - load: 1-minute load / core count
  * - offline: 1 when status is offline/error, else 0
- * - container: null (not evaluated yet)
+ * - container: 1 when the named container is running, 0 when it exists in
+ *   the overview but is not running (or is absent), null when no overview
+ *   is present (unknown). The container name comes from the caller via
+ *   {@link getContainerMetricValue}; snapshot-only callers get null here.
  * Non-offline metrics are null when there is no sample yet.
  */
+/** Normalise a container name for comparison (Docker prefixes a leading `/`). */
+export function normaliseContainerName(name: string): string {
+  return name.startsWith("/") ? name.slice(1) : name;
+}
+
+/**
+ * Container metric value: 1 running, 0 not running/absent, null unknown
+ * (no overview on the snapshot, or no container name on the rule).
+ */
+export function getContainerMetricValue(
+  snapshot: ServerRuntimeSnapshot,
+  containerName: string | undefined,
+): number | null {
+  if (!containerName || !snapshot.containers) return null;
+  const wanted = normaliseContainerName(containerName);
+  const found = snapshot.containers.find(
+    (c) => normaliseContainerName(c.name) === wanted || c.id === wanted,
+  );
+  return found && found.state === "running" ? 1 : 0;
+}
+
 export function getMetricValue(
   metric: AlertMetric,
   snapshot: ServerRuntimeSnapshot,
+  containerName?: string,
 ): number | null {
-  if (metric === "container") return null;
+  if (metric === "container") {
+    return getContainerMetricValue(snapshot, containerName);
+  }
   if (metric === "offline") {
     return snapshot.status === "offline" || snapshot.status === "error" ? 1 : 0;
   }
@@ -188,7 +220,9 @@ export function formatAlertMessage(
   const subject =
     rule.metric === "offline"
       ? "Server offline"
-      : `${metricLabel(rule.metric)} ${formatNumber(value, rule.metric)}${unit} ${op} ${formatNumber(rule.threshold, rule.metric)}${unit}`;
+      : rule.metric === "container"
+        ? `Container '${rule.containerName ?? "unknown"}' ${value === 1 ? "running" : "not running"}`
+        : `${metricLabel(rule.metric)} ${formatNumber(value, rule.metric)}${unit} ${op} ${formatNumber(rule.threshold, rule.metric)}${unit}`;
   const duration = rule.durationSeconds > 0 ? ` for ${rule.durationSeconds}s` : "";
   return `${subject}${duration} on ${serverName}`;
 }
@@ -204,10 +238,21 @@ export function evaluateAlertRule(
   const serverGroupIds = options.serverGroupIds ?? [];
   const createId = options.createId ?? randomUUID;
 
-  // Container rules are not evaluated yet: skip without error and without
-  // disturbing any tracking state.
-  if (rule.metric === "container") {
-    return { transition: "skip", value: null, holds: false, tracking: { ...tracking } };
+  // Container rules with no overview are "unknown": never fire, never
+  // resolve an active alert, and leave tracking untouched (a failed fetch
+  // must not flap alerts). Disabled/out-of-scope container rules still
+  // resolve below via the generic value path.
+  if (rule.metric === "container" && rule.enabled) {
+    const containerValue = getContainerMetricValue(snapshot, rule.containerName);
+    const inScope = ruleMatchesServer(rule, snapshot.serverId, serverGroupIds);
+    if (containerValue === null && inScope) {
+      return {
+        transition: "none",
+        value: null,
+        holds: false,
+        tracking: { ...tracking },
+      };
+    }
   }
 
   const resolvingTracking: AlertTrackingState = {
@@ -221,14 +266,14 @@ export function evaluateAlertRule(
     if (tracking.activeAlertId !== null) {
       return {
         transition: "resolve",
-        value: getMetricValue(rule.metric, snapshot),
+        value: getMetricValue(rule.metric, snapshot, rule.containerName),
         holds: false,
         tracking: resolvingTracking,
       };
     }
     return {
       transition: "none",
-      value: getMetricValue(rule.metric, snapshot),
+      value: getMetricValue(rule.metric, snapshot, rule.containerName),
       holds: false,
       tracking: { ...tracking, conditionSince: null },
     };
@@ -239,20 +284,20 @@ export function evaluateAlertRule(
     if (tracking.activeAlertId !== null) {
       return {
         transition: "resolve",
-        value: getMetricValue(rule.metric, snapshot),
+        value: getMetricValue(rule.metric, snapshot, rule.containerName),
         holds: false,
         tracking: resolvingTracking,
       };
     }
     return {
       transition: "none",
-      value: getMetricValue(rule.metric, snapshot),
+      value: getMetricValue(rule.metric, snapshot, rule.containerName),
       holds: false,
       tracking: { ...tracking, conditionSince: null },
     };
   }
 
-  const value = getMetricValue(rule.metric, snapshot);
+  const value = getMetricValue(rule.metric, snapshot, rule.containerName);
   const holds =
     value !== null && compareMetricValue(value, rule.operator, rule.threshold);
 

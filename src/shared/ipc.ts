@@ -364,7 +364,28 @@ export type MeridianEvent =
   | { type: "assistant:conversation"; conversation: AssistantConversationView }
   /* Security backend (T8c) */
   | { type: "lock:state"; status: LockStatus }
-  | { type: "audit:appended"; entry: AuditEntry };
+  | { type: "audit:appended"; entry: AuditEntry }
+  /* Native shell (T10d): application-menu actions and notification clicks.
+     Actions are handled by the renderer via its existing navigation/actions;
+     `alertId`/`batchId` carry notification-click navigation targets. */
+  | {
+      type: "menu:action";
+      action: MenuActionId;
+      alertId?: string;
+      batchId?: string;
+      serverId?: string;
+    };
+
+/** Enumerated native-menu / notification actions (T10d). */
+export type MenuActionId =
+  | "new-terminal"
+  | "command-palette"
+  | "settings"
+  | "lock-now"
+  | "reload"
+  | "devtools"
+  | "open-alert"
+  | "open-batch";
 
 /* -------------------------------------------------------------------------- */
 /* Results                                                                     */

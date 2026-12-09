@@ -15,8 +15,8 @@ import type {
  * Metric semantics (backend): cpu/memory/disk are percentages (0-100),
  * load is the 1-minute load average divided by the CPU core count (load
  * per core), offline is 1 when the server is offline/erroring and 0
- * otherwise (use "offline >= 1"), container rules are stored but not
- * evaluated yet.
+ * otherwise (use "offline >= 1"), container is 1 when the named container
+ * is running and 0 otherwise (use "= 0" to fire when it is not running).
  */
 
 export type AlertSeverity = Severity;
@@ -154,6 +154,9 @@ export function summarizeRule(rule: AlertRule, scopeLabel?: string): string {
       ? "all servers"
       : (scopeLabel ?? (rule.scope === "server" ? "a server" : "a group"));
   const duration = rule.durationSeconds > 0 ? ` for ${rule.durationSeconds}s` : "";
+  if (rule.metric === "container") {
+    return `Container '${rule.containerName ?? "?"}' not running${duration} on ${target}`;
+  }
   return `${metricLabel(rule.metric)} ${operatorSymbol(rule.operator)} ${formatMetricValue(rule.threshold, rule.metric)}${duration} on ${target}`;
 }
 
@@ -351,6 +354,7 @@ export function duplicateRuleInput(rule: AlertRule): AlertRuleInput {
     severity: rule.severity,
     cooldownSeconds: rule.cooldownSeconds,
     enabled: rule.enabled,
+    ...(rule.containerName !== undefined ? { containerName: rule.containerName } : {}),
   };
 }
 
@@ -367,6 +371,7 @@ export function ruleToInput(rule: AlertRule): AlertRuleInput {
     severity: rule.severity,
     cooldownSeconds: rule.cooldownSeconds,
     enabled: rule.enabled,
+    ...(rule.containerName !== undefined ? { containerName: rule.containerName } : {}),
   };
 }
 
@@ -386,6 +391,8 @@ export interface AlertRuleFormState {
   scopeId: string;
   severity: Severity;
   enabled: boolean;
+  /** Container name (only for the `container` metric). */
+  containerName: string;
 }
 
 export type AlertRuleFormErrors = Partial<Record<string, string>>;
@@ -407,6 +414,7 @@ export function createDefaultAlertRuleForm(): AlertRuleFormState {
     scopeId: "",
     severity: "warning",
     enabled: true,
+    containerName: "",
   };
 }
 
@@ -422,6 +430,7 @@ export function alertRuleFormFromRule(rule: AlertRule): AlertRuleFormState {
     scopeId: rule.scopeId ?? "",
     severity: rule.severity,
     enabled: rule.enabled,
+    containerName: rule.containerName ?? "",
   };
 }
 
@@ -437,6 +446,7 @@ export function alertRuleFormFromInput(input: AlertRuleInput): AlertRuleFormStat
     scopeId: input.scopeId ?? "",
     severity: input.severity,
     enabled: input.enabled,
+    containerName: input.containerName ?? "",
   };
 }
 
@@ -459,6 +469,9 @@ export function toAlertRuleInput(state: AlertRuleFormState): AlertRuleInput {
   };
   if (state.scope !== "all" && state.scopeId.trim()) {
     input.scopeId = state.scopeId.trim();
+  }
+  if (state.metric === "container" && state.containerName.trim()) {
+    input.containerName = state.containerName.trim();
   }
   return input;
 }
@@ -518,6 +531,19 @@ export function validateAlertRuleForm(
     }
   }
 
+  if (state.metric === "container") {
+    if (!state.containerName.trim()) {
+      errors.containerName = "Container name is required";
+    } else if (state.containerName.trim().length > 128) {
+      errors.containerName = "Container name must be at most 128 characters";
+    }
+    // Container value is 1 running / 0 not running; constrain like offline.
+    const t = Number(state.threshold.trim());
+    if (Number.isFinite(t) && (t < 0 || t > 1)) {
+      errors.threshold = "Container threshold must be 0 or 1";
+    }
+  }
+
   parseWholeSeconds(state.durationSeconds, "Duration", errors, "durationSeconds");
   parseWholeSeconds(state.cooldownSeconds, "Cooldown", errors, "cooldownSeconds");
 
@@ -564,6 +590,7 @@ export const ALERT_RULE_FORM_FIELD_ORDER = [
   "scopeId",
   "severity",
   "enabled",
+  "containerName",
 ] as const;
 
 export type AlertRuleFormField = (typeof ALERT_RULE_FORM_FIELD_ORDER)[number];

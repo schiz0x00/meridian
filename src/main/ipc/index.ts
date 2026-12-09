@@ -28,7 +28,6 @@ import {
 import { LockService } from "../lock/lock-service";
 import {
   isChannelAllowedWhileLocked,
-  redactedAlertNotification,
   shouldDeliverEventWhileLocked,
 } from "../lock/gating";
 import { AuditLog } from "../audit/audit-log";
@@ -55,6 +54,10 @@ import { DiscoveryService } from "../discovery/service";
 import { registerTunnelsIpc } from "./tunnels";
 import { TunnelService } from "../tunnels/service";
 import { WolService } from "../wol/wol";
+import { decideNotification } from "../notifications";
+import type { NotificationDecision } from "../notifications";
+import { focusMainWindow, getMainWindow } from "../window";
+import type { Settings } from "../../shared/types";
 
 export interface IpcContext {
   store: JsonStore<PersistedState>;
@@ -76,6 +79,8 @@ export interface IpcContext {
   lockService?: LockService;
   auditLog?: AuditLog;
   encryptedBackup?: EncryptedBackupService;
+  /** T10d: notified after settings are persisted (tray sync in main/index). */
+  onSettingsChanged?: (settings: Settings) => void;
 }
 
 /** Connection managers created by registerAllIpc; closed on app quit. */
@@ -391,6 +396,41 @@ export function broadcast(event: MeridianEvent): void {
   }
 }
 
+function isWindowFocused(): boolean {
+  const win = getMainWindow();
+  if (!win) return false;
+  try {
+    return win.isFocused() && win.isVisible();
+  } catch {
+    return false;
+  }
+}
+
+/** Show a decided native notification; clicking focuses + navigates. Never throws. */
+function showDecisionNotification(
+  decision: NotificationDecision,
+  onClick: () => void,
+): void {
+  try {
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({
+      title: decision.title,
+      body: decision.body,
+    });
+    notification.on("click", () => {
+      try {
+        focusMainWindow();
+      } catch {
+        // Best effort.
+      }
+      onClick();
+    });
+    notification.show();
+  } catch {
+    // Notifications must never break the caller.
+  }
+}
+
 export function registerAllIpc(ctx: IpcContext): void {
   // One shared connection pool + inventory/key/metrics services for the
   // whole app. Created before the app handlers so bootstrap can read the
@@ -430,6 +470,7 @@ export function registerAllIpc(ctx: IpcContext): void {
   // any handler registration so the central gate/hook in registerHandler and
   // broadcast are live from the first channel. On unlock, held terminal
   // data is released to the renderer.
+  let auditLogRef: AuditLog | null = ctx.auditLog ?? null;
   const lock =
     ctx.lockService ??
     new LockService({
@@ -437,6 +478,19 @@ export function registerAllIpc(ctx: IpcContext): void {
       getSecuritySettings: () => ctx.store.data.settings.security,
       onStateChange: (status) => broadcast({ type: "lock:state", status }),
       onUnlocked: () => flushAllHeldTerminalData(),
+      // T10d M6a: successful unlock + lock engagement (with reason) are
+      // audited here; the passcode never reaches this sink.
+      onAudit: (action, detail) => {
+        try {
+          auditLogRef?.append({
+            action,
+            outcome: "ok",
+            ...(detail !== undefined ? { detail } : {}),
+          });
+        } catch {
+          // Best effort; auditing must not break lock transitions.
+        }
+      },
     });
   ctx.lockService = lock;
   activeLockService = lock;
@@ -446,11 +500,14 @@ export function registerAllIpc(ctx: IpcContext): void {
       filePath: ctx.paths.auditLogFile,
       onAppend: (entry) => broadcast({ type: "audit:appended", entry }),
     });
+  auditLogRef = audit;
   ctx.auditLog = audit;
   activeAuditLog = audit;
 
   // Alerts engine subscribes to the metrics service. Real desktop
-  // notifications go through Electron's Notification (guarded, never throws).
+  // notifications go through Electron's Notification (guarded, never throws),
+  // decided by the pure `decideNotification` (T10d M4): redacted while
+  // locked, click focuses the window and navigates to the alert.
   const alerts =
     ctx.alertEngine ??
     new AlertEngine({
@@ -458,20 +515,34 @@ export function registerAllIpc(ctx: IpcContext): void {
       emit: broadcast,
       logger: ctx.logger,
       metrics,
-      notify: ({ title, body }) => {
-        try {
-          if (Notification.isSupported()) {
-            // While locked, desktop notifications carry no server/rule
-            // names or values — only a generic line.
-            const shown = isAppLockedNow()
-              ? redactedAlertNotification()
-              : { title, body };
-            const notification = new Notification(shown);
-            notification.show();
-          }
-        } catch {
-          // Notifications must never break alert evaluation.
-        }
+      // T10d M6b: containers overview for `container` rules, fetched lazily
+      // (the service is created below; read at call time). Unavailable =
+      // unknown, never firing.
+      fetchContainers: async (serverId) => {
+        const svc = ctx.containersService;
+        if (!svc) return null;
+        const overview = await svc.overview(serverId);
+        return overview.available ? overview.containers : null;
+      },
+      notify: ({ title, body, severity, kind, alertId, serverId }) => {
+        const decision = decideNotification({
+          kind: kind ?? "alert",
+          locked: isAppLockedNow(),
+          windowFocused: isWindowFocused(),
+          settings: ctx.store.data.settings.notifications,
+          title,
+          body,
+          severity,
+        });
+        if (!decision) return;
+        showDecisionNotification(decision, () => {
+          broadcast({
+            type: "menu:action",
+            action: "open-alert",
+            ...(alertId !== undefined ? { alertId } : {}),
+            ...(serverId !== undefined ? { serverId } : {}),
+          });
+        });
       },
     });
   ctx.alertEngine = alerts;
@@ -526,6 +597,23 @@ export function registerAllIpc(ctx: IpcContext): void {
       logger: ctx.logger,
       emit: broadcast,
       connectionManager,
+      // T10d M4: notify when a batch finishes while the window is not
+      // focused (decision function gates on settings/focus/lock). The text
+      // is only the batch name + status — never command output.
+      onBatchFinished: (batch) => {
+        const decision = decideNotification({
+          kind: "script-finished",
+          locked: isAppLockedNow(),
+          windowFocused: isWindowFocused(),
+          settings: ctx.store.data.settings.notifications,
+          batchName: batch.name,
+          batchStatus: batch.status,
+        });
+        if (!decision) return;
+        showDecisionNotification(decision, () => {
+          broadcast({ type: "menu:action", action: "open-batch", batchId: batch.id });
+        });
+      },
     });
   ctx.scriptsService = scripts;
 

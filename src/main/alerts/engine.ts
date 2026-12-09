@@ -15,6 +15,7 @@ import {
   createAlertTrackingState,
   evaluateAlertRule,
   formatAlertMessage,
+  ruleMatchesServer,
 } from "./evaluate";
 import type { AlertTrackingState } from "./evaluate";
 
@@ -38,6 +39,10 @@ export interface AlertNotification {
   title: string;
   body: string;
   severity: Severity;
+  /** T10d M4: what kind of notification this is (click navigation/gating). */
+  kind?: "alert" | "alert-resolved";
+  alertId?: string;
+  serverId?: string;
 }
 
 export type AlertNotifyFn = (notification: AlertNotification) => void;
@@ -59,6 +64,11 @@ export interface AlertEngineDeps {
   metrics?: MetricsUpdateSource;
   /** Alias for `metrics` (the metrics service's `onUpdate` source). */
   metricsService?: MetricsUpdateSource;
+  /** T10d M6b: fetch a server's containers for `container` alert rules.
+   * Return null (or reject) for "unknown" — never treated as firing. */
+  fetchContainers?: (
+    serverId: string,
+  ) => Promise<ServerRuntimeSnapshot["containers"] | null>;
   /** Clock override for tests; defaults to `Date.now`. */
   now?: () => number;
   /**
@@ -84,6 +94,8 @@ export class AlertEngine {
   private readonly nowFn: () => number;
   private readonly unsubscribeMetrics?: () => void;
   private readonly isMonitoringPausedFn?: () => boolean;
+  private readonly fetchContainers?: AlertEngineDeps["fetchContainers"];
+  private readonly containerFetchInFlight = new Set<string>();
   private readonly clearIntervalFn: AlertClearIntervalFn;
   private intervalHandle: unknown = null;
   /** key: `${ruleId}:${serverId}` */
@@ -97,6 +109,7 @@ export class AlertEngine {
     this.emit = deps.emit;
     this.logger = deps.logger;
     this.notifyFn = deps.notify;
+    this.fetchContainers = deps.fetchContainers;
     this.nowFn = deps.now ?? Date.now;
     this.seedTrackingFromStore();
     const metricsSource = deps.metrics ?? deps.metricsService;
@@ -186,7 +199,50 @@ export class AlertEngine {
     this.handleSnapshot(snapshot);
   }
 
-  private evaluateSnapshot(snapshot: ServerRuntimeSnapshot): void {
+  /**
+   * T10d M6b: when this server has an enabled, in-scope `container` rule
+   * (and containers are enabled on it), fetch its container overview on
+   * this metrics tick and re-evaluate with it. One fetch per server at a
+   * time; a failed/null fetch leaves container rules "unknown".
+   */
+  private maybeFetchContainers(
+    snapshot: ServerRuntimeSnapshot,
+    server: { id: string; groupIds: string[]; containersEnabled: boolean },
+  ): void {
+    if (!this.fetchContainers || !server.containersEnabled) return;
+    if (this.containerFetchInFlight.has(server.id)) return;
+    const hasContainerRule = this.store.data.alertRules.some(
+      (rule) =>
+        rule.enabled &&
+        rule.metric === "container" &&
+        rule.containerName !== undefined &&
+        ruleMatchesServer(rule, server.id, server.groupIds),
+    );
+    if (!hasContainerRule) return;
+    this.containerFetchInFlight.add(server.id);
+    const fetcher = this.fetchContainers;
+    void fetcher(server.id)
+      .then((containers) => {
+        if (this.disposed || !containers) return;
+        const enriched: ServerRuntimeSnapshot = {
+          ...snapshot,
+          containers: [...containers],
+        };
+        this.latestSnapshots.set(enriched.serverId, enriched);
+        this.evaluateSnapshot(enriched, true);
+      })
+      .catch(() => {
+        // Unknown: container rules neither fire nor resolve this tick.
+      })
+      .finally(() => {
+        this.containerFetchInFlight.delete(server.id);
+      });
+  }
+
+  private evaluateSnapshot(
+    snapshot: ServerRuntimeSnapshot,
+    fromContainerFetch = false,
+  ): void {
     if (this.disposed) return;
     // Clean up any server deleted from inventory since the last sample.
     this.pruneMissingServers();
@@ -195,6 +251,9 @@ export class AlertEngine {
       // Server gone from inventory: resolve + drop its tracking state.
       this.handleServerDeleted(snapshot.serverId);
       return;
+    }
+    if (!fromContainerFetch) {
+      this.maybeFetchContainers(snapshot, server);
     }
     const nowMs = this.nowFn();
     const rules = [...this.store.data.alertRules];
@@ -235,6 +294,9 @@ export class AlertEngine {
           title: `Alert fired: ${rule.name}`,
           body: event.message,
           severity: event.severity,
+          kind: "alert",
+          alertId: event.id,
+          serverId: event.serverId,
         });
         this.emitChanged();
         continue;
@@ -443,6 +505,9 @@ export class AlertEngine {
       severity: input.severity,
       cooldownSeconds: input.cooldownSeconds,
       enabled: input.enabled,
+      ...(input.containerName !== undefined
+        ? { containerName: input.containerName }
+        : {}),
       createdAt,
       updatedAt,
     };
@@ -479,13 +544,14 @@ export class AlertEngine {
       }
     });
     this.store.flush();
-    if (existing.severity === "critical") {
-      this.maybeNotify({
-        title: `Alert resolved: ${existing.message}`,
-        body: existing.message,
-        severity: existing.severity,
-      });
-    }
+    this.maybeNotify({
+      title: `Alert resolved: ${existing.message}`,
+      body: existing.message,
+      severity: existing.severity,
+      kind: "alert-resolved",
+      alertId: existing.id,
+      serverId: existing.serverId,
+    });
     this.emitChanged();
   }
 
@@ -518,13 +584,14 @@ export class AlertEngine {
         activeAlertId: null,
         lastResolvedAt: nowMs,
       });
-      if (alert.severity === "critical") {
-        this.maybeNotify({
-          title: `Alert resolved: ${alert.message}`,
-          body: alert.message,
-          severity: alert.severity,
-        });
-      }
+      this.maybeNotify({
+        title: `Alert resolved: ${alert.message}`,
+        body: alert.message,
+        severity: alert.severity,
+        kind: "alert-resolved",
+        alertId: alert.id,
+        serverId: alert.serverId,
+      });
     }
     this.emitChanged();
     return matches.map((a) => ({ ...a, state: "resolved" as const, resolvedAt }));
@@ -532,7 +599,20 @@ export class AlertEngine {
 
   private maybeNotify(notification: AlertNotification): void {
     const settings = this.store.data.settings.notifications;
-    if (!settings.alerts || !settings.desktop) return;
+    if (!settings.desktop) return;
+    // T10d M4: fired alerts follow `alerts`; resolutions follow the
+    // additive `alertResolved` toggle (default off). Legacy configs that
+    // predate the toggle (undefined) keep the old behaviour of notifying
+    // only critical resolutions.
+    if (notification.kind === "alert-resolved") {
+      const resolvedEnabled =
+        settings.alertResolved === undefined
+          ? notification.severity === "critical" && settings.alerts
+          : settings.alertResolved && settings.alerts;
+      if (!resolvedEnabled) return;
+    } else if (!settings.alerts) {
+      return;
+    }
     if (!this.notifyFn) return;
     try {
       this.notifyFn(notification);

@@ -3,8 +3,10 @@ import { Loader2, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { Group, KeyMeta, ServerSnapshot, ServerTestResult } from "@shared/types";
 import { api, toMeridianError } from "../../api/client";
 import {
+  MAX_CUSTOM_METRICS,
   buildServerInput,
   createDefaultServerForm,
+  emptyCustomMetricRow,
   firstInvalidServerField,
   isAdvancedServerField,
   serverFormFromSnapshot,
@@ -682,6 +684,151 @@ export function ServerForm({
                 onChange={(v) => update({ metricsEnabled: v })}
                 aria-label="Metrics enabled"
               />
+            </div>
+            <div data-testid="server-custom-metrics">
+              <div className="field__label">Custom metrics (up to 8)</div>
+              <p className="field__help">
+                Each command runs on this server with your SSH user&apos;s rights,
+                during the normal metrics collection (2s timeout each). The first number
+                in its output — or a JSON {"{value, unit}"} object — becomes the tile
+                value.
+              </p>
+              {form.customMetrics.map((row, i) => (
+                <div key={i} className="custom-metric-row">
+                  <Field label="Label" error={err(`customMetrics.${i}.label`)}>
+                    {(p) => (
+                      <Input
+                        {...p}
+                        data-testid={`custom-metric-label-${i}`}
+                        value={row.label}
+                        onChange={(e) =>
+                          update({
+                            customMetrics: form.customMetrics.map((r, j) =>
+                              j === i ? { ...r, label: e.target.value } : r,
+                            ),
+                          })
+                        }
+                        placeholder="e.g. Queue depth"
+                        autoComplete="off"
+                      />
+                    )}
+                  </Field>
+                  <Field label="Command" error={err(`customMetrics.${i}.command`)}>
+                    {(p) => (
+                      <Input
+                        {...p}
+                        data-testid={`custom-metric-command-${i}`}
+                        mono
+                        value={row.command}
+                        onChange={(e) =>
+                          update({
+                            customMetrics: form.customMetrics.map((r, j) =>
+                              j === i ? { ...r, command: e.target.value } : r,
+                            ),
+                          })
+                        }
+                        placeholder="e.g. wc -l < /var/spool/jobs"
+                        autoComplete="off"
+                      />
+                    )}
+                  </Field>
+                  <div className="form-grid-2">
+                    <Field label="Unit" error={err(`customMetrics.${i}.unit`)}>
+                      {(p) => (
+                        <Input
+                          {...p}
+                          data-testid={`custom-metric-unit-${i}`}
+                          value={row.unit}
+                          onChange={(e) =>
+                            update({
+                              customMetrics: form.customMetrics.map((r, j) =>
+                                j === i ? { ...r, unit: e.target.value } : r,
+                              ),
+                            })
+                          }
+                          placeholder="Optional"
+                          autoComplete="off"
+                        />
+                      )}
+                    </Field>
+                    <Field
+                      label="Warn at"
+                      error={err(`customMetrics.${i}.warnThreshold`)}
+                    >
+                      {(p) => (
+                        <Input
+                          {...p}
+                          data-testid={`custom-metric-warn-${i}`}
+                          type="number"
+                          step="any"
+                          value={row.warnThreshold}
+                          onChange={(e) =>
+                            update({
+                              customMetrics: form.customMetrics.map((r, j) =>
+                                j === i ? { ...r, warnThreshold: e.target.value } : r,
+                              ),
+                            })
+                          }
+                          placeholder="Optional"
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <Field
+                    label="Critical at"
+                    error={err(`customMetrics.${i}.criticalThreshold`)}
+                  >
+                    {(p) => (
+                      <Input
+                        {...p}
+                        data-testid={`custom-metric-critical-${i}`}
+                        type="number"
+                        step="any"
+                        value={row.criticalThreshold}
+                        onChange={(e) =>
+                          update({
+                            customMetrics: form.customMetrics.map((r, j) =>
+                              j === i ? { ...r, criticalThreshold: e.target.value } : r,
+                            ),
+                          })
+                        }
+                        placeholder="Optional"
+                      />
+                    )}
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Remove custom metric ${i + 1}`}
+                    onClick={() =>
+                      update({
+                        customMetrics: form.customMetrics.filter((_, j) => j !== i),
+                      })
+                    }
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ))}
+              {err("customMetrics") && (
+                <p className="field__error" role="alert">
+                  {err("customMetrics")}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={form.customMetrics.length >= MAX_CUSTOM_METRICS}
+                onClick={() =>
+                  update({
+                    customMetrics: [...form.customMetrics, emptyCustomMetricRow()],
+                  })
+                }
+              >
+                Add custom metric
+              </Button>
             </div>
             <div className="switch-row" data-testid="server-containers-enabled">
               <span>Containers enabled</span>

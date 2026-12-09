@@ -26,6 +26,12 @@ export const DEFAULT_SETTINGS: Settings = {
     alerts: true,
     scripts: true,
     desktop: false,
+    alertResolved: false,
+    scriptsUnfocused: false,
+  },
+  tray: {
+    showIcon: false,
+    keepRunningInTray: false,
   },
   security: {
     autoLockMinutes: 0,

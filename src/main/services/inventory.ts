@@ -152,11 +152,18 @@ export class InventoryService {
       input.password !== undefined && input.password.length > 0
         ? input.password
         : undefined;
+    // T10d M6c: switching password -> key deletes the stored password
+    // secret (unless a new password was explicitly supplied with the same
+    // update, e.g. for keyboard-interactive fallback).
+    const switchedPasswordToKey =
+      existing.authType === "password" && updated.authType === "key";
     const finalPasswordRef = options.clearPassword
       ? undefined
       : newPassword !== undefined
         ? passwordRef
-        : existing.passwordRef;
+        : switchedPasswordToKey
+          ? undefined
+          : existing.passwordRef;
 
     const keyPassphraseRef = serverKeyPassphraseSecretRef(id);
     const newPassphrase =
@@ -182,7 +189,7 @@ export class InventoryService {
     }
 
     // ---- Apply secret mutations (only now that validation passed) ----
-    if (options.clearPassword) {
+    if (options.clearPassword || finalPasswordRef === undefined) {
       this.secrets.delete(passwordRef);
       if (existing.passwordRef !== undefined && existing.passwordRef !== passwordRef)
         this.secrets.delete(existing.passwordRef);
@@ -569,6 +576,9 @@ export class InventoryService {
         ? { defaultInterface: input.defaultInterface }
         : {}),
       hiddenDisks: [...input.hiddenDisks],
+      ...(input.customMetrics !== undefined && input.customMetrics.length > 0
+        ? { customMetrics: input.customMetrics.map((m) => ({ ...m })) }
+        : {}),
       createdAt,
       updatedAt,
       // passwordRef/keyPassphraseRef are managed separately; never taken from input.
@@ -721,6 +731,9 @@ export class InventoryService {
         ? { defaultInterface: input.defaultInterface }
         : {}),
       hiddenDisks: [...input.hiddenDisks],
+      ...(input.customMetrics !== undefined && input.customMetrics.length > 0
+        ? { customMetrics: input.customMetrics.map((m) => ({ ...m })) }
+        : {}),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };

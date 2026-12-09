@@ -41,6 +41,11 @@ export function mergeSettings(settings: Settings, patch: SettingsPatch): Setting
     security: { ...settings.security, ...(patch.security ?? {}) },
     network: { ...settings.network, ...(patch.network ?? {}) },
     assistant: { ...settings.assistant, ...(patch.assistant ?? {}) },
+    tray: {
+      showIcon: patch.tray?.showIcon ?? settings.tray?.showIcon ?? false,
+      keepRunningInTray:
+        patch.tray?.keepRunningInTray ?? settings.tray?.keepRunningInTray ?? false,
+    },
   };
 }
 

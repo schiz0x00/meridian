@@ -251,6 +251,56 @@ function AppearanceSection() {
             aria-label="Reduce motion"
           />
         </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="field__label">Show tray icon</div>
+            <div className="field__help">
+              Show a system-tray icon with a fleet status summary.
+            </div>
+          </div>
+          <Switch
+            checked={settings.tray?.showIcon ?? false}
+            onChange={(v) =>
+              void push({
+                tray: {
+                  showIcon: v,
+                  keepRunningInTray: settings.tray?.keepRunningInTray ?? false,
+                },
+              })
+            }
+            aria-label="Show tray icon"
+          />
+        </div>
+
+        <div className="settings-row">
+          <div>
+            <div className="field__label">
+              Keep running in the tray when the window is closed
+            </div>
+            <div className="field__help">
+              Closing the window hides it and monitoring continues. Quit from the tray
+              or the app menu to exit. Needs the tray icon; without one, closing the
+              window quits.
+            </div>
+          </div>
+          <Switch
+            disabled={!(settings.tray?.showIcon ?? false)}
+            checked={
+              (settings.tray?.showIcon ?? false) &&
+              (settings.tray?.keepRunningInTray ?? false)
+            }
+            onChange={(v) =>
+              void push({
+                tray: {
+                  showIcon: settings.tray?.showIcon ?? false,
+                  keepRunningInTray: v,
+                },
+              })
+            }
+            aria-label="Keep running in the tray when the window is closed"
+          />
+        </div>
       </div>
     </Card>
   );
@@ -580,6 +630,34 @@ function NotificationsSection() {
             checked={n.scripts}
             onChange={(v) => void push({ notifications: { scripts: v } })}
             aria-label="Script notifications"
+          />
+        </div>
+        <div className="settings-row">
+          <div>
+            <div className="field__label">Notify when an alert resolves</div>
+            <div className="field__help">
+              Show a desktop notification when an alert clears.
+            </div>
+          </div>
+          <Switch
+            checked={n.alertResolved ?? false}
+            onChange={(v) => void push({ notifications: { alertResolved: v } })}
+            aria-label="Notify when an alert resolves"
+          />
+        </div>
+        <div className="settings-row">
+          <div>
+            <div className="field__label">
+              Script batch finished (window not focused)
+            </div>
+            <div className="field__help">
+              Notify when a script batch finishes while Meridian is not focused.
+            </div>
+          </div>
+          <Switch
+            checked={n.scriptsUnfocused ?? false}
+            onChange={(v) => void push({ notifications: { scriptsUnfocused: v } })}
+            aria-label="Notify when a script batch finishes while the window is not focused"
           />
         </div>
         <div className="settings-row">
