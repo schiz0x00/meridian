@@ -343,7 +343,9 @@ test("search feedback and multi-line paste confirmation", async () => {
     await page.keyboard.press("Escape");
     await expect(input).toHaveCount(0);
 
-    // Multi-line paste asks for confirmation; confirming runs both lines.
+    // Multi-line paste asks for confirmation; confirming sends both lines.
+    // The fixture shell has bracketed paste on, so the lines land in the
+    // edit buffer as one paste (T10b) and run on Enter.
     await app.evaluate(({ clipboard }) => {
       clipboard.writeText("echo paste1-$((1+2))\necho paste2-$((3+4))\n");
     });
@@ -355,6 +357,7 @@ test("search feedback and multi-line paste confirmation", async () => {
     // Let the modal enter animation finish so the button is stable to click.
     await page.waitForTimeout(600);
     await page.getByTestId("paste-confirm").click();
+    await page.keyboard.press("Enter");
     await waitForPaneText(pane, "paste1-3");
     await waitForPaneText(pane, "paste2-7");
   });

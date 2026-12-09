@@ -68,6 +68,7 @@ import type {
   DiscoveryInterface,
   TerminalSession,
   SftpBookmark,
+  TerminalAttachResult,
   SftpEntry,
   SftpListing,
   SftpPreviewResult,
@@ -129,6 +130,8 @@ export const IPC = {
   terminalClose: "terminal:close",
   terminalList: "terminal:list",
   terminalAck: "terminal:ack",
+  /* T10b: re-attach after renderer reload/unlock; returns replay buffer. */
+  terminalAttach: "terminal:attach",
   metricsSignalProcess: "metrics:signalProcess",
   alertsListRules: "alerts:listRules",
   alertsCreateRule: "alerts:createRule",
@@ -636,7 +639,11 @@ export interface MeridianApi {
       serverId: string;
       cols: number;
       rows: number;
+      sessionMode?: "plain" | "tmux" | "zellij";
+      sessionName?: string;
     }): Promise<TerminalSession>;
+    /** T10b: re-attach to a live/just-ended session; returns bounded replay. */
+    attach(sessionId: string): Promise<TerminalAttachResult>;
     write(sessionId: string, data: string): Promise<void>;
     resize(sessionId: string, cols: number, rows: number): Promise<void>;
     close(sessionId: string): Promise<void>;
@@ -647,8 +654,14 @@ export interface MeridianApi {
      * to zero outstanding. A UI that never acks stalls after ~2 MiB.
      */
     ack(sessionId: string, bytes: number): Promise<void>;
-    /** Raw output bytes for every session owned by this window. */
-    onData(listener: (sessionId: string, data: Uint8Array) => void): () => void;
+    /**
+     * Raw output bytes for every session owned by this window. `seq` (T10b)
+     * is the stream byte offset where this chunk starts; chunks arrive in
+     * order, so a re-attaching renderer can de-duplicate replay vs live.
+     */
+    onData(
+      listener: (sessionId: string, data: Uint8Array, seq?: number) => void,
+    ): () => void;
   };
   /* SFTP (T5a) */
   readonly sftp: {

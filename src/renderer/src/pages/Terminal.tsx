@@ -29,10 +29,12 @@ import {
   fitPane,
   focusPane,
   openNewTab,
+  rebuildTerminalSessionsFromBackend,
   reconnectTab,
   sendQuickKey,
   splitPane,
 } from "../lib/terminal-manager";
+import { decodeCustomQuickKey } from "../lib/terminal-pure";
 import {
   collectPaneIds,
   firstPaneId,
@@ -76,6 +78,12 @@ export function Terminal({ serverId }: { serverId?: string }) {
   const [showFunctionKeys, setShowFunctionKeys] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  // T10b: rebuild panes for backend sessions this renderer does not know
+  // (after unlock cleared the stores, or a renderer reload orphaned them).
+  useEffect(() => {
+    void rebuildTerminalSessionsFromBackend();
+  }, []);
 
   // Open a session when arriving via a server's "Terminal" button
   // (route carries serverId). Once per mount of this page.
@@ -501,6 +509,8 @@ interface QuickKeyBarProps {
 }
 
 function QuickKeyBar(props: QuickKeyBarProps) {
+  const customKeysStored = useAppStore((s) => s.snapshot?.settings.terminal.quickKeys);
+  const customKeys = customKeysStored ?? [];
   const groups = useMemo(() => {
     const visible: QuickKey[][] = [
       quickKeysByGroup("common"),
@@ -558,6 +568,19 @@ function QuickKeyBar(props: QuickKeyBarProps) {
             </button>
           ))}
         </span>
+      ))}
+      {customKeys.map((key) => (
+        <button
+          key={key.id}
+          type="button"
+          className="term-quickkey mono"
+          data-testid={`quickkey-custom-${key.id}`}
+          title={key.literal ? key.payload : `Send ${key.payload}`}
+          aria-label={`Custom quick key ${key.label}`}
+          onClick={() => send(decodeCustomQuickKey(key))}
+        >
+          {key.label}
+        </button>
       ))}
       <button
         type="button"

@@ -5,6 +5,7 @@ import { IPC } from "../../shared/ipc";
 import type { MeridianEvent } from "../../shared/ipc";
 import {
   terminalAckSchema,
+  terminalAttachSchema,
   terminalCloseSchema,
   terminalOpenSchema,
   terminalResizeSchema,
@@ -67,11 +68,18 @@ export function registerTerminalIpc(
   const owners = new Map<string, WebContents>();
   const hookedSenders = new Set<number>();
 
+  // T10b stream offsets: the held-data gate delivers every chunk exactly
+  // once, in stream order, so a per-session cumulative counter here equals
+  // the chunk's stream offset. The renderer uses it to de-dupe replay vs
+  // live after a re-attach (see terminal.attach).
+  const streamSeqBySession = new Map<string, number>();
   const deliverData = (sessionId: string, bytes: Uint8Array): void => {
+    const seq = streamSeqBySession.get(sessionId) ?? 0;
+    streamSeqBySession.set(sessionId, seq + bytes.byteLength);
     const owner = owners.get(sessionId);
     if (!owner || owner.isDestroyed()) return;
     try {
-      owner.send(TERMINAL_DATA_CHANNEL, sessionId, bytes);
+      owner.send(TERMINAL_DATA_CHANNEL, sessionId, bytes, seq);
     } catch {
       // Window tearing down; drop the chunk.
     }
@@ -96,6 +104,7 @@ export function registerTerminalIpc(
       // delivered on unlock; cleanup runs in flushAllHeldTerminalData.
       if (!(getActiveLockService()?.isLocked() ?? false)) {
         owners.delete(event.sessionId);
+        streamSeqBySession.delete(event.sessionId);
       }
     }
   };
@@ -112,6 +121,9 @@ export function registerTerminalIpc(
     const live = new Set(service.list().map((s) => s.id));
     for (const sessionId of [...owners.keys()]) {
       if (!live.has(sessionId)) owners.delete(sessionId);
+    }
+    for (const sessionId of [...streamSeqBySession.keys()]) {
+      if (!live.has(sessionId)) streamSeqBySession.delete(sessionId);
     }
   });
 
@@ -178,7 +190,28 @@ export function registerTerminalIpc(
     { logger },
   );
 
-  registerHandler(IPC.terminalList, voidSchema, () => service.list(), { logger });
+  // T10b: list includes just-ended tombstones so a re-attaching renderer
+  // can show a session that ended while locked (with its exit state).
+  registerHandler(IPC.terminalList, voidSchema, () => service.list(true), { logger });
+
+  // T10b re-attach: transfer ownership to the calling window and return the
+  // bounded replay. Live bytes keep flowing through the gate/seq path; the
+  // renderer de-dupes buffered chunks against replayEndSeq.
+  registerHandler(
+    IPC.terminalAttach,
+    terminalAttachSchema,
+    ({ sessionId }, event) => {
+      hookSenderDestroyed(event.sender);
+      const result = service.attach(sessionId);
+      if (event.sender.isDestroyed()) {
+        void service.close(sessionId).catch(() => undefined);
+      } else {
+        owners.set(sessionId, event.sender);
+      }
+      return result;
+    },
+    { logger },
+  );
 
   return service;
 }

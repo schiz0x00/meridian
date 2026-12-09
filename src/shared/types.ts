@@ -39,7 +39,26 @@ export interface TerminalSettings {
   cursorStyle: "block" | "bar" | "underline";
   cursorBlink: boolean;
   scrollback: number;
+  /* T10b (additive optional): user-defined quick keys shown after the
+   * built-in ones. Absent on pre-T10b stored settings (treated as none). */
+  quickKeys?: CustomQuickKey[];
+  /* T10b (additive optional): OSC 9/777 notifications from remote apps.
+   * Absent means enabled. */
+  oscNotifications?: boolean;
 }
+
+/** A user-defined quick key (T10b). `payload` is a key chord (`Ctrl+R`,
+ * `Alt+.`, `F5`) or literal text with `\n`/`\t`/`\e`/`\xNN` escapes, unless
+ * `literal` is set (pinned snippet commands send verbatim). */
+export interface CustomQuickKey {
+  id: string;
+  label: string;
+  payload: string;
+  literal?: boolean;
+}
+
+/** Per-server terminal session preset (T10b, additive). */
+export type TerminalSessionMode = "plain" | "tmux" | "zellij";
 
 export interface MonitoringSettings {
   intervalSeconds: number;
@@ -137,6 +156,9 @@ export interface ServerProfile {
   proxyId?: string;
   failover?: FailoverTarget;
   startupScript?: string;
+  /* T10b (additive): terminal session preset chosen per server. */
+  terminalSessionMode?: TerminalSessionMode;
+  terminalSessionName?: string;
   sftpDefaultDir: string;
   metricsEnabled: boolean;
   containersEnabled: boolean;
@@ -171,6 +193,9 @@ export interface ServerSnapshot {
   proxyId?: string;
   failover?: FailoverTarget;
   startupScript?: string;
+  /* T10b (additive): terminal session preset chosen per server. */
+  terminalSessionMode?: TerminalSessionMode;
+  terminalSessionName?: string;
   sftpDefaultDir: string;
   metricsEnabled: boolean;
   containersEnabled: boolean;
@@ -849,6 +874,20 @@ export interface TerminalSession {
   status: "connecting" | "open" | "closed" | "error";
   error?: string;
   createdAt: IsoTimestamp;
+  /* T10b (additive): exit detail, present on ended-session records so a
+   * session that ended while locked can show its exit state on re-attach. */
+  exitReason?: "closed" | "disconnected" | "error";
+  exitCode?: number;
+}
+
+/** Result of `terminal.attach` (T10b): bounded replay + stream offsets.
+ * `replay` covers stream bytes [replayStartSeq, replayEndSeq); live data
+ * continues at replayEndSeq. */
+export interface TerminalAttachResult {
+  session: TerminalSession;
+  replay: Uint8Array;
+  replayStartSeq: number;
+  replayEndSeq: number;
 }
 
 export interface QuickKey {

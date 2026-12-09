@@ -754,6 +754,46 @@ export function ServerForm({
                 />
               )}
             </Field>
+            <div data-testid="server-session-mode">
+              <Field label="Terminal session" error={err("terminalSessionMode")}>
+                {(p) => (
+                  <Select
+                    {...p}
+                    label="Terminal session"
+                    hideLabel
+                    value={form.terminalSessionMode}
+                    onChange={(v) =>
+                      update({
+                        terminalSessionMode: v as typeof form.terminalSessionMode,
+                      })
+                    }
+                    options={[
+                      { value: "plain", label: "Plain shell" },
+                      { value: "tmux", label: "tmux (attach or create)" },
+                      { value: "zellij", label: "zellij (attach or create)" },
+                    ]}
+                  />
+                )}
+              </Field>
+            </div>
+            {form.terminalSessionMode !== "plain" && (
+              <Field
+                label="Session name"
+                help="Letters, digits, '_' or '-', up to 32 characters (default: meridian)."
+                error={err("terminalSessionName")}
+              >
+                {(p) => (
+                  <Input
+                    {...p}
+                    data-testid="server-session-name"
+                    mono
+                    value={form.terminalSessionName}
+                    onChange={(e) => update({ terminalSessionName: e.target.value })}
+                    placeholder="meridian"
+                  />
+                )}
+              </Field>
+            )}
             <Field
               label="SFTP default directory"
               required

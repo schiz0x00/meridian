@@ -394,6 +394,56 @@
   font-weight: 700;
 }
 
+/* Custom quick-key editor (Settings → Terminal, T10b) */
+.quickkey-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.quickkey-editor__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.quickkey-editor__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  min-width: 0;
+}
+.quickkey-editor__label {
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.quickkey-editor__payload {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.quickkey-editor__add {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.quickkey-editor__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-small);
+  color: var(--text-2);
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
 /* Context menus */
 .term-context-backdrop {
   position: fixed;

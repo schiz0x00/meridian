@@ -38,6 +38,7 @@ import type {
   ServerTestResult,
   Settings,
   TerminalSession,
+  TerminalAttachResult,
   TemplateDeployResult,
   ToastPayload,
   ProxySnapshot,
@@ -392,8 +393,13 @@ export const api = {
     serverId: string;
     cols: number;
     rows: number;
+    sessionMode?: "plain" | "tmux" | "zellij";
+    sessionName?: string;
   }): Promise<TerminalSession> {
     return call(() => bridge().terminal.open(input));
+  },
+  attachTerminal(sessionId: string): Promise<TerminalAttachResult> {
+    return call(() => bridge().terminal.attach(sessionId));
   },
   writeTerminal(sessionId: string, data: string): Promise<void> {
     return call(() => bridge().terminal.write(sessionId, data));
@@ -410,7 +416,9 @@ export const api = {
   ackTerminal(sessionId: string, bytes: number): Promise<void> {
     return call(() => bridge().terminal.ack(sessionId, bytes));
   },
-  onTerminalData(listener: (sessionId: string, data: Uint8Array) => void): () => void {
+  onTerminalData(
+    listener: (sessionId: string, data: Uint8Array, seq?: number) => void,
+  ): () => void {
     return bridge().terminal.onData(listener);
   },
   /* sftp (Files page) */

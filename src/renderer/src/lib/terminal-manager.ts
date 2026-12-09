@@ -9,6 +9,7 @@ import type { TerminalSettings } from "@shared/types";
 import { getTerminalTheme } from "@shared/terminal-themes";
 import { api, toMeridianError } from "../api/client";
 import { useAppStore } from "../state/app";
+import { useLockStore } from "../state/lock";
 import { useUiStore } from "../state/ui";
 import {
   paneOfTab,
@@ -29,8 +30,15 @@ import {
   newTerminalId,
   removePaneFromLayout,
   splitLayoutPane,
+  trimChunkToSeq,
+  wrapBracketedPaste,
+  parseOsc9,
+  parseOsc777,
+  OscRateLimiter,
   type FocusDirection,
   type LayoutDirection,
+  type OscNotification,
+  type SeqChunk,
 } from "./terminal-pure";
 
 /* -------------------------------------------------------------------------- */
@@ -84,9 +92,21 @@ const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
 
 const entries = new Map<string, TermEntry>();
 const sessionToPane = new Map<string, string>();
-/** Output for sessions whose pane/terminal does not exist yet. */
-const pendingBySession = new Map<string, Uint8Array[]>();
+/** Output for sessions whose pane/terminal does not exist yet (with seqs). */
+const pendingBySession = new Map<string, SeqChunk[]>();
+/** Next expected stream offset per session (re-attach de-duplication). */
+const nextExpectedBySession = new Map<string, number>();
+/**
+ * Sessions rebuilt from the backend whose `terminal.attach` replay has not
+ * been queued yet. Live chunks for these are held in pending: writing one
+ * before the replay would jump the expected offset past the replay end and
+ * get the replay discarded as a duplicate (the review-round-1 flood bug).
+ */
+const awaitingReplayBySession = new Set<string>();
+/** OSC notification rate limiting: one per second per pane. */
+const oscLimiter = new OscRateLimiter(1000);
 let initialized = false;
+let rebuilding = false;
 
 function currentTerminalSettings(): TerminalSettings {
   return (
@@ -121,8 +141,8 @@ export function initTerminalManager(): void {
   if (initialized) return;
   initialized = true;
 
-  api.onTerminalData((sessionId, data) => {
-    handleSessionData(sessionId, data);
+  api.onTerminalData((sessionId, data, seq) => {
+    handleSessionData(sessionId, data, seq);
   });
 
   api.onEvent((event) => {
@@ -140,6 +160,143 @@ export function initTerminalManager(): void {
     if (JSON.stringify(next) === JSON.stringify(before)) return;
     applyTerminalSettings(next);
   });
+
+  // T10b: on lock, drop xterm instances WITHOUT closing backend sessions
+  // (the lock store clears tabs/panes; sessions keep running in main and
+  // their output is held there). On unlock, rebuild panes from
+  // `terminal.list` + `terminal.attach` replay.
+  useLockStore.subscribe((state, prev) => {
+    const locked = state.status?.locked ?? false;
+    const wasLocked = prev.status?.locked ?? false;
+    if (locked && !wasLocked) suspendAllPanes();
+    if (!locked && wasLocked) void rebuildTerminalSessionsFromBackend();
+  });
+
+  // Renderer reload: sessions from the previous renderer may still be live.
+  void rebuildTerminalSessionsFromBackend();
+}
+
+/**
+ * Dispose every xterm entry and forget seq/pending state, leaving backend
+ * sessions running (used when the app locks; the zustand tab/pane state is
+ * cleared separately by the lock store).
+ */
+export function suspendAllPanes(): void {
+  // Flush pending acks first: dispose() would silently drop them, leaving
+  // those bytes permanently unacked in the service's flow-control window.
+  for (const entry of [...entries.values()]) entry.ackBatcher.flush();
+  for (const entry of [...entries.values()]) disposeEntry(entry);
+  entries.clear();
+  sessionToPane.clear();
+  pendingBySession.clear();
+  nextExpectedBySession.clear();
+  awaitingReplayBySession.clear();
+}
+
+/**
+ * Rebuild workspace panes for backend sessions this renderer does not know
+ * about (after unlock or a renderer reload). Each gets a tab + pane, then
+ * `terminal.attach` replays its retained output; live data resumes through
+ * the normal seq-tracked path. Idempotent and safe to call repeatedly.
+ */
+export async function rebuildTerminalSessionsFromBackend(): Promise<void> {
+  if (rebuilding) return;
+  rebuilding = true;
+  try {
+    initTerminalManager();
+    let sessions;
+    try {
+      sessions = await api.listTerminals();
+    } catch {
+      return; // locked or bridge unavailable; a later trigger will retry
+    }
+    const state = terminalState();
+    const existingBySession = new Map<string, PaneState>();
+    for (const pane of Object.values(state.panes)) {
+      if (pane.sessionId) existingBySession.set(pane.sessionId, pane);
+    }
+    const servers = useAppStore.getState().snapshot?.servers ?? [];
+    for (const session of sessions) {
+      const serverName =
+        servers.find((s) => s.id === session.serverId)?.name ?? session.title;
+      const existing = existingBySession.get(session.id);
+      if (existing) {
+        const patch: Partial<PaneState> = {};
+        if (existing.serverName !== serverName) patch.serverName = serverName;
+        if (
+          (session.status === "closed" || session.status === "error") &&
+          existing.status === "open"
+        ) {
+          patch.status = session.status === "error" ? "error" : "closed";
+          patch.exitReason =
+            session.exitReason ?? (session.status === "error" ? "error" : "closed");
+          if (session.exitCode !== undefined) patch.exitCode = session.exitCode;
+          if (session.error !== undefined) patch.exitMessage = session.error;
+        }
+        if (Object.keys(patch).length > 0) state.updatePane(existing.id, patch);
+        continue;
+      }
+      const pane = createPaneState(session.serverId, serverName);
+      pane.sessionId = session.id;
+      pane.cols = session.cols;
+      pane.rows = session.rows;
+      if (session.status === "closed" || session.status === "error") {
+        pane.status = session.status === "error" ? "error" : "closed";
+        pane.exitReason =
+          session.exitReason ?? (session.status === "error" ? "error" : "closed");
+        pane.exitCode = session.exitCode;
+        pane.exitMessage = session.error;
+      } else {
+        pane.status = session.status === "connecting" ? "connecting" : "open";
+      }
+      const tab: TabState = {
+        id: newTerminalId("tab"),
+        layout: createLeaf(pane.id),
+        focusedPaneId: pane.id,
+        broadcast: false,
+      };
+      sessionToPane.set(session.id, pane.id);
+      // Hold live chunks until the replay is queued (see awaitingReplayBySession).
+      awaitingReplayBySession.add(session.id);
+      state.addTab(tab, [pane]);
+      existingBySession.set(session.id, pane);
+      void attachSessionReplay(pane.id, session.id);
+    }
+  } finally {
+    rebuilding = false;
+  }
+}
+
+/** Fetch the attach replay for a rebuilt pane and queue it for writing. */
+async function attachSessionReplay(paneId: string, sessionId: string): Promise<void> {
+  try {
+    let result;
+    try {
+      result = await api.attachTerminal(sessionId);
+    } catch {
+      return; // session gone (or locked again); exit events/list will reconcile
+    }
+    if (!terminalState().panes[paneId]) return;
+    if (result.replay.byteLength > 0) {
+      const buffered = pendingBySession.get(sessionId) ?? [];
+      buffered.push({
+        seq: result.replayStartSeq,
+        data: result.replay,
+        replay: true,
+      });
+      pendingBySession.set(sessionId, buffered);
+    }
+    const entry = entries.get(paneId);
+    if (entry && !entry.disposed) {
+      entry.sessionId = sessionId;
+    }
+  } finally {
+    // Release held live chunks only now that the replay is queued ahead of
+    // them in pending (flush sorts by seq, replay first), or after a failed
+    // attach (live chunks then jump the gap themselves).
+    awaitingReplayBySession.delete(sessionId);
+    flushPendingForSession(sessionId);
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -310,9 +467,11 @@ function teardownPane(paneId: string): void {
   if (sessionId) {
     sessionToPane.delete(sessionId);
     pendingBySession.delete(sessionId);
-    if (pane?.status === "open" || pane?.status === "connecting") {
-      void api.closeTerminal(sessionId).catch(() => undefined);
-    }
+    nextExpectedBySession.delete(sessionId);
+    awaitingReplayBySession.delete(sessionId);
+    // Idempotent in the service: closes live sessions and forgets ended
+    // tombstones (T10b) alike.
+    void api.closeTerminal(sessionId).catch(() => undefined);
   }
   if (entry) disposeEntry(entry);
 }
@@ -403,28 +562,62 @@ async function openForPane(paneId: string, options: OpenOptions = {}): Promise<v
 }
 
 function flushPendingForSession(sessionId: string): void {
+  // While a rebuilt session's replay is still in flight, keep buffering:
+  // flushing live chunks first would jump the expected offset past the
+  // replay end and discard the replay as a duplicate.
+  if (awaitingReplayBySession.has(sessionId)) return;
   const chunks = pendingBySession.get(sessionId);
   if (!chunks || chunks.length === 0) return;
   const paneId = sessionToPane.get(sessionId);
   const entry = paneId ? entries.get(paneId) : undefined;
   if (!entry || entry.disposed) return; // keep buffered until attach
   pendingBySession.delete(sessionId);
-  for (const chunk of chunks) writeChunkToTerm(entry, chunk);
+  // Replay sorts by its start offset ahead of overlapping live chunks; the
+  // seq trim in deliverSequenced drops anything already covered.
+  const sorted = [...chunks].sort((a, b) => a.seq - b.seq);
+  for (const chunk of sorted) deliverSequenced(entry, chunk);
 }
 
-function writeChunkToTerm(entry: TermEntry, chunk: Uint8Array): void {
+/** Dim marker shown when the retained replay window was truncated. */
+const TRUNCATED_REPLAY_MARKER = "\x1b[2m… earlier output not kept …\x1b[0m\r\n";
+
+/** Write a chunk after seq de-duplication; acks only newly written bytes. */
+function deliverSequenced(entry: TermEntry, chunk: SeqChunk): void {
   const sessionId = entry.sessionId;
-  entry.term.write(chunk, () => {
-    if (sessionId) entry.ackBatcher.add(chunk.byteLength);
+  if (!sessionId) return;
+  const expected = nextExpectedBySession.get(sessionId) ?? 0;
+  const trimmed = trimChunkToSeq(expected, chunk);
+  if (!trimmed) return; // fully duplicated by an earlier replay/live write
+  nextExpectedBySession.set(sessionId, trimmed.nextExpected);
+  const ackBytes = trimmed.data.byteLength;
+  if (chunk.replay && chunk.seq > expected) {
+    // The replay window starts after bytes this renderer never saw (they
+    // aged out of the 256 KiB buffer while locked/reloaded): say so once.
+    entry.term.write(TRUNCATED_REPLAY_MARKER);
+  }
+  entry.term.write(trimmed.data, () => {
+    entry.ackBatcher.add(ackBytes);
   });
 }
 
-function handleSessionData(sessionId: string, data: Uint8Array): void {
+function handleSessionData(sessionId: string, data: Uint8Array, seq?: number): void {
   const paneId = sessionToPane.get(sessionId);
   const entry = paneId ? entries.get(paneId) : undefined;
+  const chunk: SeqChunk = {
+    seq: seq ?? nextExpectedBySession.get(sessionId) ?? 0,
+    data,
+  };
+  if (awaitingReplayBySession.has(sessionId)) {
+    // Rebuilt session whose replay is still in flight: buffer live chunks
+    // so the replay lands first (see flushPendingForSession).
+    const buffered = pendingBySession.get(sessionId) ?? [];
+    buffered.push(chunk);
+    pendingBySession.set(sessionId, buffered);
+    return;
+  }
   if (!entry || entry.disposed || !entry.term) {
     const buffered = pendingBySession.get(sessionId) ?? [];
-    buffered.push(data);
+    buffered.push(chunk);
     pendingBySession.set(sessionId, buffered);
     return;
   }
@@ -433,7 +626,7 @@ function handleSessionData(sessionId: string, data: Uint8Array): void {
   if (pane && !entry.visible && pane.status === "open" && !pane.unread) {
     state.updatePane(entry.paneId, { unread: true });
   }
-  writeChunkToTerm(entry, data);
+  deliverSequenced(entry, chunk);
 }
 
 function handleExit(
@@ -453,6 +646,8 @@ function handleExit(
   entry?.ackBatcher.flush();
   if (entry && entry.sessionId === sessionId) entry.sessionId = null;
   pendingBySession.delete(sessionId);
+  nextExpectedBySession.delete(sessionId);
+  awaitingReplayBySession.delete(sessionId);
   state.updatePane(paneId, {
     status: reason === "error" ? "error" : "closed",
     exitReason: reason,
@@ -626,6 +821,21 @@ function createEntry(paneId: string, callbacks: PaneCallbacks): TermEntry {
       entry.callbacks.onSearchResults?.(info);
     }),
   );
+  // T10b OSC 9 / 777 notifications from remote applications.
+  entry.disposables.push(
+    term.parser.registerOscHandler(9, (params) => {
+      const notification = parseOsc9(params);
+      if (notification) handleOscNotification(paneId, notification);
+      return true;
+    }),
+  );
+  entry.disposables.push(
+    term.parser.registerOscHandler(777, (params) => {
+      const notification = parseOsc777(params);
+      if (notification) handleOscNotification(paneId, notification);
+      return true;
+    }),
+  );
   term.attachCustomKeyEventHandler((event) => handleKeyEvent(paneId, event));
 
   const ro = new ResizeObserver(() => {
@@ -673,6 +883,7 @@ function keyActionFor(event: KeyboardEvent): TerminalKeyAction | null {
 
 function disposeEntry(entry: TermEntry): void {
   entry.disposed = true;
+  oscLimiter.clear(entry.paneId);
   entry.ackBatcher.dispose();
   if (entry.resizeTimer !== null) window.clearTimeout(entry.resizeTimer);
   entry.resizeObserver?.disconnect();
@@ -738,14 +949,50 @@ export function selectAllPane(paneId: string): void {
 }
 
 export function pasteIntoPane(paneId: string, text: string): void {
-  // Multi-line pastes are sent as raw input so each line executes in the
-  // shell. term.paste() would use bracketed-paste markers, which leave the
-  // lines sitting in the readline buffer instead of running them.
+  const entry = entries.get(paneId);
+  // T10b: when the remote app enabled bracketed paste, wrap multi-line text
+  // in ESC[200~ … ESC[201~ (inner end markers stripped) so it arrives as one
+  // paste instead of line-by-line execution.
   if (isMultilineText(text)) {
-    routeInput(paneId, text, false);
+    if (entry?.term.modes.bracketedPasteMode) {
+      routeInput(paneId, wrapBracketedPaste(text), false);
+    } else {
+      // Multi-line pastes are sent as raw input so each line executes in the
+      // shell. term.paste() would use bracketed-paste markers, which leave the
+      // lines sitting in the readline buffer instead of running them.
+      routeInput(paneId, text, false);
+    }
     return;
   }
-  entries.get(paneId)?.term.paste(text);
+  entry?.term.paste(text);
+}
+
+/** Handle a parsed OSC 9/777 notification for a pane (toast + native). */
+function handleOscNotification(paneId: string, notification: OscNotification): void {
+  const settings = useAppStore.getState().snapshot?.settings;
+  if (settings?.terminal.oscNotifications === false) return;
+  if (!oscLimiter.tryAcquire(paneId)) return;
+  useUiStore.getState().pushToast({
+    kind: "info",
+    title: notification.title,
+    ...(notification.body !== undefined ? { message: notification.body } : {}),
+  });
+  // Native notification only when unfocused + enabled in settings.
+  try {
+    if (
+      settings?.notifications.desktop &&
+      typeof Notification !== "undefined" &&
+      typeof document !== "undefined" &&
+      !document.hasFocus()
+    ) {
+      const native = new Notification(notification.title, {
+        body: notification.body ?? "",
+      });
+      (native as unknown as { show?: () => void }).show?.();
+    }
+  } catch {
+    // Native notifications are best-effort; the toast already surfaced.
+  }
 }
 
 export function getPaneSelection(paneId: string): string {

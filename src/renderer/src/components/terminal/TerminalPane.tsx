@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { getTerminalTheme } from "@shared/terminal-themes";
 import { useAppStore } from "../../state/app";
+import { useMetricsStore } from "../../state/metrics";
 import { useTerminalStore, type PaneState } from "../../state/terminal";
 import {
   attachPane,
@@ -79,6 +80,12 @@ export function TerminalPane({
   onToggleBroadcast,
 }: TerminalPaneProps) {
   const pane = useTerminalStore((s) => s.panes[paneId]);
+  const paneServerId = useTerminalStore((s) => s.panes[paneId]?.serverId);
+  // T10b (C17): last measured latency from the metrics runtime (no extra
+  // polling — the metrics store already refreshes it).
+  const latencyMs = useMetricsStore((s) =>
+    paneServerId ? (s.runtimeById[paneServerId]?.latencyMs ?? null) : null,
+  );
   const settingsFontSize = useAppStore((s) => s.snapshot?.settings.terminal.fontSize);
   const themeId = useAppStore((s) => s.snapshot?.settings.terminal.themeId);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -565,6 +572,9 @@ export function TerminalPane({
         <span aria-label={`State ${pane.status}`}>{pane.status}</span>
         <span>
           {pane.cols}×{pane.rows}
+        </span>
+        <span data-testid="pane-latency" aria-label="Last measured latency">
+          {latencyMs !== null ? `${Math.round(latencyMs)} ms` : "—"}
         </span>
         {pane.unread && <span className="term-pane__unread">unread output</span>}
       </footer>

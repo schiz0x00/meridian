@@ -405,3 +405,357 @@ export function clampFontSize(size: number): number {
 export function adjustedFontSize(current: number, delta: number): number {
   return clampFontSize(current + delta);
 }
+
+/* -------------------------------------------------------------------------- */
+/* Bracketed paste (T10b, C6-adjacent M2)                                      */
+/* -------------------------------------------------------------------------- */
+
+const BRACKETED_PASTE_START = "\x1b[200~";
+const BRACKETED_PASTE_END = "\x1b[201~";
+
+/**
+ * Wrap text for a remote app that enabled bracketed paste. Any embedded
+ * `ESC[201~` is stripped first so pasted content cannot terminate the paste
+ * early and inject following bytes as commands (paste injection).
+ */
+export function wrapBracketedPaste(text: string): string {
+  const cleaned = text.split(BRACKETED_PASTE_END).join("");
+  return `${BRACKETED_PASTE_START}${cleaned}${BRACKETED_PASTE_END}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Custom quick keys (T10b, C6): payload decoding                              */
+/* -------------------------------------------------------------------------- */
+
+export interface CustomQuickKeyLike {
+  id: string;
+  label: string;
+  payload: string;
+  literal?: boolean;
+}
+
+const FUNCTION_KEYS: Record<string, string> = {
+  f1: "\x1bOP",
+  f2: "\x1bOQ",
+  f3: "\x1bOR",
+  f4: "\x1bOS",
+  f5: "\x1b[15~",
+  f6: "\x1b[17~",
+  f7: "\x1b[18~",
+  f8: "\x1b[19~",
+  f9: "\x1b[20~",
+  f10: "\x1b[21~",
+  f11: "\x1b[23~",
+  f12: "\x1b[24~",
+};
+
+const CSI_KEYS: Record<string, string> = {
+  insert: "2",
+  delete: "3",
+  pageup: "5",
+  pagedown: "6",
+  home: "1",
+  end: "4",
+};
+
+const ARROW_KEYS: Record<string, string> = {
+  arrowup: "A",
+  arrowdown: "B",
+  arrowright: "C",
+  arrowleft: "D",
+};
+
+interface ChordMods {
+  ctrl: boolean;
+  alt: boolean;
+  meta: boolean;
+  shift: boolean;
+}
+
+function modifierParam(mods: ChordMods): number {
+  return (
+    1 +
+    (mods.shift ? 1 : 0) +
+    (mods.alt ? 2 : 0) +
+    (mods.ctrl ? 4 : 0) +
+    (mods.meta ? 8 : 0)
+  );
+}
+
+/** Sequence for a named (non-single-char) key under modifiers. */
+function namedKeySequence(key: string, mods: ChordMods): string | undefined {
+  const lower = key.toLowerCase();
+  const param = modifierParam(mods);
+  const modified = param > 1;
+
+  if (lower in FUNCTION_KEYS) {
+    const base = FUNCTION_KEYS[lower]!;
+    if (!modified) return base;
+    if (base.startsWith("\x1bO")) return `\x1b[1;${param}${base.slice(2)}`;
+    return `${base.slice(0, -1)};${param}~`;
+  }
+  if (lower in ARROW_KEYS) {
+    return modified
+      ? `\x1b[1;${param}${ARROW_KEYS[lower]}`
+      : `\x1b[${ARROW_KEYS[lower]}`;
+  }
+  if (lower in CSI_KEYS) {
+    return modified ? `\x1b[${CSI_KEYS[lower]};${param}~` : `\x1b[${CSI_KEYS[lower]}~`;
+  }
+  switch (lower) {
+    case "enter":
+    case "return":
+      return modified && mods.ctrl ? `\x1b[27;${param};13~` : "\r";
+    case "tab":
+      if (mods.shift && !mods.ctrl && !mods.alt && !mods.meta) return "\x1b[Z";
+      return modified ? `\x1b[27;${param};9~` : "\t";
+    case "escape":
+    case "esc":
+      return "\x1b";
+    case "backspace":
+      return mods.ctrl ? "\x08" : "\x7f";
+    case "space":
+      return mods.ctrl ? "\x00" : " ";
+    default:
+      return undefined;
+  }
+}
+
+function chordSequence(mods: ChordMods, key: string): string | undefined {
+  if (key.length > 1) return namedKeySequence(key, mods);
+  let out = key;
+  if (mods.ctrl) {
+    const mapped = controlCodeForChar(key);
+    if (mapped !== undefined) out = mapped;
+  } else if (mods.shift && /[a-z]/.test(key)) {
+    out = key.toUpperCase();
+  }
+  if (mods.alt || mods.meta) out = `\x1b${out}`;
+  return out;
+}
+
+/**
+ * Parse a chord such as `Ctrl+R`, `Alt+.`, `Ctrl+Alt+Delete`, `F5`.
+ * Returns undefined when the payload is not a chord.
+ */
+export function parseKeyChord(payload: string): string | undefined {
+  const trimmed = payload.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  // Bare named keys (F5, Enter, Tab, …) count as chords.
+  if (lower in FUNCTION_KEYS || lower in CSI_KEYS || lower in ARROW_KEYS) {
+    return namedKeySequence(trimmed, {
+      ctrl: false,
+      alt: false,
+      meta: false,
+      shift: false,
+    });
+  }
+  if (/^(enter|return|tab|escape|esc|backspace|space)$/i.test(lower)) {
+    return namedKeySequence(trimmed, {
+      ctrl: false,
+      alt: false,
+      meta: false,
+      shift: false,
+    });
+  }
+  const mods: ChordMods = { ctrl: false, alt: false, meta: false, shift: false };
+  let rest = trimmed;
+  let consumed = false;
+  for (;;) {
+    const match = /^(ctrl|alt|meta|shift)\+/i.exec(rest);
+    if (!match) break;
+    const name = match[1]!.toLowerCase();
+    if (name === "ctrl") mods.ctrl = true;
+    else if (name === "alt") mods.alt = true;
+    else if (name === "meta") mods.meta = true;
+    else mods.shift = true;
+    rest = rest.slice(match[0].length);
+    consumed = true;
+  }
+  if (!consumed || rest.length === 0) return undefined;
+  // `Ctrl++` means Ctrl plus the '+' key itself.
+  const key = rest === "+" ? "+" : rest;
+  if (
+    key.length > 1 &&
+    !(key.toLowerCase() in FUNCTION_KEYS) &&
+    !(key.toLowerCase() in CSI_KEYS) &&
+    !(key.toLowerCase() in ARROW_KEYS) &&
+    !/^(enter|return|tab|escape|esc|backspace|space)$/i.test(key)
+  ) {
+    return undefined;
+  }
+  return chordSequence(mods, key);
+}
+
+/** Decode `\n` `\r` `\t` `\e` `\\` and `\xNN` escapes; unknown stays literal. */
+export function decodeEscapedLiteral(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch !== "\\" || i + 1 >= text.length) {
+      out += ch;
+      continue;
+    }
+    const next = text[i + 1]!;
+    if (next === "n") {
+      out += "\n";
+      i += 1;
+    } else if (next === "r") {
+      out += "\r";
+      i += 1;
+    } else if (next === "t") {
+      out += "\t";
+      i += 1;
+    } else if (next === "e" || next === "E") {
+      out += "\x1b";
+      i += 1;
+    } else if (next === "\\") {
+      out += "\\";
+      i += 1;
+    } else if (next === "x") {
+      const hex = text.slice(i + 2, i + 4);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        out += String.fromCharCode(Number.parseInt(hex, 16));
+        i += 3;
+      } else {
+        out += ch;
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/**
+ * Resolve a custom quick-key payload to the exact bytes to send: literal
+ * keys verbatim, chords to their sequences, anything else as escaped text.
+ */
+export function decodeQuickKeyPayload(payload: string, literal = false): string {
+  if (literal) return payload;
+  const chord = parseKeyChord(payload);
+  if (chord !== undefined) return chord;
+  return decodeEscapedLiteral(payload);
+}
+
+export function decodeCustomQuickKey(key: CustomQuickKeyLike): string {
+  return decodeQuickKeyPayload(key.payload, key.literal ?? false);
+}
+
+/** Move a quick key up (−1) or down (+1); returns a new array. */
+export function moveQuickKey<T extends { id: string }>(
+  keys: readonly T[],
+  id: string,
+  direction: -1 | 1,
+): T[] {
+  const idx = keys.findIndex((k) => k.id === id);
+  if (idx < 0) return [...keys];
+  const target = idx + direction;
+  if (target < 0 || target >= keys.length) return [...keys];
+  const next = [...keys];
+  const [item] = next.splice(idx, 1);
+  next.splice(target, 0, item!);
+  return next;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Re-attach sequencing (T10b M1)                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface SeqChunk {
+  /** Stream byte offset where this chunk starts. */
+  seq: number;
+  data: Uint8Array;
+  /** True for a replay snapshot from `terminal.attach`. */
+  replay?: boolean;
+}
+
+/**
+ * Trim a chunk against the next expected stream offset. Returns the bytes
+ * still to write and the new expected offset, or null when the chunk is
+ * fully duplicated. A replay chunk may start ahead of `expected` (bytes
+ * before the retained window were already seen by the previous renderer);
+ * the gap is jumped.
+ */
+export function trimChunkToSeq(
+  expected: number,
+  chunk: SeqChunk,
+): { data: Uint8Array; nextExpected: number; skippedBytes: number } | null {
+  let start = expected;
+  if (chunk.replay && chunk.seq > start) start = chunk.seq;
+  const end = chunk.seq + chunk.data.byteLength;
+  if (end <= start) return null;
+  const offset = Math.max(0, start - chunk.seq);
+  return {
+    data: offset === 0 ? chunk.data : chunk.data.subarray(offset),
+    nextExpected: end,
+    // Bytes before `start` that this chunk does not cover (a truncated
+    // replay window, or the already-written prefix of a straddler).
+    skippedBytes: offset,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* OSC notifications (T10b, C14): parsing, sanitising, rate limiting           */
+/* -------------------------------------------------------------------------- */
+
+export const OSC_TEXT_MAX_CHARS = 200;
+
+export interface OscNotification {
+  title: string;
+  body?: string;
+}
+
+/** Strip control characters (C0, DEL, C1) and cap length. */
+export function sanitizeOscText(text: string, max = OSC_TEXT_MAX_CHARS): string {
+  let out = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) continue;
+    out += ch;
+  }
+  return out.trim().slice(0, max);
+}
+
+/** OSC 9: `ESC ] 9 ; <text> BEL` — the handler param is the text itself. */
+export function parseOsc9(params: string): OscNotification | null {
+  const title = sanitizeOscText(params);
+  return title ? { title } : null;
+}
+
+/** OSC 777: `ESC ] 777 ; notify ; <title> ; <body>` (body may contain ';'). */
+export function parseOsc777(params: string): OscNotification | null {
+  const parts = params.split(";");
+  if (parts[0] !== "notify") return null;
+  const title = sanitizeOscText(parts[1] ?? "");
+  if (!title) return null;
+  const body = sanitizeOscText(parts.slice(2).join(";"));
+  return body ? { title, body } : { title };
+}
+
+/** Per-pane rate limiter: at most one notification per interval. */
+export class OscRateLimiter {
+  private readonly lastByKey = new Map<string, number>();
+  private readonly intervalMs: number;
+  private readonly now: () => number;
+
+  constructor(intervalMs = 1000, now: () => number = () => Date.now()) {
+    this.intervalMs = intervalMs;
+    this.now = now;
+  }
+
+  /** True when a notification for `key` may proceed now. */
+  tryAcquire(key: string): boolean {
+    const t = this.now();
+    const last = this.lastByKey.get(key);
+    if (last !== undefined && t - last < this.intervalMs) return false;
+    this.lastByKey.set(key, t);
+    return true;
+  }
+
+  clear(key?: string): void {
+    if (key === undefined) this.lastByKey.clear();
+    else this.lastByKey.delete(key);
+  }
+}

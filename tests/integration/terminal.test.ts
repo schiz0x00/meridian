@@ -590,4 +590,280 @@ describe("TerminalService against real sshd", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  // ------------------------------------------------------------------------
+  // T10b: re-attach replay, ended tombstones, session presets
+  // ------------------------------------------------------------------------
+
+  it(
+    "attach returns the bounded replay, then live data continues with no duplication or loss (200k lines)",
+    async () => {
+      env = createTestEnv();
+      const h = makeHarness(env);
+      const { serverId } = await setupServer(h);
+      const session = await openOk(h, serverId);
+
+      await h.terminal.write(session.id, "echo before-attach-marker\n");
+      await h.waitForOutput(session.id, "before-attach-marker");
+
+      await h.terminal.write(session.id, "seq 1 200000; echo seq-done-marker\n");
+      // Keep acking so flow control cannot stall the burst. Wait for the
+      // real final seq line (the echoed command contains "200000;" instead).
+      const deadline = Date.now() + 50_000;
+      while (Date.now() < deadline) {
+        await h.terminal.ack(session.id, h.outputBytes(session.id));
+        if (h.outputTextFor(session.id).includes("200000\r\nseq-done-marker")) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      expect(h.outputTextFor(session.id)).toContain("200000\r\nseq-done-marker");
+      const liveBytesAtAttach = h.outputBytes(session.id);
+
+      const att = h.terminal.attach(session.id);
+      expect(att.session.id).toBe(session.id);
+      expect(att.replay.byteLength).toBeLessThanOrEqual(256 * 1024);
+      expect(att.replayStartSeq + att.replay.byteLength).toBe(att.replayEndSeq);
+      expect(att.replayEndSeq).toBeGreaterThan(liveBytesAtAttach - 256 * 1024);
+      const replayText = new TextDecoder().decode(att.replay);
+      // Tail of the stream, in order, ending at the completion marker.
+      expect(replayText).toContain("seq-done-marker");
+      const tailNumbers = ["199998", "199999", "200000"];
+      let lastIdx = -1;
+      for (const n of tailNumbers) {
+        const idx = replayText.indexOf(n);
+        expect(idx).toBeGreaterThan(lastIdx);
+        lastIdx = idx;
+      }
+
+      // Live data after attach arrives via the sink; the replay snapshot
+      // (taken before it was produced) must not contain it — no duplication
+      // across the attach boundary, and seq ranges stay contiguous.
+      expect(replayText).not.toContain("after-attach-marker");
+      await h.terminal.write(session.id, "echo after-attach-marker\n");
+      // Poll until the marker output has arrived and the stream settles
+      // (zsh redraws the command line several times, so exact counts vary).
+      const markerDeadline = Date.now() + 20_000;
+      let lastBytes = -1;
+      let stablePolls = 0;
+      while (Date.now() < markerDeadline && stablePolls < 3) {
+        await h.terminal.ack(session.id, h.outputBytes(session.id));
+        await new Promise((r) => setTimeout(r, 300));
+        const nowBytes = h.outputBytes(session.id);
+        if (
+          nowBytes === lastBytes &&
+          h.outputTextFor(session.id).includes("after-attach-marker")
+        ) {
+          stablePolls += 1;
+        } else {
+          stablePolls = 0;
+        }
+        lastBytes = nowBytes;
+      }
+      await h.terminal.ack(session.id, h.outputBytes(session.id));
+      const fullText = h.outputTextFor(session.id);
+      expect(fullText).toContain("after-attach-marker");
+      expect(fullText).toContain("200000\r\nseq-done-marker");
+
+      // A second attach covers the marker and continues contiguously.
+      const att2 = h.terminal.attach(session.id);
+      expect(att2.replayEndSeq).toBeGreaterThan(att.replayEndSeq);
+      expect(new TextDecoder().decode(att2.replay)).toContain("after-attach-marker");
+
+      await h.terminal.close(session.id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // Review round 1: flood spanning a simulated lock hold. The sink holds
+  // every chunk (and therefore acks nothing, exactly like the IPC gate
+  // while locked) until attach() has captured the replay, then releases.
+  // Five hold durations catch timing-dependent loss/duplication.
+  it("flood across a held sink: replay + live is a byte-exact suffix, nothing lost or duplicated", async () => {
+    env = createTestEnv();
+    const h = makeHarness(env);
+    const { serverId } = await setupServer(h);
+
+    let holding = true;
+    const stashed: Uint8Array[] = [];
+    const delivered: Uint8Array[] = [];
+    const term = new TerminalService({
+      store: env.store,
+      connectionManager: h.connectionManager,
+      logger: noopLogger,
+      emit: () => {},
+      sendData: (_sessionId, bytes) => {
+        if (holding) stashed.push(Uint8Array.from(bytes));
+        else delivered.push(Uint8Array.from(bytes));
+      },
+    });
+    cleanups.push(() => term.shutdown());
+
+    const deliveredBytes = (): number =>
+      delivered.reduce((n, c) => n + c.byteLength, 0);
+    const deliveredText = (): string =>
+      new TextDecoder().decode(Buffer.concat(delivered.map((c) => Buffer.from(c))));
+
+    for (const holdMs of [100, 500, 1000, 2000, 4000]) {
+      holding = true;
+      stashed.length = 0;
+      delivered.length = 0;
+      const session = await term.open({ serverId, cols: 120, rows: 40 });
+      const startedAt = Date.now();
+      await term.write(
+        session.id,
+        "seq 1 200000 | sed 's/$/ flood/'; echo flood-done-42\n",
+      );
+
+      // Hold until the duration elapses AND at least 1 MB was produced
+      // (replay buffer wraps several times; flow control engages).
+      let att = term.attach(session.id);
+      while (Date.now() - startedAt < holdMs || att.replayEndSeq < 1_000_000) {
+        await new Promise((r) => setTimeout(r, 100));
+        att = term.attach(session.id);
+        expect(Date.now() - startedAt).toBeLessThan(20_000);
+      }
+      expect(att.replayStartSeq).toBeGreaterThan(0);
+      expect(att.replayEndSeq).toBeGreaterThanOrEqual(1_000_000);
+      expect(att.replayStartSeq + att.replay.byteLength).toBe(att.replayEndSeq);
+      expect(att.replay.byteLength).toBeLessThanOrEqual(256 * 1024);
+
+      // Release the hold (gate flush) and ack everything as it arrives.
+      holding = false;
+      delivered.push(...stashed.splice(0));
+      let acked = 0;
+      let lastEnd = -1;
+      let stablePolls = 0;
+      while (Date.now() - startedAt < 15_000 && stablePolls < 3) {
+        const total = deliveredBytes();
+        if (total > acked) {
+          await term.ack(session.id, total - acked);
+          acked = total;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+        const end = term.attach(session.id).replayEndSeq;
+        if (end === lastEnd && deliveredText().includes("flood-done-42")) {
+          stablePolls += 1;
+        } else {
+          stablePolls = 0;
+        }
+        lastEnd = end;
+      }
+      expect(Date.now() - startedAt).toBeLessThan(15_000);
+      const final = term.attach(session.id);
+      expect(final.replayEndSeq).toBe(lastEnd);
+
+      const full = Buffer.concat(delivered.map((c) => Buffer.from(c)));
+      expect(full.byteLength).toBe(final.replayEndSeq);
+      // Replay is the byte-exact slice [replayStartSeq, replayEndSeq) of
+      // the full stream, and replay + live-after-replayEnd is the exact
+      // suffix from replayStartSeq — no range delivered twice, none lost.
+      const replaySlice = full.subarray(att.replayStartSeq, att.replayEndSeq);
+      expect(Buffer.from(att.replay).equals(replaySlice)).toBe(true);
+      const suffix = Buffer.concat([
+        Buffer.from(att.replay),
+        full.subarray(att.replayEndSeq),
+      ]);
+      expect(suffix.equals(full.subarray(att.replayStartSeq))).toBe(true);
+
+      const suffixText = suffix.toString("utf8");
+      expect(suffixText).toContain("flood-done-42");
+      const nums = [...suffixText.matchAll(/(\d+) flood/g)].map((m) => Number(m[1]));
+      expect(nums.length).toBeGreaterThan(1000);
+      expect(nums[nums.length - 1]).toBe(200000);
+      // The replay window can start mid-line, so the first parsed number
+      // may be a truncated prefix of the real line number; contiguity is
+      // asserted from the second complete line onward.
+      for (let i = 2; i < nums.length; i++) {
+        expect(nums[i]).toBe(nums[i - 1]! + 1);
+      }
+      // And the full delivered stream is contiguous 1..200000.
+      const allNums = [...deliveredText().matchAll(/(\d+) flood/g)].map((m) =>
+        Number(m[1]),
+      );
+      expect(allNums[0]).toBe(1);
+      expect(allNums[allNums.length - 1]).toBe(200000);
+      for (let i = 1; i < allNums.length; i++) {
+        expect(allNums[i]).toBe(allNums[i - 1]! + 1);
+      }
+
+      await term.close(session.id);
+    }
+  }, 300_000);
+
+  it(
+    "a session that ends keeps a tombstone attachable once with its exit state",
+    async () => {
+      env = createTestEnv();
+      const h = makeHarness(env);
+      const { serverId } = await setupServer(h);
+      const session = await openOk(h, serverId);
+
+      await h.terminal.write(session.id, "echo tombstone-marker\n");
+      await h.waitForOutput(session.id, "tombstone-marker");
+      await h.terminal.write(session.id, "exit\n");
+      const exit = await h.waitForExit(session.id);
+      expect(exit.reason).toBe("closed");
+
+      // Live-only list contract unchanged; tombstone visible via list(true).
+      expect(h.terminal.list().map((s) => s.id)).not.toContain(session.id);
+      const withEnded = h.terminal.list(true);
+      const tomb = withEnded.find((s) => s.id === session.id);
+      expect(tomb?.status).toBe("closed");
+      expect(tomb?.exitReason).toBe("closed");
+
+      const att = h.terminal.attach(session.id);
+      expect(att.session.status).toBe("closed");
+      expect(new TextDecoder().decode(att.replay)).toContain("tombstone-marker");
+
+      // Attach consumes the tombstone.
+      expect(() => h.terminal.attach(session.id)).toThrowError(
+        expect.objectContaining({ code: "NOT_FOUND" }),
+      );
+      await expect(h.terminal.close(session.id)).resolves.toBeUndefined();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "session preset: hostile names are rejected before opening; tmux preset leaves a usable shell",
+    async () => {
+      env = createTestEnv();
+      const h = makeHarness(env);
+      const { serverId } = await setupServer(h);
+
+      await expect(
+        h.terminal.open({
+          serverId,
+          cols: 80,
+          rows: 24,
+          sessionMode: "tmux",
+          sessionName: "x; echo pwned",
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION" });
+      await expect(
+        h.terminal.open({
+          serverId,
+          cols: 80,
+          rows: 24,
+          sessionMode: "zellij",
+          sessionName: "$(reboot)",
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION" });
+      expect(h.terminal.list()).toHaveLength(0);
+
+      // tmux may or may not exist on the fixture host: either way the shell
+      // stays usable (its own error, or a live tmux session).
+      const session = await h.terminal.open({
+        serverId,
+        cols: 80,
+        rows: 24,
+        sessionMode: "tmux",
+        sessionName: "meridian",
+      });
+      await new Promise((r) => setTimeout(r, 500));
+      await h.terminal.write(session.id, "echo preset-shell-ok\n");
+      await h.waitForOutput(session.id, "preset-shell-ok");
+      await h.terminal.close(session.id);
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

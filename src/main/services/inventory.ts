@@ -670,6 +670,12 @@ export class InventoryService {
       ...(input.startupScript !== undefined
         ? { startupScript: input.startupScript }
         : {}),
+      ...(input.terminalSessionMode !== undefined
+        ? { terminalSessionMode: input.terminalSessionMode }
+        : {}),
+      ...(input.terminalSessionName !== undefined
+        ? { terminalSessionName: input.terminalSessionName }
+        : {}),
       sftpDefaultDir: input.sftpDefaultDir,
       metricsEnabled: input.metricsEnabled,
       containersEnabled: input.containersEnabled,
@@ -825,6 +831,16 @@ export class InventoryService {
       ...(input.startupScript !== undefined
         ? { startupScript: input.startupScript }
         : {}),
+      ...(input.terminalSessionMode !== undefined
+        ? { terminalSessionMode: input.terminalSessionMode }
+        : existing?.terminalSessionMode !== undefined
+          ? { terminalSessionMode: existing.terminalSessionMode }
+          : {}),
+      ...(input.terminalSessionName !== undefined
+        ? { terminalSessionName: input.terminalSessionName }
+        : existing?.terminalSessionName !== undefined
+          ? { terminalSessionName: existing.terminalSessionName }
+          : {}),
       sftpDefaultDir: input.sftpDefaultDir,
       metricsEnabled: input.metricsEnabled,
       containersEnabled: input.containersEnabled,

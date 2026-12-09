@@ -3,6 +3,7 @@ import type {
   AuthType,
   ContainerRuntime,
   ServerSnapshot,
+  TerminalSessionMode,
   TerminalType,
 } from "@shared/types";
 import { broadcastFieldError, macFieldError, normalizeMac } from "./networking";
@@ -38,6 +39,9 @@ export interface ServerFormState {
   failoverPort: string;
   failoverJumpServerId: string;
   startupScript: string;
+  /** T10b: per-server terminal session preset. */
+  terminalSessionMode: TerminalSessionMode;
+  terminalSessionName: string;
   sftpDefaultDir: string;
   metricsEnabled: boolean;
   containersEnabled: boolean;
@@ -110,6 +114,8 @@ export function createDefaultServerForm(): ServerFormState {
     failoverPort: "",
     failoverJumpServerId: "",
     startupScript: "",
+    terminalSessionMode: "plain",
+    terminalSessionName: "",
     sftpDefaultDir: "/",
     metricsEnabled: true,
     containersEnabled: false,
@@ -151,6 +157,8 @@ export function serverFormFromSnapshot(server: ServerSnapshot): ServerFormState 
     failoverPort: server.failover ? String(server.failover.port) : "",
     failoverJumpServerId: server.failover?.jumpServerId ?? "",
     startupScript: server.startupScript ?? "",
+    terminalSessionMode: server.terminalSessionMode ?? "plain",
+    terminalSessionName: server.terminalSessionName ?? "",
     sftpDefaultDir: server.sftpDefaultDir || "/",
     metricsEnabled: server.metricsEnabled,
     containersEnabled: server.containersEnabled,
@@ -250,6 +258,13 @@ export function toServerInput(state: ServerFormState): ServerInput {
   }
   if (startupScript.trim()) {
     input.startupScript = startupScript;
+  }
+  // T10b preset: plain is the default (omitted); a name is only meaningful
+  // with tmux/zellij and is validated by the shared schema.
+  if (state.terminalSessionMode !== "plain") {
+    input.terminalSessionMode = state.terminalSessionMode;
+    const sessionName = state.terminalSessionName.trim();
+    if (sessionName) input.terminalSessionName = sessionName;
   }
   if (wolMac) {
     input.wolMac = normalizeMac(wolMac) ?? wolMac;
@@ -378,6 +393,15 @@ export function validateServerForm(
         errors[`customMetrics.${i}.${key}`] = "Threshold must be a number";
       }
     }
+  }
+
+  if (
+    state.terminalSessionMode !== "plain" &&
+    state.terminalSessionName.trim() &&
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(state.terminalSessionName.trim())
+  ) {
+    errors.terminalSessionName =
+      "Session name must be 1-32 letters, digits, '_' or '-'";
   }
 
   if (!state.sftpDefaultDir.trim()) {

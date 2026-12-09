@@ -30,6 +30,13 @@ export const terminalTypeSchema = z.enum(["ssh", "mosh"]);
 /* Settings                                                                    */
 /* -------------------------------------------------------------------------- */
 
+export const customQuickKeySchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().trim().min(1).max(64),
+  payload: z.string().min(1).max(512),
+  literal: z.boolean().optional(),
+});
+
 export const terminalSettingsSchema = z.object({
   fontFamily: z.string().min(1).max(120),
   fontSize: z.number().int().min(6).max(40),
@@ -37,6 +44,9 @@ export const terminalSettingsSchema = z.object({
   cursorStyle: z.enum(["block", "bar", "underline"]),
   cursorBlink: z.boolean(),
   scrollback: z.number().int().min(0).max(200_000),
+  /* T10b (additive optional so pre-T10b stored settings still validate). */
+  quickKeys: z.array(customQuickKeySchema).max(24).optional(),
+  oscNotifications: z.boolean().optional(),
 });
 
 export const monitoringSettingsSchema = z.object({
@@ -137,6 +147,16 @@ export const serverInputSchema = z.object({
   proxyId: idSchema.optional(),
   failover: failoverTargetSchema.optional(),
   startupScript: z.string().max(20_000).optional(),
+  /* T10b (additive): per-server terminal session preset. The name regex is
+   * the injection barrier: only shell-safe characters reach the command. */
+  terminalSessionMode: z.enum(["plain", "tmux", "zellij"]).optional(),
+  terminalSessionName: z
+    .string()
+    .regex(
+      /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/,
+      "Session name must be 1-32 letters, digits, '_' or '-'",
+    )
+    .optional(),
   sftpDefaultDir: z
     .string()
     .min(1)
@@ -537,7 +557,20 @@ export const terminalOpenSchema = z.object({
   serverId: idSchema,
   cols: terminalColsSchema,
   rows: terminalRowsSchema,
+  /* T10b (additive): per-open preset override; defaults to the server
+   * profile's preset (plain shell when unset). */
+  sessionMode: z.enum(["plain", "tmux", "zellij"]).optional(),
+  sessionName: z
+    .string()
+    .regex(
+      /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/,
+      "Session name must be 1-32 letters, digits, '_' or '-'",
+    )
+    .optional(),
 });
+
+/** T10b: re-attach to a live (or just-ended) session and fetch its replay. */
+export const terminalAttachSchema = z.object({ sessionId: idSchema });
 
 export const terminalWriteSchema = z.object({
   sessionId: idSchema,
@@ -567,6 +600,7 @@ export type TerminalWriteInput = z.infer<typeof terminalWriteSchema>;
 export type TerminalResizeInput = z.infer<typeof terminalResizeSchema>;
 export type TerminalSessionIdInput = z.infer<typeof terminalSessionIdSchema>;
 export type TerminalAckInput = z.infer<typeof terminalAckSchema>;
+export type TerminalAttachInput = z.infer<typeof terminalAttachSchema>;
 
 /* -------------------------------------------------------------------------- */
 /* Alerts                                                                      */

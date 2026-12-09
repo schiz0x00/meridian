@@ -286,17 +286,22 @@ const api: MeridianApi = {
       invoke(IPC.terminalResize, { sessionId, cols, rows }),
     close: (sessionId: string) => invoke(IPC.terminalClose, { sessionId }),
     list: () => invoke(IPC.terminalList, undefined),
+    attach: (sessionId: string) => invoke(IPC.terminalAttach, { sessionId }),
     ack: (sessionId: string, bytes: number) =>
       invoke(IPC.terminalAck, { sessionId, bytes }),
-    onData: (listener: (sessionId: string, data: Uint8Array) => void): (() => void) => {
+    onData: (
+      listener: (sessionId: string, data: Uint8Array, seq?: number) => void,
+    ): (() => void) => {
       const handler = (
         _event: IpcRendererEvent,
         sessionId: unknown,
         data: unknown,
+        seq: unknown,
       ): void => {
         if (typeof sessionId !== "string") return;
         const bytes = toUint8Array(data);
-        if (bytes) listener(sessionId, bytes);
+        if (bytes)
+          listener(sessionId, bytes, typeof seq === "number" ? seq : undefined);
       };
       ipcRenderer.on(TERMINAL_DATA_CHANNEL, handler);
       return () => {

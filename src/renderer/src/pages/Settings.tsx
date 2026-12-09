@@ -33,6 +33,7 @@ import {
   type SettingsSection,
 } from "../lib/router";
 import { PasscodeSettings } from "../components/security/PasscodeSettings";
+import { QuickKeyEditor } from "../components/terminal/QuickKeyEditor";
 import { BackupSettings } from "../components/security/BackupSettings";
 import { ProviderManager } from "../components/assistant/ProviderManager";
 import { ProxyProfiles } from "../components/settings/ProxyProfiles";
@@ -401,6 +402,8 @@ function MonitoringSection() {
 
 function TerminalSection() {
   const settings = useAppStore((s) => s.snapshot?.settings);
+  const snippetsStored = useAppStore((s) => s.snapshot?.snippets);
+  const snippets = snippetsStored ?? [];
   const { push, saved } = useUpdate();
   const themes = useMemo(() => listTerminalThemes(), []);
   if (!settings) return null;
@@ -408,177 +411,211 @@ function TerminalSection() {
   const activeTheme = themes.find((th) => th.id === t.themeId) ?? themes[0]!;
 
   return (
-    <Card>
-      <SectionHeader
-        eyebrow="Terminal"
-        title="Appearance"
-        actions={<SavedIndicator saved={saved} />}
-      />
-      <div className="settings-form">
-        <Field label="Font family">
-          {(p) => (
-            <Select
-              {...p}
-              label="Font family"
-              hideLabel
-              value={t.fontFamily}
-              onChange={(v) => void push({ terminal: { fontFamily: v } })}
-              options={FONT_FAMILIES.map((f) => ({ value: f, label: f }))}
-              searchThreshold={99}
-            />
-          )}
-        </Field>
-
-        <Field label="Font size" help="6–40 px.">
-          {(p) => (
-            <Input
-              {...p}
-              type="number"
-              min={6}
-              max={40}
-              value={t.fontSize}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 6 && v <= 40)
-                  void push({ terminal: { fontSize: Math.round(v) } });
-              }}
-            />
-          )}
-        </Field>
-
-        <Field
-          label="Terminal theme"
-          help="Applies immediately to every open terminal."
-        >
-          {(p) => (
-            <span data-testid="settings-terminal-theme">
+    <>
+      <Card>
+        <SectionHeader
+          eyebrow="Terminal"
+          title="Appearance"
+          actions={<SavedIndicator saved={saved} />}
+        />
+        <div className="settings-form">
+          <Field label="Font family">
+            {(p) => (
               <Select
                 {...p}
-                label="Terminal theme"
+                label="Font family"
                 hideLabel
-                value={t.themeId}
-                onChange={(v) => void push({ terminal: { themeId: v } })}
-                options={themes.map((th) => ({
-                  value: th.id,
-                  label: th.name,
-                  description: th.family,
-                }))}
-                searchThreshold={6}
+                value={t.fontFamily}
+                onChange={(v) => void push({ terminal: { fontFamily: v } })}
+                options={FONT_FAMILIES.map((f) => ({ value: f, label: f }))}
+                searchThreshold={99}
               />
-            </span>
-          )}
-        </Field>
+            )}
+          </Field>
 
-        <Field label="Cursor style">
-          {(p) => (
-            <Select
-              {...p}
-              label="Cursor style"
-              hideLabel
-              value={t.cursorStyle}
-              onChange={(v) =>
-                void push({
-                  terminal: { cursorStyle: v as "block" | "bar" | "underline" },
-                })
-              }
-              options={[
-                { value: "block", label: "Block" },
-                { value: "bar", label: "Bar" },
-                { value: "underline", label: "Underline" },
-              ]}
-            />
-          )}
-        </Field>
+          <Field label="Font size" help="6–40 px.">
+            {(p) => (
+              <Input
+                {...p}
+                type="number"
+                min={6}
+                max={40}
+                value={t.fontSize}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 6 && v <= 40)
+                    void push({ terminal: { fontSize: Math.round(v) } });
+                }}
+              />
+            )}
+          </Field>
 
-        <div className="settings-row">
-          <div>
-            <div className="field__label">Cursor blink</div>
-          </div>
-          <Switch
-            checked={t.cursorBlink}
-            onChange={(v) => void push({ terminal: { cursorBlink: v } })}
-            aria-label="Cursor blink"
-          />
-        </div>
-
-        <Field label="Scrollback" help="Lines retained (0–200000).">
-          {(p) => (
-            <Input
-              {...p}
-              type="number"
-              min={0}
-              max={200000}
-              value={t.scrollback}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 0)
-                  void push({ terminal: { scrollback: Math.round(v) } });
-              }}
-            />
-          )}
-        </Field>
-
-        {/* Live preview */}
-        <div className="term-preview" aria-label="Terminal preview">
-          <div className="term-preview__bar">
-            <span className="status-dot status-dot--nominal" aria-hidden="true" />
-            <span className="mono small">preview</span>
-          </div>
-          <div
-            className="term-preview__screen mono"
-            style={{
-              background: activeTheme.theme.background ?? "#08090B",
-              color: activeTheme.theme.foreground ?? "#F3F1EC",
-              fontFamily: `"${t.fontFamily}", monospace`,
-              fontSize: t.fontSize,
-            }}
+          <Field
+            label="Terminal theme"
+            help="Applies immediately to every open terminal."
           >
-            <div>
-              <span style={{ color: activeTheme.theme.green ?? "#57D6B2" }}>$</span> ssh
-              deploy@edge-01 -p 22
-            </div>
-            <div>
-              <span style={{ color: activeTheme.theme.blue ?? "#72A7FF" }}>→</span>{" "}
-              Connected to edge-01
-            </div>
-            <div>
-              <span style={{ color: activeTheme.theme.yellow ?? "#F5B544" }}>!</span> No
-              telemetry yet
-            </div>
-            <div>
-              <span style={{ color: activeTheme.theme.cursor ?? "#FF6B3D" }}>
-                {t.cursorStyle === "block" ? "█" : t.cursorStyle === "bar" ? "▏" : "▁"}
-              </span>
-            </div>
-          </div>
-          <div className="term-preview__swatches">
-            {(
-              [
-                "background",
-                "foreground",
-                "cursor",
-                "red",
-                "green",
-                "yellow",
-                "blue",
-                "magenta",
-                "cyan",
-              ] as const
-            ).map((k) => {
-              const color = activeTheme.theme[k];
-              return color ? (
-                <span
-                  key={k}
-                  className="swatch"
-                  style={{ background: color }}
-                  title={`${k}: ${color}`}
+            {(p) => (
+              <span data-testid="settings-terminal-theme">
+                <Select
+                  {...p}
+                  label="Terminal theme"
+                  hideLabel
+                  value={t.themeId}
+                  onChange={(v) => void push({ terminal: { themeId: v } })}
+                  options={themes.map((th) => ({
+                    value: th.id,
+                    label: th.name,
+                    description: th.family,
+                  }))}
+                  searchThreshold={6}
                 />
-              ) : null;
-            })}
+              </span>
+            )}
+          </Field>
+
+          <Field label="Cursor style">
+            {(p) => (
+              <Select
+                {...p}
+                label="Cursor style"
+                hideLabel
+                value={t.cursorStyle}
+                onChange={(v) =>
+                  void push({
+                    terminal: { cursorStyle: v as "block" | "bar" | "underline" },
+                  })
+                }
+                options={[
+                  { value: "block", label: "Block" },
+                  { value: "bar", label: "Bar" },
+                  { value: "underline", label: "Underline" },
+                ]}
+              />
+            )}
+          </Field>
+
+          <div className="settings-row">
+            <div>
+              <div className="field__label">Cursor blink</div>
+            </div>
+            <Switch
+              checked={t.cursorBlink}
+              onChange={(v) => void push({ terminal: { cursorBlink: v } })}
+              aria-label="Cursor blink"
+            />
+          </div>
+
+          <Field label="Scrollback" help="Lines retained (0–200000).">
+            {(p) => (
+              <Input
+                {...p}
+                type="number"
+                min={0}
+                max={200000}
+                value={t.scrollback}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 0)
+                    void push({ terminal: { scrollback: Math.round(v) } });
+                }}
+              />
+            )}
+          </Field>
+
+          {/* Live preview */}
+          <div className="term-preview" aria-label="Terminal preview">
+            <div className="term-preview__bar">
+              <span className="status-dot status-dot--nominal" aria-hidden="true" />
+              <span className="mono small">preview</span>
+            </div>
+            <div
+              className="term-preview__screen mono"
+              style={{
+                background: activeTheme.theme.background ?? "#08090B",
+                color: activeTheme.theme.foreground ?? "#F3F1EC",
+                fontFamily: `"${t.fontFamily}", monospace`,
+                fontSize: t.fontSize,
+              }}
+            >
+              <div>
+                <span style={{ color: activeTheme.theme.green ?? "#57D6B2" }}>$</span>{" "}
+                ssh deploy@edge-01 -p 22
+              </div>
+              <div>
+                <span style={{ color: activeTheme.theme.blue ?? "#72A7FF" }}>→</span>{" "}
+                Connected to edge-01
+              </div>
+              <div>
+                <span style={{ color: activeTheme.theme.yellow ?? "#F5B544" }}>!</span>{" "}
+                No telemetry yet
+              </div>
+              <div>
+                <span style={{ color: activeTheme.theme.cursor ?? "#FF6B3D" }}>
+                  {t.cursorStyle === "block"
+                    ? "█"
+                    : t.cursorStyle === "bar"
+                      ? "▏"
+                      : "▁"}
+                </span>
+              </div>
+            </div>
+            <div className="term-preview__swatches">
+              {(
+                [
+                  "background",
+                  "foreground",
+                  "cursor",
+                  "red",
+                  "green",
+                  "yellow",
+                  "blue",
+                  "magenta",
+                  "cyan",
+                ] as const
+              ).map((k) => {
+                const color = activeTheme.theme[k];
+                return color ? (
+                  <span
+                    key={k}
+                    className="swatch"
+                    style={{ background: color }}
+                    title={`${k}: ${color}`}
+                  />
+                ) : null;
+              })}
+            </div>
           </div>
         </div>
-      </div>
-    </Card>
+      </Card>
+      <Card>
+        <SectionHeader
+          eyebrow="Terminal"
+          title="Quick keys & notifications"
+          actions={<SavedIndicator saved={saved} />}
+        />
+        <div className="settings-form">
+          <QuickKeyEditor
+            quickKeys={t.quickKeys ?? []}
+            snippets={snippets}
+            onChange={(quickKeys) => void push({ terminal: { quickKeys } })}
+          />
+          <div className="settings-row">
+            <div>
+              <div className="field__label">OSC notifications</div>
+              <div className="field__help">
+                Show a toast (and a native notification when unfocused) when a remote
+                application sends OSC 9 or OSC 777.
+              </div>
+            </div>
+            <Switch
+              checked={t.oscNotifications ?? true}
+              onChange={(v) => void push({ terminal: { oscNotifications: v } })}
+              aria-label="OSC notifications"
+            />
+          </div>
+        </div>
+      </Card>
+    </>
   );
 }
 
