@@ -572,6 +572,35 @@ export const sftpUploadSchema = z.object({
   remoteDir: remotePathSchema,
 });
 
+/**
+ * Absolute local path: POSIX (`/…`), Windows drive (`C:\…` / `C:/…`) or UNC
+ * (`\\server\share\…`). The handler additionally stats every path and only
+ * uploads regular files.
+ */
+export function isAbsoluteLocalPath(value: string): boolean {
+  return (
+    value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\")
+  );
+}
+
+export const localPathSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((v) => !v.includes("\0"), {
+    message: "Local path must not contain NUL",
+  })
+  .refine(isAbsoluteLocalPath, {
+    message: "Local path must be absolute",
+  });
+
+/** Drag-and-drop upload (T5c): 1–200 absolute local paths. */
+export const sftpUploadPathsSchema = z.object({
+  serverId: idSchema,
+  remoteDir: remotePathSchema,
+  paths: z.array(localPathSchema).min(1).max(200),
+});
+
 export const sftpDownloadSchema = z.object({
   serverId: idSchema,
   remotePath: remotePathSchema,
@@ -589,6 +618,7 @@ export type SftpChmodInput = z.infer<typeof sftpChmodSchema>;
 export type SftpReadTextInput = z.infer<typeof sftpReadTextSchema>;
 export type SftpWriteTextInput = z.infer<typeof sftpWriteTextSchema>;
 export type SftpUploadInput = z.infer<typeof sftpUploadSchema>;
+export type SftpUploadPathsInput = z.infer<typeof sftpUploadPathsSchema>;
 export type SftpDownloadInput = z.infer<typeof sftpDownloadSchema>;
 export type SftpCancelTransferInput = z.infer<typeof sftpCancelTransferSchema>;
 

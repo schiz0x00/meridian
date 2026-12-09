@@ -45,6 +45,7 @@ import type {
   BackupExportResult,
   BackupImportResult,
   MeridianApi,
+  SftpUploadPathsResult,
   WindowAction,
   WindowActionResult,
 } from "@shared/ipc";
@@ -355,6 +356,13 @@ export const api = {
     },
     upload(serverId: string, remoteDir: string): Promise<TransferSnapshot[]> {
       return call(() => bridge().sftp.upload(serverId, remoteDir));
+    },
+    uploadDropped(
+      serverId: string,
+      remoteDir: string,
+      files: File[],
+    ): Promise<SftpUploadPathsResult> {
+      return call(() => bridge().sftp.uploadDropped(serverId, remoteDir, files));
     },
     download(serverId: string, remotePath: string): Promise<TransferSnapshot | null> {
       return call(() => bridge().sftp.download(serverId, remotePath));

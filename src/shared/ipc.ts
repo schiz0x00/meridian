@@ -139,6 +139,7 @@ export const IPC = {
   sftpReadText: "sftp:readText",
   sftpWriteText: "sftp:writeText",
   sftpUpload: "sftp:upload",
+  sftpUploadPaths: "sftp:uploadPaths",
   sftpDownload: "sftp:download",
   sftpTransfers: "sftp:transfers",
   sftpCancelTransfer: "sftp:cancelTransfer",
@@ -378,6 +379,18 @@ export interface BackupExportResult {
   path?: string;
 }
 
+/** One dropped path the main process refused to upload (T5c). */
+export interface SftpUploadSkipped {
+  name: string;
+  reason: string;
+}
+
+/** Result of a drag-and-drop upload (T5c): queued transfers + skipped items. */
+export interface SftpUploadPathsResult {
+  transfers: TransferSnapshot[];
+  skipped: SftpUploadSkipped[];
+}
+
 export interface BackupImportCounts {
   servers: number;
   groups: number;
@@ -601,6 +614,17 @@ export interface MeridianApi {
     ): Promise<SftpEntry>;
     /** Opens a file picker in main. */
     upload(serverId: string, remoteDir: string): Promise<TransferSnapshot[]>;
+    /**
+     * Upload files dropped from the desktop. Path resolution happens in
+     * preload (`webUtils.getPathForFile`); the renderer never sees local
+     * paths and cannot invoke the underlying channel with paths of its
+     * own choosing — this method only accepts `File` objects.
+     */
+    uploadDropped(
+      serverId: string,
+      remoteDir: string,
+      files: File[],
+    ): Promise<SftpUploadPathsResult>;
     /** Opens a save dialog in main; null if cancelled. */
     download(serverId: string, remotePath: string): Promise<TransferSnapshot | null>;
     transfers(): Promise<TransferSnapshot[]>;

@@ -244,6 +244,30 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+/* Drag-and-drop upload target (T5c) */
+.files-table__row--drop-target {
+  background: var(--accent-tint);
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.files-drop-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: color-mix(in srgb, var(--surface-2) 82%, transparent);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: var(--text-section);
+  font-weight: 600;
+  pointer-events: none;
+}
+
 .files-table__spacer td {
   padding: 0;
   border: 0;

@@ -13,6 +13,7 @@ import {
   sftpRemoveSchema,
   sftpRenameSchema,
   sftpStatSchema,
+  sftpUploadPathsSchema,
   sftpUploadSchema,
   sftpWriteTextSchema,
 } from "../../shared/schemas";
@@ -132,6 +133,14 @@ export function registerSftpIpc(ctx: IpcContext, sftp: SftpService): void {
         sftp.enqueueUpload(serverId, localPath, remoteDir),
       );
     },
+    { logger },
+  );
+
+  registerHandler(
+    IPC.sftpUploadPaths,
+    sftpUploadPathsSchema,
+    ({ serverId, remoteDir, paths }) =>
+      sftp.enqueueUploadPaths(serverId, remoteDir, paths),
     { logger },
   );
 

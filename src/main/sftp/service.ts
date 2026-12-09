@@ -4,12 +4,17 @@ import {
   rm,
   stat,
 } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { posix } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { OpenMode, SFTPWrapper, Stats } from "ssh2";
 import { MeridianError } from "../../shared/ipc";
-import type { ErrorCode, MeridianEvent } from "../../shared/ipc";
+import type {
+  ErrorCode,
+  MeridianEvent,
+  SftpUploadPathsResult,
+  SftpUploadSkipped,
+} from "../../shared/ipc";
 import type {
   PersistedState,
   SftpEntry,
@@ -190,6 +195,97 @@ export function isBinaryContent(data: Buffer): boolean {
     }
     return true;
   }
+}
+
+/** Maximum number of paths one drag-and-drop upload may carry (T5c). */
+export const MAX_DROPPED_UPLOAD_PATHS = 200;
+
+/** Minimal shape of a local `stat` result the upload classifier needs. */
+export interface LocalUploadStatLike {
+  isFile(): boolean;
+  isDirectory(): boolean;
+}
+
+export type LocalPathStatFn = (path: string) => Promise<LocalUploadStatLike>;
+
+export interface ClassifiedUploadPaths {
+  /** Paths that exist and are regular files, in input order. */
+  accepted: string[];
+  /** Everything else, with a human-readable reason, in input order. */
+  skipped: SftpUploadSkipped[];
+}
+
+/** Display name for a local dropped path (handles POSIX and Windows separators). */
+export function localUploadName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const name = trimmed.split(/[\\/]/).pop() ?? trimmed;
+  return name === "" ? path : name;
+}
+
+/**
+ * Classify dropped local paths for upload (T5c): each must be a non-empty,
+ * NUL-free, absolute path naming an existing regular file. Directories and
+ * other types are reported as skipped (directory upload is out of scope),
+ * as are missing/unreadable paths — one bad item never blocks the rest.
+ * Throws VALIDATION only for a malformed batch (empty or >200 paths).
+ */
+export async function classifyLocalUploadPaths(
+  paths: readonly string[],
+  statFn: LocalPathStatFn = stat,
+): Promise<ClassifiedUploadPaths> {
+  if (!Array.isArray(paths) || paths.length === 0) {
+    throw new MeridianError("VALIDATION", "At least one dropped path is required");
+  }
+  if (paths.length > MAX_DROPPED_UPLOAD_PATHS) {
+    throw new MeridianError(
+      "VALIDATION",
+      `Too many dropped paths (max ${MAX_DROPPED_UPLOAD_PATHS})`,
+    );
+  }
+  const results = await Promise.all(
+    paths.map(async (path): Promise<SftpUploadSkipped | string> => {
+      const name = localUploadName(path);
+      if (typeof path !== "string" || path.length === 0 || path.includes("\0")) {
+        return { name: name || "unnamed", reason: "Invalid local path" };
+      }
+      if (!isAbsolute(path)) {
+        return { name, reason: "Path is not absolute" };
+      }
+      let stats: LocalUploadStatLike;
+      try {
+        stats = await statFn(path);
+      } catch (error) {
+        const code =
+          typeof error === "object" && error !== null
+            ? (error as { code?: unknown }).code
+            : undefined;
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          return { name, reason: "File not found" };
+        }
+        if (code === "EACCES" || code === "EPERM") {
+          return { name, reason: "Permission denied" };
+        }
+        return { name, reason: "Couldn't read this file" };
+      }
+      if (stats.isDirectory()) {
+        return {
+          name,
+          reason: "Is a folder — directory uploads are not supported",
+        };
+      }
+      if (!stats.isFile()) {
+        return { name, reason: "Not a regular file" };
+      }
+      return path;
+    }),
+  );
+  const accepted: string[] = [];
+  const skipped: SftpUploadSkipped[] = [];
+  for (const result of results) {
+    if (typeof result === "string") accepted.push(result);
+    else skipped.push(result);
+  }
+  return { accepted, skipped };
 }
 
 /** Directories first, then case-insensitive name order. Returns a new array. */
@@ -1307,6 +1403,27 @@ export class SftpService {
     const queued = { ...rec.snapshot };
     this.pump();
     return queued;
+  }
+
+  /**
+   * Queue uploads for drag-and-dropped local paths (T5c). Only existing
+   * regular files are enqueued (in input order); directories, other types
+   * and unreadable paths come back as `skipped`. An existing remote file
+   * with the same name is replaced by the transfer (part file + rename),
+   * exactly like the picker upload — the renderer confirms first.
+   */
+  async enqueueUploadPaths(
+    serverId: string,
+    remoteDir: string,
+    paths: readonly string[],
+  ): Promise<SftpUploadPathsResult> {
+    this.assertOpen();
+    validateRemotePath(remoteDir);
+    const { accepted, skipped } = await classifyLocalUploadPaths(paths);
+    const transfers = accepted.map((localPath) =>
+      this.enqueueUpload(serverId, localPath, remoteDir),
+    );
+    return { transfers, skipped };
   }
 
   enqueueDownload(

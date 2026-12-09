@@ -510,3 +510,62 @@ export function isBrokenSymlink(entry: SftpEntry): boolean {
 export function isSymlinkToDirectory(entry: SftpEntry): boolean {
   return entry.type === "symlink" && entry.linkTargetType === "directory";
 }
+
+/* -------------------------------------------------------------------------- */
+/* Drag-and-drop upload (T5c)                                                  */
+/* -------------------------------------------------------------------------- */
+
+/** Minimal `DataTransfer` shape the drop helpers need (unit-testable). */
+export interface DragTransferLike {
+  types?: readonly string[] | null;
+  files?: ArrayLike<{ name: string }> | null;
+}
+
+/**
+ * True only for drags carrying OS files. Text/HTML drags (and anything
+ * else) are ignored so dropping text into the app does nothing.
+ */
+export function isFileDragTypes(types: readonly string[] | null | undefined): boolean {
+  if (!types) return false;
+  return types.includes("Files");
+}
+
+/** True when the transfer is a file drag (see {@link isFileDragTypes}). */
+export function isFileDrag(transfer: DragTransferLike | null | undefined): boolean {
+  return isFileDragTypes(transfer?.types);
+}
+
+/**
+ * Remote folder a drop lands in: the folder row under the pointer when
+ * one is given (directories and symlinks to directories count), otherwise
+ * the folder currently shown.
+ */
+export function resolveDropFolder(
+  currentPath: string,
+  entry: SftpEntry | null | undefined,
+): string {
+  if (entry && (entry.type === "directory" || isSymlinkToDirectory(entry))) {
+    return normalizePosixPath(entry.path);
+  }
+  return normalizePosixPath(currentPath);
+}
+
+/**
+ * Dropped names that already exist in the target listing, in drop order
+ * and de-duplicated. The picker upload replaces a same-named remote file
+ * (part-file upload + rename), so the UI confirms these before uploading.
+ */
+export function findExistingNames(
+  droppedNames: readonly string[],
+  entries: readonly SftpEntry[],
+): string[] {
+  const existing = new Set(entries.map((e) => e.name));
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const name of droppedNames) {
+    if (name === "" || seen.has(name)) continue;
+    seen.add(name);
+    if (existing.has(name)) found.push(name);
+  }
+  return found;
+}

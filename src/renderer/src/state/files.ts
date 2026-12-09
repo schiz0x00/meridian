@@ -10,6 +10,7 @@ import type {
   SftpListing,
   TransferSnapshot,
 } from "@shared/types";
+import type { SftpUploadPathsResult } from "@shared/ipc";
 import { api, MeridianApiError, toMeridianError } from "../api/client";
 import {
   baseName,
@@ -164,6 +165,12 @@ interface FilesState {
   cancelTransfer: (id: string) => Promise<void>;
   clearFinished: () => Promise<void>;
   uploadHere: (serverId: string, remoteDir: string) => Promise<TransferSnapshot[]>;
+  /** Upload desktop-dropped files (T5c); opens the transfer panel. */
+  uploadDropped: (
+    serverId: string,
+    remoteDir: string,
+    files: File[],
+  ) => Promise<SftpUploadPathsResult>;
   downloadFile: (
     serverId: string,
     remotePath: string,
@@ -682,6 +689,18 @@ export const useFilesStore = create<FilesState>((set, get) => {
         });
       }
       return queued;
+    },
+
+    async uploadDropped(serverId, remoteDir, files) {
+      const result = await api.sftp.uploadDropped(serverId, remoteDir, files);
+      if (result.transfers.length > 0) {
+        set((state) => {
+          let transfers = state.transfers;
+          for (const t of result.transfers) transfers = upsertTransfer(transfers, t);
+          return { transfers, transfersOpen: true };
+        });
+      }
+      return result;
     },
 
     async downloadFile(serverId, remotePath) {

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   readText: vi.fn(),
   writeText: vi.fn(),
   upload: vi.fn(),
+  uploadDropped: vi.fn(),
   download: vi.fn(),
   transfers: vi.fn(),
   cancelTransfer: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock("../../src/renderer/src/api/client", async (importOriginal) => {
         readText: mocks.readText,
         writeText: mocks.writeText,
         upload: mocks.upload,
+        uploadDropped: mocks.uploadDropped,
         download: mocks.download,
         transfers: mocks.transfers,
         cancelTransfer: mocks.cancelTransfer,
@@ -388,6 +390,46 @@ describe("transfers", () => {
     const cancelled = await store.downloadFile("srv-1", "/home/test/a.txt");
     expect(cancelled).toBeNull();
     expect(mocks.download).toHaveBeenCalledWith("srv-1", "/home/test/a.txt");
+  });
+
+  it("uploadDropped queues transfers, opens the panel and passes skipped through", async () => {
+    const skipped = [{ name: "folder", reason: "Is a folder" }];
+    mocks.uploadDropped.mockResolvedValue({
+      transfers: [
+        {
+          id: "drop-1",
+          serverId: "srv-1",
+          direction: "upload",
+          remotePath: "/home/test/dropped.txt",
+          localName: "dropped.txt",
+          bytesTotal: 5,
+          bytesDone: 0,
+          state: "queued",
+        },
+      ],
+      skipped,
+    });
+    const store = useFilesStore.getState();
+    const file = new File(["hello"], "dropped.txt");
+    const result = await store.uploadDropped("srv-1", "/home/test", [file]);
+    expect(mocks.uploadDropped).toHaveBeenCalledWith("srv-1", "/home/test", [file]);
+    expect(result.skipped).toEqual(skipped);
+    expect(result.transfers).toHaveLength(1);
+    expect(useFilesStore.getState().transfersOpen).toBe(true);
+    expect(useFilesStore.getState().transfers).toHaveLength(1);
+  });
+
+  it("uploadDropped with only skipped items does not open the panel", async () => {
+    mocks.uploadDropped.mockResolvedValue({
+      transfers: [],
+      skipped: [{ name: "folder", reason: "Is a folder" }],
+    });
+    const store = useFilesStore.getState();
+    const result = await store.uploadDropped("srv-1", "/home/test", [
+      new File(["x"], "folder"),
+    ]);
+    expect(result.transfers).toHaveLength(0);
+    expect(useFilesStore.getState().transfersOpen).toBe(false);
   });
 });
 

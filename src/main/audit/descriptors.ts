@@ -182,6 +182,17 @@ export const AUDIT_DESCRIPTORS: AuditDescriptor[] = [
     detail: (p) => short(str(rec(p).remoteDir)),
   }),
   d({
+    channel: IPC.sftpUploadPaths,
+    action: "sftp.upload",
+    target: (p) => serverTarget(p),
+    detail: (p) => {
+      const dir = str(rec(p).remoteDir);
+      const paths = rec(p).paths;
+      const count = Array.isArray(paths) ? paths.length : 0;
+      return short(dir ? `${dir} (${count} dropped)` : undefined);
+    },
+  }),
+  d({
     channel: IPC.sftpDownload,
     action: "sftp.download",
     target: (p) => serverTarget(p),

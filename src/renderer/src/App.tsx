@@ -39,6 +39,23 @@ export function App() {
   // One event subscription.
   useEffect(() => subscribeEvents(), []);
 
+  // Dropping files anywhere in the window must never navigate the
+  // renderer (Chromium's default file-drop behaviour). The Files page
+  // handles file drops it cares about in the bubble phase; these
+  // listeners only prevent the default and never stop propagation, so
+  // in-page handlers (editor, inputs) still receive their events.
+  useEffect(() => {
+    const prevent = (event: DragEvent): void => {
+      event.preventDefault();
+    };
+    window.addEventListener("dragover", prevent);
+    window.addEventListener("drop", prevent);
+    return () => {
+      window.removeEventListener("dragover", prevent);
+      window.removeEventListener("drop", prevent);
+    };
+  }, []);
+
   // Load alert rules/history at start; kept live by events afterwards.
   useEffect(() => {
     void useAlertsStore.getState().load();

@@ -1,8 +1,13 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { IpcRendererEvent } from "electron";
 import { EVENT_CHANNEL, TERMINAL_DATA_CHANNEL } from "../shared/constants";
 import { IPC, MeridianError } from "../shared/ipc";
-import type { IpcResult, MeridianApi, MeridianEvent } from "../shared/ipc";
+import type {
+  IpcResult,
+  MeridianApi,
+  MeridianEvent,
+  SftpUploadPathsResult,
+} from "../shared/ipc";
 import type { WindowAction } from "../shared/ipc";
 import type { SettingsPatch } from "../shared/schemas";
 import type {
@@ -70,6 +75,67 @@ function toUint8Array(payload: unknown): Uint8Array | null {
     return Uint8Array.from(payload as number[]);
   }
   return null;
+}
+
+/**
+ * Test-mode drop hook (T5c): when `MERIDIAN_TEST_MODE=1`,
+ * `MERIDIAN_TEST_DROP_PATHS` (OS-delimiter-separated) stands in for
+ * `webUtils.getPathForFile` results that come back empty — Playwright
+ * cannot synthesise OS file drags with real paths, so its synthetic
+ * `File`s resolve to these paths instead. Honoured ONLY in test mode;
+ * inactive (null) otherwise, leaving production behaviour untouched.
+ */
+function testDropPaths(): string[] | null {
+  if (process.env.MERIDIAN_TEST_MODE !== "1") return null;
+  const raw = process.env.MERIDIAN_TEST_DROP_PATHS;
+  if (raw === undefined || raw.length === 0) return null;
+  // OS delimiter: ":" on POSIX, ";" on Windows (process.platform).
+  const delimiter = process.platform === "win32" ? ";" : ":";
+  return raw.split(delimiter).filter((p) => p.length > 0);
+}
+
+/** Final segment of a path, handling both `/` and `\` separators. */
+function pathBaseName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  return trimmed.split(/[\\/]/).pop() ?? trimmed;
+}
+
+/**
+ * Resolve dropped `File`s to local paths in preload (T5c). Files that do
+ * not come from the operating system resolve to "" via
+ * `webUtils.getPathForFile` and are skipped (reported by name), unless
+ * the test-mode hook supplies a path for them.
+ */
+function resolveDroppedPaths(files: File[]): {
+  paths: string[];
+  skipped: { name: string; reason: string }[];
+} {
+  const testPaths = testDropPaths();
+  const paths: string[] = [];
+  const skipped: { name: string; reason: string }[] = [];
+  files.forEach((file, index) => {
+    let localPath = "";
+    try {
+      localPath = webUtils.getPathForFile(file);
+    } catch {
+      localPath = "";
+    }
+    if (localPath === "" && testPaths !== null) {
+      localPath =
+        testPaths.find((candidate) => pathBaseName(candidate) === file.name) ??
+        testPaths[index] ??
+        "";
+    }
+    if (localPath === "") {
+      skipped.push({
+        name: file.name || "unnamed file",
+        reason: "File is not available from the operating system",
+      });
+    } else {
+      paths.push(localPath);
+    }
+  });
+  return { paths, skipped };
 }
 
 function isMeridianEvent(payload: unknown): payload is MeridianEvent {
@@ -260,6 +326,22 @@ const api: MeridianApi = {
       }),
     upload: (serverId: string, remoteDir: string) =>
       invoke(IPC.sftpUpload, { serverId, remoteDir }),
+    uploadDropped: async (
+      serverId: string,
+      remoteDir: string,
+      files: File[],
+    ): Promise<SftpUploadPathsResult> => {
+      const { paths, skipped } = resolveDroppedPaths(files);
+      if (paths.length === 0) {
+        return { transfers: [], skipped };
+      }
+      const result = await invoke<SftpUploadPathsResult>(IPC.sftpUploadPaths, {
+        serverId,
+        remoteDir,
+        paths,
+      });
+      return { transfers: result.transfers, skipped: [...skipped, ...result.skipped] };
+    },
     download: (serverId: string, remotePath: string) =>
       invoke(IPC.sftpDownload, { serverId, remotePath }),
     transfers: () => invoke(IPC.sftpTransfers, undefined),

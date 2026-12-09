@@ -12,6 +12,10 @@ import {
   estimateEtaSeconds,
   estimateSpeed,
   filterEntries,
+  findExistingNames,
+  isFileDrag,
+  isFileDragTypes,
+  resolveDropFolder,
   formatModeOctal,
   formatPermissions,
   joinPosix,
@@ -388,5 +392,67 @@ describe("symlink target classification", () => {
     expect(isSymlinkToDirectory(broken)).toBe(false);
     expect(isBrokenSymlink(plain)).toBe(false);
     expect(isSymlinkToDirectory(plain)).toBe(false);
+  });
+});
+
+describe("drag-and-drop upload helpers (T5c)", () => {
+  it("accepts only Files drags, ignoring text and HTML drags", () => {
+    expect(isFileDragTypes(["Files"])).toBe(true);
+    expect(isFileDrag({ types: ["Files"] })).toBe(true);
+    expect(isFileDrag({ types: ["text/plain"] })).toBe(false);
+    expect(isFileDrag({ types: ["text/html"] })).toBe(false);
+    expect(isFileDrag({ types: ["text/plain", "text/html"] })).toBe(false);
+    expect(isFileDragTypes([])).toBe(false);
+    expect(isFileDragTypes(null)).toBe(false);
+    expect(isFileDragTypes(undefined)).toBe(false);
+    expect(isFileDrag(null)).toBe(false);
+    expect(isFileDrag(undefined)).toBe(false);
+    expect(isFileDrag({})).toBe(false);
+  });
+
+  it("resolves the drop folder from the row under the pointer", () => {
+    const current = "/home/test";
+    const dir = entry({ name: "sub", type: "directory", path: "/home/test/sub" });
+    const file = entry({ name: "a.txt", path: "/home/test/a.txt" });
+    const dirLink = entry({
+      name: "ld",
+      type: "symlink",
+      path: "/home/test/ld",
+      linkTarget: "/elsewhere",
+      linkTargetType: "directory",
+    });
+    const fileLink = entry({
+      name: "lf",
+      type: "symlink",
+      path: "/home/test/lf",
+      linkTarget: "/elsewhere.txt",
+      linkTargetType: "file",
+    });
+    expect(resolveDropFolder(current, dir)).toBe("/home/test/sub");
+    expect(resolveDropFolder(current, dirLink)).toBe("/home/test/ld");
+    // Non-folder rows, missing entries and no row: the shown folder.
+    expect(resolveDropFolder(current, file)).toBe(current);
+    expect(resolveDropFolder(current, fileLink)).toBe(current);
+    expect(resolveDropFolder(current, null)).toBe(current);
+    expect(resolveDropFolder(current, undefined)).toBe(current);
+  });
+
+  it("finds dropped names already present in the target listing", () => {
+    const entries = [
+      entry({ name: "a.txt" }),
+      entry({ name: "b.txt" }),
+      entry({ name: "sub", type: "directory" }),
+    ];
+    expect(findExistingNames(["a.txt", "new.txt"], entries)).toEqual(["a.txt"]);
+    expect(findExistingNames(["new.txt"], entries)).toEqual([]);
+    expect(findExistingNames([], entries)).toEqual([]);
+    // Drop order preserved, duplicates in the drop reported once.
+    expect(findExistingNames(["b.txt", "a.txt", "b.txt"], entries)).toEqual([
+      "b.txt",
+      "a.txt",
+    ]);
+    // Matching is by exact remote name (case-sensitive).
+    expect(findExistingNames(["A.TXT"], entries)).toEqual([]);
+    expect(findExistingNames(["sub"], entries)).toEqual(["sub"]);
   });
 });

@@ -45,7 +45,7 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { Select } from "../components/ui/Select";
 import { Switch } from "../components/ui/Switch";
 import { FileEditor } from "../components/files/FileEditor";
-import { toMeridianError } from "../api/client";
+import { api, toMeridianError } from "../api/client";
 import { copyText, useMediaMaxWidth } from "../lib/hooks";
 import {
   aggregateTransfers,
@@ -56,12 +56,15 @@ import {
   isSymlinkToDirectory,
   entryIconKind,
   estimateEtaSeconds,
+  findExistingNames,
   formatModeOctal,
   formatPermissions,
+  isFileDrag,
   modeToPermissionBits,
   parseAbsolutePath,
   parseModeOctal,
   permissionBitsToMode,
+  resolveDropFolder,
   transferProgress,
   validateNewName,
   visibleEntries,
@@ -124,6 +127,12 @@ export function Files({ serverId }: { serverId?: string }) {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(480);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  /* Drag-and-drop upload (T5c): a Files drag is over the window, and the
+     folder-row path under the pointer (null = the folder shown). */
+  const [dragActive, setDragActive] = useState(false);
+  const [dropTargetEntryPath, setDropTargetEntryPath] = useState<string | null>(null);
+  const dragCounterRef = useRef(0);
 
   /* Seed the transfer queue once and initialise the selected server. */
   useEffect(() => {
@@ -530,6 +539,161 @@ export function Files({ serverId }: { serverId?: string }) {
       });
     }
   };
+
+  /* --- drag-and-drop upload (T5c) ------------------------------------------ */
+
+  /** Folder the current drag would land in (row under pointer, else shown). */
+  const dropTargetEntry = (): SftpEntry | null => {
+    if (!dropTargetEntryPath || !browser) return null;
+    return browser.listing?.entries.find((e) => e.path === dropTargetEntryPath) ?? null;
+  };
+  const dragTargetDir = resolveDropFolder(
+    browser?.currentPath ?? "/",
+    dropTargetEntry(),
+  );
+
+  const handleFilesDrop = async (event: DragEvent): Promise<void> => {
+    const transfer = event.dataTransfer;
+    if (!transfer) return;
+    const files = Array.from(transfer.files ?? []);
+    if (files.length === 0) return;
+    const serverId = selectedServer?.id;
+    const current = browser?.currentPath;
+    if (!serverId || !current) {
+      pushToast({
+        kind: "warning",
+        title: "Open a folder first",
+        message: "Choose a server and folder, then drop files to upload them.",
+      });
+      return;
+    }
+    // Resolve the folder row under the pointer (if any) against the
+    // freshest store state, not this render's possibly-stale browser.
+    const targetEl =
+      event.target instanceof Element ? event.target.closest("[data-drop-path]") : null;
+    const targetPath = targetEl?.getAttribute("data-drop-path") ?? null;
+    const freshBrowser = useFilesStore.getState().browsers[serverId];
+    const freshCurrent = freshBrowser?.currentPath ?? current;
+    const targetEntry = targetPath
+      ? (freshBrowser?.listing?.entries.find((e) => e.path === targetPath) ?? null)
+      : null;
+    const targetDir = resolveDropFolder(freshCurrent, targetEntry);
+
+    let targetEntries: SftpEntry[];
+    if (targetDir === freshCurrent) {
+      targetEntries = freshBrowser?.listing?.entries ?? [];
+    } else {
+      try {
+        targetEntries = (await api.sftp.list(serverId, targetDir)).entries;
+      } catch (error) {
+        const err = toMeridianError(error);
+        pushToast({
+          kind: "error",
+          title: "Couldn't check the drop folder",
+          message: err.message,
+        });
+        return;
+      }
+    }
+
+    // The picker upload (and the transfer engine behind it) replaces a
+    // same-named remote file, so say so before uploading dropped files.
+    const duplicates = findExistingNames(
+      files.map((f) => f.name),
+      targetEntries,
+    );
+    if (duplicates.length > 0) {
+      const confirmed = await requestConfirm({
+        title:
+          duplicates.length === 1
+            ? "Replace an existing file?"
+            : `Replace ${duplicates.length} existing files?`,
+        message: `These files already exist in ${targetDir} and will be replaced: ${duplicates.join(", ")}`,
+        confirmLabel: "Replace and upload",
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
+
+    try {
+      const result = await store().uploadDropped(serverId, targetDir, files);
+      if (result.skipped.length > 0) {
+        pushToast({
+          kind: "warning",
+          title:
+            result.skipped.length === 1
+              ? "1 item skipped"
+              : `${result.skipped.length} items skipped`,
+          message: result.skipped.map((s) => `${s.name} — ${s.reason}`).join("\n"),
+        });
+      }
+    } catch (error) {
+      const err = toMeridianError(error);
+      pushToast({
+        kind: "error",
+        title: "Couldn't upload dropped files",
+        message: err.message,
+      });
+    }
+  };
+
+  // Always call the latest render's drop handler from the window listeners
+  // below (attached once), so server/path/listing are never stale.
+  const dropHandlerRef = useRef<(event: DragEvent) => Promise<void>>(
+    async () => undefined,
+  );
+  useEffect(() => {
+    dropHandlerRef.current = handleFilesDrop;
+  });
+
+  useEffect(() => {
+    const targetEntryPathOf = (event: DragEvent): string | null => {
+      if (!(event.target instanceof Element)) return null;
+      return (
+        event.target.closest("[data-drop-path]")?.getAttribute("data-drop-path") ?? null
+      );
+    };
+    const onDragEnter = (event: DragEvent): void => {
+      if (!isFileDrag(event.dataTransfer)) return;
+      dragCounterRef.current += 1;
+      setDragActive(true);
+      setDropTargetEntryPath(targetEntryPathOf(event));
+    };
+    const onDragOver = (event: DragEvent): void => {
+      if (!isFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      setDragActive(true);
+      const path = targetEntryPathOf(event);
+      setDropTargetEntryPath((prev) => (prev === path ? prev : path));
+    };
+    const onDragLeave = (event: DragEvent): void => {
+      if (!isFileDrag(event.dataTransfer)) return;
+      dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+      if (dragCounterRef.current === 0) {
+        setDragActive(false);
+        setDropTargetEntryPath(null);
+      }
+    };
+    const onDrop = (event: DragEvent): void => {
+      dragCounterRef.current = 0;
+      setDragActive(false);
+      setDropTargetEntryPath(null);
+      if (!isFileDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      void dropHandlerRef.current(event);
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, []);
 
   const handleCopyPath = async (entry: SftpEntry): Promise<void> => {
     const ok = await copyText(entry.path);
@@ -1265,7 +1429,8 @@ export function Files({ serverId }: { serverId?: string }) {
                                           key={entry.path}
                                           data-testid={`file-row-${entry.path}`}
                                           data-path={entry.path}
-                                          className={`files-table__row${isSelected ? " files-table__row--selected" : ""}${isFocused ? " files-table__row--focused" : ""}`}
+                                          data-drop-path={entry.path}
+                                          className={`files-table__row${isSelected ? " files-table__row--selected" : ""}${isFocused ? " files-table__row--focused" : ""}${dragActive && dropTargetEntryPath === entry.path && (entry.type === "directory" || isSymlinkToDirectory(entry)) ? " files-table__row--drop-target" : ""}`}
                                           style={{ height: ROW_HEIGHT }}
                                           aria-selected={isSelected || undefined}
                                           onClick={(event) => {
@@ -1325,6 +1490,20 @@ export function Files({ serverId }: { serverId?: string }) {
                           </div>
                         </div>
                       </div>
+                      {dragActive && browser?.currentPath ? (
+                        <div
+                          className="files-drop-overlay"
+                          data-testid="files-drop-overlay"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          <Upload size={22} aria-hidden="true" />
+                          <span>
+                            Drop to upload to{" "}
+                            <span className="mono">{dragTargetDir}</span>
+                          </span>
+                        </div>
+                      ) : null}
                       {browser?.loading && browser.listing ? (
                         <div
                           className="files-loading-overlay"
