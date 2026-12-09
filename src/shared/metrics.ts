@@ -34,6 +34,8 @@ export interface HealthInput {
   status?: ServerStatus;
   activeAlerts?: AlertEvent[];
   thresholds?: Partial<HealthThresholds>;
+  /** Mount points or devices the user hid; ignored for the disk figure. */
+  hiddenDisks?: readonly string[];
 }
 
 export interface HealthMeta {
@@ -87,9 +89,33 @@ export function healthLabel(state: HealthState): string {
   return HEALTH_META[state].label;
 }
 
-function worstDiskUsage(sample: MetricSample): number {
+/** True when the user hid this filesystem (matched by mount point or device). */
+export function isHiddenDisk(
+  disk: { mount: string; device: string },
+  hiddenDisks?: readonly string[],
+): boolean {
+  if (!hiddenDisks || hiddenDisks.length === 0) return false;
+  return hiddenDisks.includes(disk.mount) || hiddenDisks.includes(disk.device);
+}
+
+/**
+ * The sample without the filesystems the user chose to hide. Hidden disks
+ * are ignored by health and by disk alerts, not only by the cards: hiding a
+ * permanently full boot partition should stop it reading as critical.
+ */
+export function withoutHiddenDisks(
+  sample: MetricSample,
+  hiddenDisks?: readonly string[],
+): MetricSample {
+  if (!hiddenDisks || hiddenDisks.length === 0) return sample;
+  const disks = sample.disks.filter((disk) => !isHiddenDisk(disk, hiddenDisks));
+  return disks.length === sample.disks.length ? sample : { ...sample, disks };
+}
+
+function worstDiskUsage(sample: MetricSample, hiddenDisks?: readonly string[]): number {
   let worst = 0;
   for (const disk of sample.disks) {
+    if (isHiddenDisk(disk, hiddenDisks)) continue;
     if (Number.isFinite(disk.usagePercent)) worst = Math.max(worst, disk.usagePercent);
   }
   return worst;
@@ -133,7 +159,7 @@ export function assessHealth(input: HealthInput): HealthAssessment {
   const cpu = sample.cpu.usagePercent;
   const memory =
     sample.memory.total > 0 ? (sample.memory.used / sample.memory.total) * 100 : 0;
-  const disk = worstDiskUsage(sample);
+  const disk = worstDiskUsage(sample, input.hiddenDisks);
   const load = loadPerCore(sample);
   const reasons: string[] = [];
   let score = 100;

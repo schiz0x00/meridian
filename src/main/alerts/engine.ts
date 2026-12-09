@@ -1,3 +1,4 @@
+import { withoutHiddenDisks } from "../../shared/metrics";
 import { randomUUID } from "node:crypto";
 import { MeridianError } from "../../shared/ipc";
 import type { MeridianEvent } from "../../shared/ipc";
@@ -257,10 +258,18 @@ export class AlertEngine {
     }
     const nowMs = this.nowFn();
     const rules = [...this.store.data.alertRules];
+    // Filesystems the user hid do not raise disk alerts.
+    const visible: ServerRuntimeSnapshot =
+      snapshot.lastSample && server.hiddenDisks.length > 0
+        ? {
+            ...snapshot,
+            lastSample: withoutHiddenDisks(snapshot.lastSample, server.hiddenDisks),
+          }
+        : snapshot;
     for (const rule of rules) {
       const key = this.trackingKey(rule.id, snapshot.serverId);
       const tracking = this.tracking.get(key) ?? createAlertTrackingState();
-      const result = evaluateAlertRule(rule, snapshot, tracking, {
+      const result = evaluateAlertRule(rule, visible, tracking, {
         nowMs,
         serverGroupIds: server.groupIds,
         createId: () => randomUUID(),

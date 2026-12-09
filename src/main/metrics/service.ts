@@ -642,7 +642,11 @@ export class MetricsService {
       delete entry.snapshot.lastError;
       this.setStatus(entry, "online");
       entry.snapshot.updatedAt = new Date().toISOString();
-      entry.snapshot.health = assessHealth({ sample, status: "online" });
+      entry.snapshot.health = assessHealth({
+        sample,
+        status: "online",
+        hiddenDisks: this.hiddenDisksOf(serverId),
+      });
 
       const point = this.history.pushSample(serverId, sample);
       this.emitUpdate(entry, point);
@@ -690,6 +694,7 @@ export class MetricsService {
     entry.snapshot.health = assessHealth({
       sample: entry.snapshot.lastSample,
       status,
+      hiddenDisks: this.hiddenDisksOf(entry.snapshot.serverId),
     });
 
     if (BLOCKED_CODES.has(code)) entry.blocked = true;
@@ -705,6 +710,10 @@ export class MetricsService {
   /* ------------------------------------------------------------------ */
   /* Snapshot helpers                                                    */
   /* ------------------------------------------------------------------ */
+
+  private hiddenDisksOf(serverId: string): readonly string[] {
+    return this.store.data.servers.find((s) => s.id === serverId)?.hiddenDisks ?? [];
+  }
 
   private initialSnapshot(serverId: string): ServerRuntimeSnapshot {
     return {
@@ -722,6 +731,7 @@ export class MetricsService {
     entry.snapshot.health = assessHealth({
       sample: entry.snapshot.lastSample,
       status,
+      hiddenDisks: this.hiddenDisksOf(entry.snapshot.serverId),
     });
   }
 
