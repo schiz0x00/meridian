@@ -353,6 +353,41 @@ const api: MeridianApi = {
     transfers: () => invoke(IPC.sftpTransfers, undefined),
     cancelTransfer: (id: string) => invoke(IPC.sftpCancelTransfer, { id }),
     clearFinishedTransfers: () => invoke(IPC.sftpClearFinishedTransfers, undefined),
+    readPreview: (
+      serverId: string,
+      path: string,
+      options?: { offset?: number; tail?: boolean },
+    ) =>
+      invoke(IPC.sftpReadPreview, {
+        serverId,
+        path,
+        ...(options?.offset !== undefined ? { offset: options.offset } : {}),
+        ...(options?.tail !== undefined ? { tail: options.tail } : {}),
+      }),
+    listBookmarks: (serverId: string) => invoke(IPC.sftpListBookmarks, { serverId }),
+    saveBookmark: (input: {
+      serverId: string;
+      path: string;
+      name?: string;
+      kind?: "folder" | "file";
+      id?: string;
+    }) => invoke(IPC.sftpSaveBookmark, input),
+    removeBookmark: (serverId: string, id: string) =>
+      invoke(IPC.sftpRemoveBookmark, { serverId, id }),
+    listRecent: (serverId: string) => invoke(IPC.sftpListRecent, { serverId }),
+    recordRecent: (input: {
+      serverId: string;
+      path: string;
+      kind: "folder" | "file";
+    }) => invoke(IPC.sftpRecordRecent, input),
+    clearRecent: (serverId: string) => invoke(IPC.sftpClearRecent, { serverId }),
+    copy: (input: {
+      sourceServerId: string;
+      sourcePath: string;
+      destinationServerId: string;
+      destinationDir: string;
+      overwrite?: boolean;
+    }) => invoke(IPC.sftpCopy, input),
   },
   /* Containers (T6a) */
   containers: {

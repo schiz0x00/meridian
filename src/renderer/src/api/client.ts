@@ -6,8 +6,11 @@ import type {
   ScriptOutputResult,
   ScriptRunInput,
   Snippet,
+  SftpBookmark,
   SftpEntry,
   SftpListing,
+  SftpPreviewResult,
+  SftpRecentEntry,
   SftpTextFile,
   TransferSnapshot,
   ComposeProject,
@@ -455,6 +458,50 @@ export const api = {
     },
     clearFinishedTransfers(): Promise<void> {
       return call(() => bridge().sftp.clearFinishedTransfers());
+    },
+    readPreview(
+      serverId: string,
+      path: string,
+      options?: { offset?: number; tail?: boolean },
+    ): Promise<SftpPreviewResult> {
+      return call(() => bridge().sftp.readPreview(serverId, path, options));
+    },
+    listBookmarks(serverId: string): Promise<SftpBookmark[]> {
+      return call(() => bridge().sftp.listBookmarks(serverId));
+    },
+    saveBookmark(input: {
+      serverId: string;
+      path: string;
+      name?: string;
+      kind?: "folder" | "file";
+      id?: string;
+    }): Promise<SftpBookmark> {
+      return call(() => bridge().sftp.saveBookmark(input));
+    },
+    removeBookmark(serverId: string, id: string): Promise<void> {
+      return call(() => bridge().sftp.removeBookmark(serverId, id));
+    },
+    listRecent(serverId: string): Promise<SftpRecentEntry[]> {
+      return call(() => bridge().sftp.listRecent(serverId));
+    },
+    recordRecent(input: {
+      serverId: string;
+      path: string;
+      kind: "folder" | "file";
+    }): Promise<void> {
+      return call(() => bridge().sftp.recordRecent(input));
+    },
+    clearRecent(serverId: string): Promise<void> {
+      return call(() => bridge().sftp.clearRecent(serverId));
+    },
+    copy(input: {
+      sourceServerId: string;
+      sourcePath: string;
+      destinationServerId: string;
+      destinationDir: string;
+      overwrite?: boolean;
+    }): Promise<TransferSnapshot> {
+      return call(() => bridge().sftp.copy(input));
     },
   },
   signalProcess(

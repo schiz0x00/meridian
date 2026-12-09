@@ -178,6 +178,10 @@ const AUDIT_LABELS: Record<string, string> = {
   "sftp.chmod": "Permissions changed",
   "sftp.writeText": "File written",
   "sftp.upload": "File uploaded",
+  "sftp.copy": "File copied between servers",
+  "sftp.bookmark.save": "Bookmark saved",
+  "sftp.bookmark.remove": "Bookmark removed",
+  "sftp.recent.clear": "Recent files cleared",
   "sftp.download": "File downloaded",
   "process.signal": "Process signal sent",
   "container.action": "Container action",
@@ -443,6 +447,7 @@ const BACKUP_COUNT_LABELS: Record<keyof BackupCounts, string> = {
   providers: "Assistant providers",
   knownHosts: "Known hosts",
   secrets: "Stored secrets",
+  bookmarks: "Bookmarks",
 };
 
 const BACKUP_COUNT_NOUNS: Record<
@@ -460,6 +465,7 @@ const BACKUP_COUNT_NOUNS: Record<
   providers: { singular: "assistant provider", plural: "assistant providers" },
   knownHosts: { singular: "known host", plural: "known hosts" },
   secrets: { singular: "stored secret", plural: "stored secrets" },
+  bookmarks: { singular: "bookmark", plural: "bookmarks" },
 };
 
 /** Ordered rows describing what a backup contains (zero counts included). */

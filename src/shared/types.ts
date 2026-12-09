@@ -986,6 +986,9 @@ export interface PersistedState {
   scriptRuns: ScriptRun[];
   /** Scripts (T7a): finished/running batch history (newest first). */
   scriptBatches?: ScriptBatch[];
+  /** Files extras (T10c): per-server bookmarks and recent entries. */
+  sftpBookmarks?: SftpBookmark[];
+  sftpRecents?: SftpRecentEntry[];
   assistant: AssistantState;
   window: WindowState;
 }
@@ -1124,7 +1127,7 @@ export interface SftpTextFile {
   modifiedAt: IsoTimestamp;
 }
 
-export type TransferDirection = "upload" | "download";
+export type TransferDirection = "upload" | "download" | "copy";
 
 export type TransferState = "queued" | "running" | "done" | "error" | "cancelled";
 
@@ -1141,6 +1144,51 @@ export interface TransferSnapshot {
   error?: { code: string; message: string };
   startedAt?: IsoTimestamp;
   finishedAt?: IsoTimestamp;
+  /** Copy transfers (T10c, additive): source/destination servers and path. */
+  sourceServerId?: string;
+  destinationServerId?: string;
+  destinationPath?: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Files extras (T10c): preview, bookmarks, recents                            */
+/* -------------------------------------------------------------------------- */
+
+export type SftpPreviewKind = "image" | "text" | "metadata";
+
+export interface SftpPreviewResult {
+  kind: SftpPreviewKind;
+  path: string;
+  /** Image bytes (kind=image); MIME was sniffed from magic bytes in main. */
+  data?: Uint8Array;
+  mimeType?: string;
+  /** Text chunk (kind=text). */
+  content?: string;
+  offset?: number;
+  totalSize?: number;
+  hasMore?: boolean;
+  isTail?: boolean;
+  /** Bytes of the chunk actually consumed as complete UTF-8 text (T10c r1). */
+  consumedBytes?: number;
+  /** Metadata-only preview (kind=metadata) and unsupported-image reason. */
+  entry?: SftpEntry;
+  reason?: string;
+}
+
+export interface SftpBookmark {
+  id: string;
+  serverId: string;
+  path: string;
+  name: string;
+  kind: "folder" | "file";
+  createdAt: IsoTimestamp;
+}
+
+export interface SftpRecentEntry {
+  serverId: string;
+  path: string;
+  kind: "folder" | "file";
+  openedAt: IsoTimestamp;
 }
 
 /* -------------------------------------------------------------------------- */

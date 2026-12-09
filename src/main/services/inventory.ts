@@ -258,6 +258,11 @@ export class InventoryService {
       draft.servers = draft.servers.filter((s) => s.id !== id);
       // Remove tunnels referencing this server.
       draft.tunnels = draft.tunnels.filter((t) => t.serverId !== id);
+      // Files extras (T10c): remove this server's bookmarks/recents.
+      draft.sftpBookmarks = (draft.sftpBookmarks ?? []).filter(
+        (b) => b.serverId !== id,
+      );
+      draft.sftpRecents = (draft.sftpRecents ?? []).filter((r) => r.serverId !== id);
       // Clear jump references in other servers.
       for (const server of draft.servers) {
         if (server.jumpServerId === id) delete server.jumpServerId;

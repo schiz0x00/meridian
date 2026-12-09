@@ -555,6 +555,41 @@ export function resolveDropFolder(
  * and de-duplicated. The picker upload replaces a same-named remote file
  * (part-file upload + rename), so the UI confirms these before uploading.
  */
+/* -------------------------------------------------------------------------- */
+/* Latest-request gate (T10c r1): only the newest async request may apply     */
+/* -------------------------------------------------------------------------- */
+
+export interface LatestRequestGate {
+  /** Start a new request; returns its token. Older tokens become stale. */
+  begin(): number;
+  /** Mark any in-flight request stale without starting a new one. */
+  invalidate(): void;
+  isCurrent(token: number): boolean;
+}
+
+export function createLatestRequestGate(): LatestRequestGate {
+  let seq = 0;
+  return {
+    begin(): number {
+      seq += 1;
+      return seq;
+    },
+    invalidate(): void {
+      seq += 1;
+    },
+    isCurrent(token: number): boolean {
+      return token === seq;
+    },
+  };
+}
+
+/** Files extras (T10c). */
+export function isLogPath(path: string): boolean {
+  return path.endsWith(".log") || path === "/var/log" || path.startsWith("/var/log/");
+}
+export function bookmarkNameForPath(path: string): string {
+  return baseName(path);
+}
 export function findExistingNames(
   droppedNames: readonly string[],
   entries: readonly SftpEntry[],

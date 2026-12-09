@@ -62,8 +62,11 @@ import type {
   DiscoveredHost,
   DiscoveryInterface,
   TerminalSession,
+  SftpBookmark,
   SftpEntry,
   SftpListing,
+  SftpPreviewResult,
+  SftpRecentEntry,
   SftpTextFile,
   TemplateDeployResult,
   ToastPayload,
@@ -144,6 +147,15 @@ export const IPC = {
   sftpTransfers: "sftp:transfers",
   sftpCancelTransfer: "sftp:cancelTransfer",
   sftpClearFinishedTransfers: "sftp:clearFinishedTransfers",
+  /* Files extras (T10c) */
+  sftpReadPreview: "sftp:readPreview",
+  sftpListBookmarks: "sftp:listBookmarks",
+  sftpSaveBookmark: "sftp:saveBookmark",
+  sftpRemoveBookmark: "sftp:removeBookmark",
+  sftpListRecent: "sftp:listRecent",
+  sftpRecordRecent: "sftp:recordRecent",
+  sftpClearRecent: "sftp:clearRecent",
+  sftpCopy: "sftp:copy",
   /* Containers (T6a) */
   containersOverview: "containers:overview",
   containersAction: "containers:action",
@@ -449,6 +461,8 @@ export interface BackupCounts {
   providers: number;
   knownHosts: number;
   secrets: number;
+  /** Files extras (T10c r1, additive optional): bookmark count. */
+  bookmarks?: number;
 }
 
 export interface BackupExportEncryptedResult {
@@ -651,6 +665,35 @@ export interface MeridianApi {
     transfers(): Promise<TransferSnapshot[]>;
     cancelTransfer(id: string): Promise<void>;
     clearFinishedTransfers(): Promise<void>;
+    /* Files extras (T10c) */
+    readPreview(
+      serverId: string,
+      path: string,
+      options?: { offset?: number; tail?: boolean },
+    ): Promise<SftpPreviewResult>;
+    listBookmarks(serverId: string): Promise<SftpBookmark[]>;
+    saveBookmark(input: {
+      serverId: string;
+      path: string;
+      name?: string;
+      kind?: "folder" | "file";
+      id?: string;
+    }): Promise<SftpBookmark>;
+    removeBookmark(serverId: string, id: string): Promise<void>;
+    listRecent(serverId: string): Promise<SftpRecentEntry[]>;
+    recordRecent(input: {
+      serverId: string;
+      path: string;
+      kind: "folder" | "file";
+    }): Promise<void>;
+    clearRecent(serverId: string): Promise<void>;
+    copy(input: {
+      sourceServerId: string;
+      sourcePath: string;
+      destinationServerId: string;
+      destinationDir: string;
+      overwrite?: boolean;
+    }): Promise<TransferSnapshot>;
   };
   /* Containers (T6a) */
   readonly containers: {

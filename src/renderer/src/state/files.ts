@@ -6,8 +6,10 @@
 import { create } from "zustand";
 import type {
   ServerSnapshot,
+  SftpBookmark,
   SftpEntry,
   SftpListing,
+  SftpRecentEntry,
   TransferSnapshot,
 } from "@shared/types";
 import type { SftpUploadPathsResult } from "@shared/ipc";
@@ -114,6 +116,8 @@ export function isFinishedTransfer(t: TransferSnapshot): boolean {
 
 interface FilesState {
   browsers: Record<string, ServerBrowser>;
+  bookmarksByServer: Record<string, SftpBookmark[]>;
+  recentsByServer: Record<string, SftpRecentEntry[]>;
   editor: EditorState | null;
   transfers: TransferSnapshot[];
   speedById: Record<string, number>;
@@ -175,6 +179,30 @@ interface FilesState {
     serverId: string,
     remotePath: string,
   ) => Promise<TransferSnapshot | null>;
+  /* Files extras (T10c) */
+  loadBookmarks: (serverId: string) => Promise<void>;
+  loadRecents: (serverId: string) => Promise<void>;
+  saveBookmark: (input: {
+    serverId: string;
+    path: string;
+    name?: string;
+    kind?: "folder" | "file";
+    id?: string;
+  }) => Promise<SftpBookmark>;
+  removeBookmark: (serverId: string, id: string) => Promise<void>;
+  recordRecent: (input: {
+    serverId: string;
+    path: string;
+    kind: "folder" | "file";
+  }) => Promise<void>;
+  clearRecent: (serverId: string) => Promise<void>;
+  copyFile: (input: {
+    sourceServerId: string;
+    sourcePath: string;
+    destinationServerId: string;
+    destinationDir: string;
+    overwrite?: boolean;
+  }) => Promise<TransferSnapshot>;
 }
 
 /** Last progress sample per transfer id, for speed estimation. */
@@ -261,6 +289,9 @@ export const useFilesStore = create<FilesState>((set, get) => {
         history,
         historyIndex,
       });
+      void get()
+        .recordRecent({ serverId, path: listing.path, kind: "folder" })
+        .catch(() => undefined);
     } catch (error) {
       if (!isCurrentSeq(serverId, seq)) return;
       patchBrowser(serverId, {
@@ -275,6 +306,8 @@ export const useFilesStore = create<FilesState>((set, get) => {
 
   return {
     browsers: {},
+    bookmarksByServer: {},
+    recentsByServer: {},
     editor: null,
     transfers: [],
     speedById: {},
@@ -479,6 +512,9 @@ export const useFilesStore = create<FilesState>((set, get) => {
             dirty: false,
           },
         });
+        void get()
+          .recordRecent({ serverId, path: file.path, kind: "file" })
+          .catch(() => undefined);
       } catch (error) {
         const err = toMeridianError(error);
         const current = get().editor;
@@ -633,7 +669,9 @@ export const useFilesStore = create<FilesState>((set, get) => {
             title:
               transfer.direction === "upload"
                 ? `Uploaded ${name}`
-                : `Downloaded ${name}`,
+                : transfer.direction === "copy"
+                  ? `Copied ${name}`
+                  : `Downloaded ${name}`,
             message: transfer.remotePath,
           });
           if (transfer.direction === "upload") {
@@ -649,7 +687,9 @@ export const useFilesStore = create<FilesState>((set, get) => {
             title:
               transfer.direction === "upload"
                 ? `Upload failed: ${name}`
-                : `Download failed: ${name}`,
+                : transfer.direction === "copy"
+                  ? `Copy failed: ${name}`
+                  : `Download failed: ${name}`,
             message: transfer.error?.message ?? "Transfer failed",
           });
         }
@@ -711,6 +751,49 @@ export const useFilesStore = create<FilesState>((set, get) => {
           transfersOpen: true,
         }));
       }
+      return queued;
+    },
+
+    async loadBookmarks(serverId) {
+      const list = await api.sftp.listBookmarks(serverId);
+      set((s) => ({ bookmarksByServer: { ...s.bookmarksByServer, [serverId]: list } }));
+    },
+    async loadRecents(serverId) {
+      const list = await api.sftp.listRecent(serverId);
+      set((s) => ({ recentsByServer: { ...s.recentsByServer, [serverId]: list } }));
+    },
+    async saveBookmark(input) {
+      const bm = await api.sftp.saveBookmark(input);
+      await get()
+        .loadBookmarks(input.serverId)
+        .catch(() => undefined);
+      return bm;
+    },
+    async removeBookmark(serverId, id) {
+      await api.sftp.removeBookmark(serverId, id);
+      set((s) => ({
+        bookmarksByServer: {
+          ...s.bookmarksByServer,
+          [serverId]: (s.bookmarksByServer[serverId] ?? []).filter((b) => b.id !== id),
+        },
+      }));
+    },
+    async recordRecent(input) {
+      await api.sftp.recordRecent(input);
+      await get()
+        .loadRecents(input.serverId)
+        .catch(() => undefined);
+    },
+    async clearRecent(serverId) {
+      await api.sftp.clearRecent(serverId);
+      set((s) => ({ recentsByServer: { ...s.recentsByServer, [serverId]: [] } }));
+    },
+    async copyFile(input) {
+      const queued = await api.sftp.copy(input);
+      set((state) => ({
+        transfers: upsertTransfer(state.transfers, queued),
+        transfersOpen: true,
+      }));
       return queued;
     },
   };

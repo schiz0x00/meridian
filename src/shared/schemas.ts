@@ -258,6 +258,8 @@ export const backupDataSchema = z.object({
   tunnels: z.array(backupRecordSchema).max(5000).optional(),
   alertRules: z.array(backupRecordSchema).max(5000).optional(),
   proxyProfiles: z.array(backupRecordSchema).max(5000).optional(),
+  /* Files extras (T10c r1): bookmarks are user data in encrypted backups. */
+  sftpBookmarks: z.array(backupRecordSchema).max(5000).optional(),
   /* Assistant (T8a): additive optional collections (secret refs stripped). */
   assistantProviders: z.array(backupRecordSchema).max(5000).optional(),
   assistantConversations: z.array(backupRecordSchema).max(5000).optional(),
@@ -637,6 +639,49 @@ export const sftpDownloadSchema = z.object({
 });
 
 export const sftpCancelTransferSchema = z.object({ id: idSchema });
+
+/* Files extras (T10c) */
+export const sftpReadPreviewSchema = z.object({
+  serverId: idSchema,
+  path: remotePathSchema,
+  offset: z
+    .number()
+    .int()
+    .min(0)
+    .max(2 ** 53)
+    .optional(),
+  tail: z.boolean().optional(),
+});
+export const sftpListBookmarksSchema = z.object({ serverId: idSchema });
+export const sftpSaveBookmarkSchema = z.object({
+  serverId: idSchema,
+  path: remotePathSchema,
+  name: z.string().trim().min(1).max(120).optional(),
+  kind: z.enum(["folder", "file"]).optional(),
+  id: idSchema.optional(),
+});
+export const sftpRemoveBookmarkSchema = z.object({
+  serverId: idSchema,
+  id: idSchema,
+});
+export const sftpListRecentSchema = z.object({ serverId: idSchema });
+export const sftpClearRecentSchema = z.object({ serverId: idSchema });
+export const sftpRecordRecentSchema = z.object({
+  serverId: idSchema,
+  path: remotePathSchema,
+  kind: z.enum(["folder", "file"]),
+});
+export const sftpCopySchema = z.object({
+  sourceServerId: idSchema,
+  sourcePath: remotePathSchema,
+  destinationServerId: idSchema,
+  destinationDir: remotePathSchema,
+  overwrite: z.boolean().default(false),
+});
+export type SftpReadPreviewInput = z.infer<typeof sftpReadPreviewSchema>;
+export type SftpSaveBookmarkInput = z.infer<typeof sftpSaveBookmarkSchema>;
+export type SftpRecordRecentInput = z.infer<typeof sftpRecordRecentSchema>;
+export type SftpCopyInput = z.infer<typeof sftpCopySchema>;
 
 export type SftpHomeInput = z.infer<typeof sftpHomeSchema>;
 export type SftpListInput = z.infer<typeof sftpListSchema>;

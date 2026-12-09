@@ -11,7 +11,7 @@ export const PRODUCTION_CSP =
   "default-src 'self'; " +
   "script-src 'self'; " +
   "style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data:; " +
+  "img-src 'self' data: blob:; " +
   "font-src 'self' data:; " +
   "connect-src 'self' ws://localhost:*; " +
   "object-src 'none'; " +
@@ -71,7 +71,7 @@ export function contentSecurityPolicy(devOrigin?: string | null): string {
     `default-src 'self'; ` +
     `script-src 'self' ${origin}; ` +
     `style-src 'self' 'unsafe-inline' ${origin}; ` +
-    `img-src 'self' data: ${origin}; ` +
+    `img-src 'self' data: blob: ${origin}; ` +
     `font-src 'self' data: ${origin}; ` +
     `connect-src 'self' ${origin} ${wsOrigin} ws://localhost:*; ` +
     `object-src 'none'; ` +

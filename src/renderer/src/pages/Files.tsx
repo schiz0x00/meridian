@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownWideNarrow,
@@ -19,6 +19,8 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Star,
+  Eye,
   Trash2,
   Upload,
   X,
@@ -45,6 +47,7 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { Select } from "../components/ui/Select";
 import { Switch } from "../components/ui/Switch";
 import { FileEditor } from "../components/files/FileEditor";
+import { FilePreview } from "../components/files/FilePreview";
 import { api, toMeridianError } from "../api/client";
 import { copyText, useMediaMaxWidth } from "../lib/hooks";
 import {
@@ -52,6 +55,7 @@ import {
   baseName,
   breadcrumbs,
   computeWindow,
+  createLatestRequestGate,
   isBrokenSymlink,
   isSymlinkToDirectory,
   entryIconKind,
@@ -60,7 +64,9 @@ import {
   formatModeOctal,
   formatPermissions,
   isFileDrag,
+  joinPosix,
   modeToPermissionBits,
+  parentPath,
   parseAbsolutePath,
   parseModeOctal,
   permissionBitsToMode,
@@ -106,6 +112,8 @@ export function Files({ serverId }: { serverId?: string }) {
   const servers = snapshot?.servers ?? [];
   const selectedServer = servers.find((s) => s.id === serverId) ?? null;
 
+  const bookmarksByServer = useFilesStore((s) => s.bookmarksByServer);
+  const recentsByServer = useFilesStore((s) => s.recentsByServer);
   const browsers = useFilesStore((s) => s.browsers);
   const transfers = useFilesStore((s) => s.transfers);
   const speedById = useFilesStore((s) => s.speedById);
@@ -124,6 +132,29 @@ export function Files({ serverId }: { serverId?: string }) {
     y: number;
     entry: SftpEntry;
   } | null>(null);
+  const [previewEntry, setPreviewEntry] = useState<SftpEntry | null>(null);
+  const [placesOpen, setPlacesOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const placesButtonRef = useRef<HTMLDivElement | null>(null);
+  const placesPanelRef = useRef<HTMLDivElement | null>(null);
+  const moreButtonRef = useRef<HTMLDivElement | null>(null);
+  const morePanelRef = useRef<HTMLDivElement | null>(null);
+  const [bookmarkMissing, setBookmarkMissing] = useState<Record<string, boolean>>({});
+  const [renameBookmarkState, setRenameBookmarkState] = useState<{
+    id: string;
+    value: string;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
+  const [copyEntry, setCopyEntry] = useState<SftpEntry | null>(null);
+  const [copyDestServerId, setCopyDestServerId] = useState("");
+  const [copyDestDir, setCopyDestDir] = useState("");
+  const [copyLoadedDir, setCopyLoadedDir] = useState<string | null>(null);
+  const [copyLoading, setCopyLoading] = useState(false);
+  const [copyDestEntries, setCopyDestEntries] = useState<SftpEntry[]>([]);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copyGateRef = useRef(createLatestRequestGate());
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(480);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -143,7 +174,126 @@ export function Files({ serverId }: { serverId?: string }) {
     if (selectedServer) void ensureServer(selectedServer);
   }, [selectedServer, ensureServer]);
 
+  useEffect(() => {
+    if (!selectedServer) return;
+    const id = selectedServer.id;
+    void useFilesStore
+      .getState()
+      .loadBookmarks(id)
+      .catch(() => undefined);
+    void useFilesStore
+      .getState()
+      .loadRecents(id)
+      .catch(() => undefined);
+  }, [selectedServer]);
+
+  const bookmarks = useMemo(
+    () => (selectedServer ? (bookmarksByServer[selectedServer.id] ?? []) : []),
+    [bookmarksByServer, selectedServer],
+  );
+  const recents = useMemo(
+    () => (selectedServer ? (recentsByServer[selectedServer.id] ?? []) : []),
+    [recentsByServer, selectedServer],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedServer || bookmarks.length === 0) return;
+    void (async () => {
+      const results = await Promise.all(
+        bookmarks.map(async (b) => {
+          try {
+            await api.sftp.stat(selectedServer.id, b.path);
+            return [b.id, false] as const;
+          } catch {
+            return [b.id, true] as const;
+          }
+        }),
+      );
+      if (!cancelled) setBookmarkMissing(Object.fromEntries(results));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedServer, bookmarks]);
+
+  const focusPlacesButton = useCallback((): void => {
+    placesButtonRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, []);
+
+  const closePlaces = useCallback(
+    (refocus: boolean): void => {
+      setPlacesOpen(false);
+      if (refocus) focusPlacesButton();
+    },
+    [focusPlacesButton],
+  );
+
+  useEffect(() => {
+    if (!placesOpen) return;
+    const onDown = (event: MouseEvent): void => {
+      const panel = placesPanelRef.current;
+      const btn = placesButtonRef.current;
+      if (panel?.contains(event.target as Node) || btn?.contains(event.target as Node))
+        return;
+      setPlacesOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") closePlaces(true);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [placesOpen, closePlaces]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (event: MouseEvent): void => {
+      const panel = morePanelRef.current;
+      const btn = moreButtonRef.current;
+      if (panel?.contains(event.target as Node) || btn?.contains(event.target as Node))
+        return;
+      setMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        setMoreOpen(false);
+        moreButtonRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
+
+  const onPlacesKeyDown = (event: React.KeyboardEvent): void => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const panel = placesPanelRef.current;
+    if (!panel) return;
+    const items = Array.from(
+      panel.querySelectorAll<HTMLButtonElement>("[data-place-main]:not([disabled])"),
+    );
+    if (items.length === 0) return;
+    event.preventDefault();
+    const active = document.activeElement as HTMLElement | null;
+    const idx = items.indexOf(active as HTMLButtonElement);
+    const next =
+      event.key === "ArrowDown"
+        ? items[(idx + 1 + items.length) % items.length]
+        : items[(idx - 1 + items.length) % items.length];
+    next?.focus();
+  };
+
   const currentPath = browser?.currentPath ?? null;
+  const currentFolderBookmark = currentPath
+    ? bookmarks.find((b) => b.path === currentPath)
+    : undefined;
 
   /* Reset the path draft/scroll window when navigation changes the path
      (render-phase adjustment, per React docs for derived state). */
@@ -705,6 +855,208 @@ export function Files({ serverId }: { serverId?: string }) {
     setContextMenu(null);
   };
 
+  const handleBookmark = async (
+    path: string,
+    kind: "folder" | "file",
+    name?: string,
+  ): Promise<void> => {
+    if (!selectedServer) return;
+    try {
+      await store().saveBookmark({
+        serverId: selectedServer.id,
+        path,
+        kind,
+        ...(name ? { name } : {}),
+      });
+      pushToast({
+        kind: "success",
+        title: "Bookmark saved",
+        message: name ?? baseName(path),
+      });
+    } catch (e) {
+      pushToast({
+        kind: "error",
+        title: "Couldn't bookmark",
+        message: toMeridianError(e).message,
+      });
+    }
+    setContextMenu(null);
+  };
+
+  const openPreview = (entry: SftpEntry): void => {
+    setPreviewEntry(entry);
+    setContextMenu(null);
+    if (selectedServer)
+      void store()
+        .recordRecent({ serverId: selectedServer.id, path: entry.path, kind: "file" })
+        .catch(() => undefined);
+  };
+
+  const loadCopyDir = async (serverIdDest: string, dir: string): Promise<boolean> => {
+    const gate = copyGateRef.current;
+    const token = gate.begin();
+    setCopyLoading(true);
+    setCopyError(null);
+    try {
+      const listing = await api.sftp.list(serverIdDest, dir);
+      if (!gate.isCurrent(token)) return false;
+      setCopyDestDir(listing.path);
+      setCopyLoadedDir(listing.path);
+      setCopyDestEntries(listing.entries);
+      setCopyLoading(false);
+      return true;
+    } catch (e) {
+      if (!gate.isCurrent(token)) return false;
+      setCopyError(toMeridianError(e).message);
+      setCopyDestEntries([]);
+      setCopyLoadedDir(null);
+      setCopyLoading(false);
+      return false;
+    }
+  };
+
+  /** Default destination: source folder if it exists there, else the
+   *  destination server's SFTP default dir, else its home. Never `/` first. */
+  const resolveDefaultCopyDir = async (
+    destId: string,
+    sourceFolder: string,
+  ): Promise<void> => {
+    const gate = copyGateRef.current;
+    const token = gate.begin();
+    setCopyLoading(true);
+    setCopyError(null);
+    const destServer = servers.find((s) => s.id === destId);
+    const candidates: string[] = [];
+    const push = (p?: string): void => {
+      if (p && !candidates.includes(p)) candidates.push(p);
+    };
+    push(sourceFolder);
+    push(
+      destServer?.sftpDefaultDir && destServer.sftpDefaultDir !== "/"
+        ? destServer.sftpDefaultDir
+        : undefined,
+    );
+    const tryLoad = async (dir: string): Promise<boolean> => {
+      try {
+        const listing = await api.sftp.list(destId, dir);
+        if (!gate.isCurrent(token)) return false;
+        setCopyDestDir(listing.path);
+        setCopyLoadedDir(listing.path);
+        setCopyDestEntries(listing.entries);
+        setCopyLoading(false);
+        return true;
+      } catch {
+        return !gate.isCurrent(token);
+      }
+    };
+    for (const candidate of candidates) {
+      if (!gate.isCurrent(token)) return;
+      if (await tryLoad(candidate)) return;
+      if (!gate.isCurrent(token)) return;
+    }
+    // Fall back to the destination home directory.
+    try {
+      const home = await api.sftp.home(destId);
+      if (!gate.isCurrent(token)) return;
+      if (!(await tryLoad(home)) && gate.isCurrent(token)) {
+        setCopyError("Couldn't load the destination folder");
+        setCopyLoading(false);
+      }
+    } catch (e) {
+      if (gate.isCurrent(token)) {
+        setCopyError(toMeridianError(e).message);
+        setCopyLoading(false);
+      }
+    }
+  };
+
+  const openCopyDialog = (entry: SftpEntry): void => {
+    setContextMenu(null);
+    setMoreOpen(false);
+    if (entry.type === "directory" || isSymlinkToDirectory(entry)) {
+      pushToast({
+        kind: "warning",
+        title: "Folders can't be copied",
+        message: "Cross-server copy works for single files only.",
+      });
+      return;
+    }
+    setCopyEntry(entry);
+    const destId = selectedServer?.id ?? servers[0]?.id ?? "";
+    setCopyDestServerId(destId);
+    setCopyError(null);
+    setCopyLoadedDir(null);
+    const sourceFolder = parentPath(entry.path);
+    // Provisional field value (never "/"); resolution loads it if it exists.
+    setCopyDestDir(sourceFolder);
+    if (destId) void resolveDefaultCopyDir(destId, sourceFolder);
+  };
+
+  const onCopyDestServerChange = (destId: string): void => {
+    setCopyDestServerId(destId);
+    setCopyLoadedDir(null);
+    setCopyError(null);
+    const sourceFolder = copyEntry ? parentPath(copyEntry.path) : "/";
+    setCopyDestDir(sourceFolder);
+    if (destId) void resolveDefaultCopyDir(destId, sourceFolder);
+  };
+
+  const onCopyDestDirTyped = (value: string): void => {
+    // A typed path must never be overwritten by an older in-flight response.
+    copyGateRef.current.invalidate();
+    setCopyLoading(false);
+    setCopyDestDir(value);
+  };
+
+  const submitCopy = async (): Promise<void> => {
+    const destDir = copyLoadedDir;
+    if (
+      !selectedServer ||
+      !copyEntry ||
+      !copyDestServerId ||
+      !destDir ||
+      copyLoading ||
+      copyError
+    )
+      return;
+    setCopyBusy(true);
+    setCopyError(null);
+    try {
+      const destListing = await api.sftp
+        .list(copyDestServerId, destDir)
+        .catch(() => null);
+      const exists =
+        destListing?.entries.some((e) => e.name === copyEntry.name) ?? false;
+      let overwrite = false;
+      if (exists) {
+        const ok = await requestConfirm({
+          title: `“${copyEntry.name}” already exists there`,
+          message: `A file named ${copyEntry.name} already exists in ${destDir} on the destination server. Replace it?`,
+          confirmLabel: "Replace",
+          destructive: true,
+        });
+        if (!ok) {
+          setCopyBusy(false);
+          return;
+        }
+        overwrite = true;
+      }
+      await store().copyFile({
+        sourceServerId: selectedServer.id,
+        sourcePath: copyEntry.path,
+        destinationServerId: copyDestServerId,
+        destinationDir: destDir,
+        overwrite,
+      });
+      pushToast({ kind: "success", title: "Copy started", message: copyEntry.name });
+      setCopyEntry(null);
+    } catch (e) {
+      setCopyError(toMeridianError(e).message);
+    } finally {
+      setCopyBusy(false);
+    }
+  };
+
   /* --- path bar ------------------------------------------------------------ */
 
   const submitPath = async (): Promise<void> => {
@@ -778,6 +1130,19 @@ export function Files({ serverId }: { serverId?: string }) {
           event.shiftKey,
         );
         break;
+      case " ": {
+        const entry = focusedIdx >= 0 ? visible[focusedIdx] : focusedEntry;
+        if (
+          entry &&
+          entry.type !== "directory" &&
+          !isSymlinkToDirectory(entry) &&
+          !isBrokenSymlink(entry)
+        ) {
+          event.preventDefault();
+          setPreviewEntry(entry);
+        }
+        break;
+      }
       case "Enter": {
         const entry = focusedIdx >= 0 ? visible[focusedIdx] : focusedEntry;
         if (entry) {
@@ -891,6 +1256,126 @@ export function Files({ serverId }: { serverId?: string }) {
       </button>
     );
   };
+
+  const selectionButtons = (done: () => void): React.ReactNode => (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        leftIcon={<Pencil size={15} />}
+        disabled={selectedEntries.length !== 1}
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openNameDialog("rename", selectedEntries[0]);
+        }}
+        data-testid="files-rename"
+        title="Rename"
+      >
+        Rename
+      </Button>
+      <Button
+        variant="danger"
+        size="sm"
+        leftIcon={<Trash2 size={15} />}
+        disabled={selectedEntries.length === 0}
+        onClick={() => {
+          done();
+          void deleteEntries(selectedEntries);
+        }}
+        data-testid="files-delete"
+        title="Delete"
+      >
+        Delete
+        {selectedEntries.length > 1 ? ` (${selectedEntries.length})` : ""}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        leftIcon={<Lock size={15} />}
+        disabled={selectedEntries.length !== 1}
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openPermissions(selectedEntries[0]);
+        }}
+        data-testid="files-permissions"
+        title="Permissions"
+      >
+        Permissions
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        leftIcon={<Download size={15} />}
+        disabled={
+          selectedEntries.length === 0 ||
+          selectedEntries.every(
+            (e) =>
+              e.type === "directory" || isSymlinkToDirectory(e) || isBrokenSymlink(e),
+          )
+        }
+        onClick={() => {
+          done();
+          void downloadEntries(selectedEntries);
+        }}
+        data-testid="files-download"
+        title="Download"
+      >
+        Download
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        leftIcon={<Eye size={15} />}
+        disabled={
+          selectedEntries.length !== 1 ||
+          selectedEntries[0]?.type === "directory" ||
+          (selectedEntries[0] ? isSymlinkToDirectory(selectedEntries[0]) : false)
+        }
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openPreview(selectedEntries[0]);
+        }}
+        data-testid="files-preview"
+        title="Preview (Space)"
+      >
+        Preview
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        leftIcon={<Copy size={15} />}
+        disabled={selectedEntries.length !== 1}
+        title={
+          selectedEntries[0] &&
+          (selectedEntries[0].type === "directory" ||
+            isSymlinkToDirectory(selectedEntries[0]))
+            ? "Folders cannot be copied — choose a single file"
+            : "Copy to another server"
+        }
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) openCopyDialog(selectedEntries[0]);
+        }}
+        data-testid="files-copy-to-server"
+      >
+        Copy to…
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        leftIcon={<Copy size={15} />}
+        disabled={selectedEntries.length !== 1}
+        onClick={() => {
+          done();
+          if (selectedEntries[0]) void handleCopyPath(selectedEntries[0]);
+        }}
+        data-testid="files-copy-path"
+        title="Copy path"
+      >
+        Copy path
+      </Button>
+    </>
+  );
 
   const aggregate = aggregateTransfers(transfers);
   const authOrHostKeyError =
@@ -1029,6 +1514,45 @@ export function Files({ serverId }: { serverId?: string }) {
                       onClick={() => void doRefresh()}
                       data-testid="files-refresh"
                     />
+                    <button
+                      type="button"
+                      className={`files-path-star${currentFolderBookmark ? " files-path-star--active" : ""}`}
+                      aria-pressed={Boolean(currentFolderBookmark)}
+                      aria-label={
+                        currentFolderBookmark
+                          ? `Remove bookmark for ${currentPath ?? "folder"}`
+                          : `Bookmark current folder ${currentPath ?? ""}`
+                      }
+                      title={
+                        currentFolderBookmark
+                          ? "Remove bookmark for this folder"
+                          : "Bookmark this folder"
+                      }
+                      disabled={!currentPath}
+                      data-testid="files-bookmark-current"
+                      onClick={() => {
+                        if (!currentPath || !selectedServer) return;
+                        if (currentFolderBookmark) {
+                          void store()
+                            .removeBookmark(selectedServer.id, currentFolderBookmark.id)
+                            .catch((e: unknown) =>
+                              pushToast({
+                                kind: "error",
+                                title: "Couldn't remove bookmark",
+                                message: toMeridianError(e).message,
+                              }),
+                            );
+                        } else {
+                          void handleBookmark(currentPath, "folder");
+                        }
+                      }}
+                    >
+                      <Star
+                        size={16}
+                        aria-hidden="true"
+                        fill={currentFolderBookmark ? "currentColor" : "none"}
+                      />
+                    </button>
                   </div>
                   <div className="files-pathbar__main">
                     {currentPath ? (
@@ -1152,59 +1676,6 @@ export function Files({ serverId }: { serverId?: string }) {
                   <Button
                     variant="secondary"
                     size="sm"
-                    leftIcon={<Pencil size={15} />}
-                    disabled={selectedEntries.length !== 1}
-                    onClick={() =>
-                      selectedEntries[0] && openNameDialog("rename", selectedEntries[0])
-                    }
-                    data-testid="files-rename"
-                  >
-                    Rename
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    leftIcon={<Trash2 size={15} />}
-                    disabled={selectedEntries.length === 0}
-                    onClick={() => void deleteEntries(selectedEntries)}
-                    data-testid="files-delete"
-                  >
-                    Delete
-                    {selectedEntries.length > 1 ? ` (${selectedEntries.length})` : ""}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<Lock size={15} />}
-                    disabled={selectedEntries.length !== 1}
-                    onClick={() =>
-                      selectedEntries[0] && openPermissions(selectedEntries[0])
-                    }
-                    data-testid="files-permissions"
-                  >
-                    Permissions
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<Download size={15} />}
-                    disabled={
-                      selectedEntries.length === 0 ||
-                      selectedEntries.every(
-                        (e) =>
-                          e.type === "directory" ||
-                          isSymlinkToDirectory(e) ||
-                          isBrokenSymlink(e),
-                      )
-                    }
-                    onClick={() => void downloadEntries(selectedEntries)}
-                    data-testid="files-download"
-                  >
-                    Download
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
                     leftIcon={<Upload size={15} />}
                     disabled={!currentPath}
                     onClick={() => void handleUpload()}
@@ -1212,18 +1683,239 @@ export function Files({ serverId }: { serverId?: string }) {
                   >
                     Upload here
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leftIcon={<Copy size={15} />}
-                    disabled={selectedEntries.length !== 1}
-                    onClick={() =>
-                      selectedEntries[0] && void handleCopyPath(selectedEntries[0])
-                    }
-                    data-testid="files-copy-path"
+                  <div className="files-places-wrap" ref={placesButtonRef}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      aria-expanded={placesOpen}
+                      aria-haspopup="menu"
+                      onClick={() => setPlacesOpen((v) => !v)}
+                      rightIcon={<ChevronDown size={14} aria-hidden="true" />}
+                      data-testid="files-places-toggle"
+                    >
+                      Places
+                    </Button>
+                    {placesOpen ? (
+                      <div
+                        ref={placesPanelRef}
+                        className="files-places"
+                        role="menu"
+                        aria-label="Places"
+                        data-testid="places-panel"
+                        onKeyDown={onPlacesKeyDown}
+                      >
+                        <div className="files-places__section" role="presentation">
+                          Bookmarks
+                        </div>
+                        {bookmarks.length === 0 ? (
+                          <p className="muted small files-places__empty">
+                            No bookmarks yet. Use the star in the path bar or on a row.
+                          </p>
+                        ) : (
+                          <div className="files-places__list">
+                            {bookmarks.map((b) => {
+                              const missing = bookmarkMissing[b.id];
+                              return (
+                                <div
+                                  key={b.id}
+                                  className="files-places__item"
+                                  data-testid={`bookmark-${b.id}`}
+                                >
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    data-place-main
+                                    className="files-places__main"
+                                    disabled={missing}
+                                    onClick={() => {
+                                      closePlaces(true);
+                                      if (b.kind === "folder") void doNavigate(b.path);
+                                      else {
+                                        const e = browser?.listing?.entries.find(
+                                          (x) => x.path === b.path,
+                                        );
+                                        if (e) openPreview(e);
+                                        else
+                                          void (async () => {
+                                            try {
+                                              const st = await api.sftp.stat(
+                                                selectedServer!.id,
+                                                b.path,
+                                              );
+                                              if (
+                                                st.type === "directory" ||
+                                                isSymlinkToDirectory(st)
+                                              )
+                                                await doNavigate(b.path);
+                                              else openPreview(st);
+                                            } catch (err) {
+                                              pushToast({
+                                                kind: "error",
+                                                title: "Couldn't open bookmark",
+                                                message: toMeridianError(err).message,
+                                              });
+                                            }
+                                          })();
+                                      }
+                                    }}
+                                    data-testid={`bookmark-open-${b.id}`}
+                                  >
+                                    <span className="files-places__name">{b.name}</span>
+                                    <span className="files-places__path mono">
+                                      {b.path}
+                                    </span>
+                                    {missing ? (
+                                      <span className="files-bookmarks__missing">
+                                        Missing
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                  <span className="files-places__actions">
+                                    <button
+                                      type="button"
+                                      aria-label={`Rename bookmark ${b.name}`}
+                                      onClick={() => {
+                                        closePlaces(false);
+                                        setRenameBookmarkState({
+                                          id: b.id,
+                                          value: b.name,
+                                          busy: false,
+                                          error: null,
+                                        });
+                                      }}
+                                      data-testid={`bookmark-rename-${b.id}`}
+                                    >
+                                      Rename
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove bookmark ${b.name}`}
+                                      onClick={() =>
+                                        void store()
+                                          .removeBookmark(selectedServer!.id, b.id)
+                                          .catch((e: unknown) =>
+                                            pushToast({
+                                              kind: "error",
+                                              title: "Couldn't remove bookmark",
+                                              message: toMeridianError(e).message,
+                                            }),
+                                          )
+                                      }
+                                      data-testid={`bookmark-remove-${b.id}`}
+                                    >
+                                      Remove
+                                    </button>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <div className="files-places__section" role="presentation">
+                          Recent
+                        </div>
+                        {recents.length === 0 ? (
+                          <p className="muted small files-places__empty">
+                            Nothing recent yet. Folders you visit and files you open
+                            appear here.
+                          </p>
+                        ) : (
+                          <div className="files-places__list">
+                            {recents.map((r) => (
+                              <div key={r.path} className="files-places__item">
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  data-place-main
+                                  className="files-places__main"
+                                  onClick={() => {
+                                    closePlaces(true);
+                                    if (r.kind === "folder") void doNavigate(r.path);
+                                    else
+                                      void (async () => {
+                                        try {
+                                          const st = await api.sftp.stat(
+                                            selectedServer!.id,
+                                            r.path,
+                                          );
+                                          if (
+                                            st.type === "directory" ||
+                                            isSymlinkToDirectory(st)
+                                          )
+                                            await doNavigate(r.path);
+                                          else openPreview(st);
+                                        } catch (err) {
+                                          pushToast({
+                                            kind: "error",
+                                            title: "Couldn't open recent item",
+                                            message: toMeridianError(err).message,
+                                          });
+                                        }
+                                      })();
+                                  }}
+                                  data-testid={`recent-${r.path}`}
+                                >
+                                  <span className="files-places__name">
+                                    {baseName(r.path)}
+                                  </span>
+                                  <span className="files-places__path mono">
+                                    {r.path}
+                                  </span>
+                                </button>
+                                <span className="muted small">{r.kind}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="files-places__foot">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={recents.length === 0}
+                            onClick={() => {
+                              closePlaces(false);
+                              void store()
+                                .clearRecent(selectedServer!.id)
+                                .catch(() => undefined);
+                            }}
+                            data-testid="recents-clear"
+                          >
+                            Clear recent
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="files-actions__selection">
+                    {selectionButtons(() => undefined)}
+                  </div>
+                  <div
+                    className="files-places-wrap files-actions__more"
+                    ref={moreButtonRef}
                   >
-                    Copy path
-                  </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      aria-expanded={moreOpen}
+                      aria-haspopup="menu"
+                      onClick={() => setMoreOpen((v) => !v)}
+                      rightIcon={<ChevronDown size={14} aria-hidden="true" />}
+                      data-testid="files-more-toggle"
+                    >
+                      More
+                    </Button>
+                    {moreOpen ? (
+                      <div
+                        ref={morePanelRef}
+                        className="files-more-panel"
+                        role="menu"
+                        aria-label="Selection actions"
+                        data-testid="files-more-panel"
+                      >
+                        {selectionButtons(() => setMoreOpen(false))}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 {/* Listing / error */}
@@ -1462,6 +2154,26 @@ export function Files({ serverId }: { serverId?: string }) {
                                                   ? `${entry.name} → ${entry.linkTarget}`
                                                   : entry.name}
                                             </span>
+                                            <button
+                                              type="button"
+                                              className="files-row-star"
+                                              aria-label={`Bookmark ${entry.name}`}
+                                              title={`Bookmark ${entry.name}`}
+                                              data-testid={`file-bookmark-${entry.path}`}
+                                              onClick={(ev) => {
+                                                ev.stopPropagation();
+                                                void handleBookmark(
+                                                  entry.path,
+                                                  entry.type === "directory" ||
+                                                    isSymlinkToDirectory(entry)
+                                                    ? "folder"
+                                                    : "file",
+                                                  entry.name,
+                                                );
+                                              }}
+                                            >
+                                              <Star size={13} aria-hidden="true" />
+                                            </button>
                                           </td>
                                           <td className="data-table__num mono">
                                             {entry.type === "directory"
@@ -1608,6 +2320,8 @@ export function Files({ serverId }: { serverId?: string }) {
                                   >
                                     {transfer.direction === "upload" ? (
                                       <Upload size={14} />
+                                    ) : transfer.direction === "copy" ? (
+                                      <Copy size={14} />
                                     ) : (
                                       <Download size={14} />
                                     )}
@@ -1729,6 +2443,200 @@ export function Files({ serverId }: { serverId?: string }) {
       </div>
 
       <FileEditor />
+      {selectedServer && previewEntry ? (
+        <FilePreview
+          serverId={selectedServer.id}
+          entry={previewEntry}
+          onClose={() => setPreviewEntry(null)}
+        />
+      ) : null}
+      {copyEntry ? (
+        <Modal
+          open
+          onClose={() => setCopyEntry(null)}
+          title={`Copy “${copyEntry.name}” to another server…`}
+          width={560}
+          ariaLabel="Copy to another server"
+          footer={
+            <>
+              <Button
+                variant="ghost"
+                onClick={() => setCopyEntry(null)}
+                data-testid="copy-cancel"
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={copyBusy}
+                disabled={
+                  !copyDestServerId ||
+                  !copyLoadedDir ||
+                  copyDestDir !== copyLoadedDir ||
+                  copyLoading ||
+                  Boolean(copyError)
+                }
+                onClick={() => void submitCopy()}
+                data-testid="copy-submit"
+              >
+                Copy
+              </Button>
+            </>
+          }
+        >
+          <div className="files-copy" data-testid="copy-dialog">
+            <Select
+              label="Destination server"
+              value={copyDestServerId}
+              options={servers.map((s) => ({
+                value: s.id,
+                label: s.name,
+                description: `${s.username}@${s.host}`,
+              }))}
+              onChange={onCopyDestServerChange}
+              testId="copy-dest-server"
+            />
+            <Field label="Destination folder">
+              {(props) => (
+                <Input
+                  {...props}
+                  mono
+                  value={copyDestDir}
+                  invalid={copyError !== null}
+                  onChange={(e) => onCopyDestDirTyped(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (copyDestServerId)
+                        void loadCopyDir(copyDestServerId, copyDestDir);
+                    }
+                  }}
+                  data-testid="copy-dest-dir"
+                />
+              )}
+            </Field>
+            <div
+              className="files-copy__folders"
+              data-testid="copy-folders"
+              aria-label="Destination folders"
+            >
+              {copyDestDir && copyDestDir !== "/" ? (
+                <button
+                  type="button"
+                  className="files-copy__folder"
+                  onClick={() =>
+                    copyDestServerId &&
+                    void loadCopyDir(copyDestServerId, parentPath(copyDestDir))
+                  }
+                  data-testid="copy-dest-up"
+                >
+                  .. (parent)
+                </button>
+              ) : null}
+              {copyDestEntries
+                .filter((e) => e.type === "directory" || isSymlinkToDirectory(e))
+                .map((e) => (
+                  <button
+                    key={e.path}
+                    type="button"
+                    className="files-copy__folder"
+                    onClick={() =>
+                      copyDestServerId && void loadCopyDir(copyDestServerId, e.path)
+                    }
+                    data-testid={`copy-folder-${e.path}`}
+                  >
+                    {e.name}/
+                  </button>
+                ))}
+            </div>
+            {copyError ? (
+              <p className="files-dialog-error" role="alert" data-testid="copy-error">
+                {copyError}
+              </p>
+            ) : null}
+            <p
+              className="files-copy__summary mono"
+              data-testid="copy-destination-summary"
+            >
+              {copyEntry.name} →{" "}
+              {servers.find((s) => s.id === copyDestServerId)?.name ?? "…"}:
+              {joinPosix(copyDestDir || "/", copyEntry.name)}
+              {copyLoading ? " (loading…)" : ""}
+            </p>
+            <p className="muted small">
+              The file is streamed directly between servers — no copy is stored on this
+              computer. Existing destination files are only replaced after confirmation.
+            </p>
+          </div>
+        </Modal>
+      ) : null}
+      {renameBookmarkState ? (
+        <Modal
+          open
+          onClose={() => setRenameBookmarkState(null)}
+          title="Rename bookmark"
+          width={420}
+          ariaLabel="Rename bookmark"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setRenameBookmarkState(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={renameBookmarkState.busy}
+                onClick={() => {
+                  if (!selectedServer) return;
+                  const bm = bookmarks.find((b) => b.id === renameBookmarkState.id);
+                  if (!bm) return;
+                  setRenameBookmarkState({
+                    ...renameBookmarkState,
+                    busy: true,
+                    error: null,
+                  });
+                  void store()
+                    .saveBookmark({
+                      serverId: selectedServer.id,
+                      path: bm.path,
+                      kind: bm.kind,
+                      id: bm.id,
+                      name: renameBookmarkState.value,
+                    })
+                    .then(() => setRenameBookmarkState(null))
+                    .catch((e: unknown) =>
+                      setRenameBookmarkState((p) =>
+                        p
+                          ? { ...p, busy: false, error: toMeridianError(e).message }
+                          : p,
+                      ),
+                    );
+                }}
+                data-testid="bookmark-rename-submit"
+              >
+                Rename
+              </Button>
+            </>
+          }
+        >
+          <Field label="Bookmark name" error={renameBookmarkState.error}>
+            {(props) => (
+              <Input
+                {...props}
+                autoFocus
+                value={renameBookmarkState.value}
+                invalid={renameBookmarkState.error !== null}
+                onChange={(e) =>
+                  setRenameBookmarkState((p) =>
+                    p ? { ...p, value: e.target.value, error: null } : p,
+                  )
+                }
+                data-testid="bookmark-rename-input"
+              />
+            )}
+          </Field>
+        </Modal>
+      ) : null}
 
       {nameDialog ? (
         <NameDialog
@@ -1793,6 +2701,17 @@ export function Files({ serverId }: { serverId?: string }) {
           onPermissions={(entry) => openPermissions(entry)}
           onDownload={(entry) => void downloadEntries([entry])}
           onCopyPath={(entry) => void handleCopyPath(entry)}
+          onPreview={(entry) => openPreview(entry)}
+          onBookmark={(entry) =>
+            void handleBookmark(
+              entry.path,
+              entry.type === "directory" || isSymlinkToDirectory(entry)
+                ? "folder"
+                : "file",
+              entry.name,
+            )
+          }
+          onCopyToServer={(entry) => openCopyDialog(entry)}
         />
       ) : null}
     </Page>
@@ -2048,6 +2967,9 @@ function ContextMenu({
   onPermissions,
   onDownload,
   onCopyPath,
+  onPreview,
+  onBookmark,
+  onCopyToServer,
 }: {
   x: number;
   y: number;
@@ -2059,6 +2981,9 @@ function ContextMenu({
   onPermissions: (entry: SftpEntry) => void;
   onDownload: (entry: SftpEntry) => void;
   onCopyPath: (entry: SftpEntry) => void;
+  onPreview: (entry: SftpEntry) => void;
+  onBookmark: (entry: SftpEntry) => void;
+  onCopyToServer: (entry: SftpEntry) => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
 
@@ -2142,6 +3067,42 @@ function ContextMenu({
             () => onPermissions(entry),
             "context-permissions",
           )}
+      {isBrokenSymlink(entry) ||
+      entry.type === "directory" ||
+      isSymlinkToDirectory(entry)
+        ? null
+        : item(
+            "Preview",
+            <Eye size={14} aria-hidden="true" />,
+            () => onPreview(entry),
+            "context-preview",
+          )}
+      {item(
+        "Bookmark",
+        <Star size={14} aria-hidden="true" />,
+        () => onBookmark(entry),
+        "context-bookmark",
+      )}
+      {entry.type === "directory" || isSymlinkToDirectory(entry) ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="files-context-menu__item"
+          disabled
+          aria-disabled="true"
+          title="Folders cannot be copied — choose a single file"
+          data-testid="context-copy-to-server"
+        >
+          Copy to another server… (folders not supported)
+        </button>
+      ) : (
+        item(
+          "Copy to another server…",
+          <Copy size={14} aria-hidden="true" />,
+          () => onCopyToServer(entry),
+          "context-copy-to-server",
+        )
+      )}
       {item(
         "Copy path",
         <Copy size={14} aria-hidden="true" />,

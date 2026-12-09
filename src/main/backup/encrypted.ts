@@ -102,6 +102,7 @@ const EMPTY_COUNTS: BackupCounts = {
   providers: 0,
   knownHosts: 0,
   secrets: 0,
+  bookmarks: 0,
 };
 
 function authFailed(): MeridianError {
@@ -267,6 +268,8 @@ export function buildBackupPayload(
     alertRules: structuredClone(state.alertRules),
     proxyProfiles: structuredClone(state.proxyProfiles),
     providers: structuredClone(state.assistant.providers),
+    /* Files extras (T10c r1): bookmarks are user data; recents are not backed up. */
+    sftpBookmarks: structuredClone(state.sftpBookmarks ?? []),
     knownHosts: structuredClone(state.knownHosts),
     settings: structuredClone(state.settings),
   };
@@ -310,6 +313,7 @@ export function countBackupPayload(payload: EncryptedBackupPayload): BackupCount
     providers: arr("providers"),
     knownHosts: isRec(d.knownHosts) ? Object.keys(d.knownHosts).length : 0,
     secrets: Object.keys(payload.secrets).length,
+    bookmarks: arr("sftpBookmarks"),
   };
 }
 
@@ -602,6 +606,54 @@ export class EncryptedBackupService {
           imported.knownHosts += 1;
         }
         target.knownHosts = merged;
+      }
+    }
+
+    /* Bookmarks (T10c r1): user data. Older backups lack the field and leave
+       existing bookmarks untouched. Merge skips bookmarks whose server is
+       absent after restore or whose serverId+path already exists; replace
+       keeps only bookmarks for servers present after restore. */
+    if (Array.isArray(incoming.sftpBookmarks)) {
+      const incomingBookmarks = (incoming.sftpBookmarks as unknown[]).filter(
+        (r): r is Rec =>
+          isRec(r) &&
+          typeof r.id === "string" &&
+          typeof r.serverId === "string" &&
+          typeof r.path === "string",
+      );
+      const serverIds = new Set(
+        (Array.isArray(target.servers) ? (target.servers as Rec[]) : [])
+          .map((s) => recordId(s))
+          .filter((v): v is string => v !== undefined),
+      );
+      const keyOf = (r: Rec): string => `${String(r.serverId)}\0${String(r.path)}`;
+      if (mode === "replace") {
+        const applied: Rec[] = [];
+        for (const record of incomingBookmarks) {
+          if (serverIds.has(String(record.serverId))) {
+            applied.push(structuredClone(record));
+            imported.bookmarks = (imported.bookmarks ?? 0) + 1;
+          } else {
+            skipped.bookmarks = (skipped.bookmarks ?? 0) + 1;
+          }
+        }
+        target.sftpBookmarks = applied;
+      } else {
+        const existing = Array.isArray(target.sftpBookmarks)
+          ? (target.sftpBookmarks as Rec[])
+          : [];
+        const applied = [...existing];
+        const present = new Set(applied.map(keyOf));
+        for (const record of incomingBookmarks) {
+          if (!serverIds.has(String(record.serverId)) || present.has(keyOf(record))) {
+            skipped.bookmarks = (skipped.bookmarks ?? 0) + 1;
+            continue;
+          }
+          applied.push(structuredClone(record));
+          present.add(keyOf(record));
+          imported.bookmarks = (imported.bookmarks ?? 0) + 1;
+        }
+        target.sftpBookmarks = applied;
       }
     }
 

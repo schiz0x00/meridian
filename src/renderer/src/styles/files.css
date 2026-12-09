@@ -116,8 +116,235 @@
 /* Actions */
 .files-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.files-actions__selection {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.files-places-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.files-actions__more {
+  display: none;
+}
+
+.files-places {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 120;
+  width: min(440px, calc(100vw - 32px));
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 8px;
+}
+
+.files-places__section {
+  font-size: var(--text-micro);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 6px 8px 2px;
+}
+
+.files-places__empty {
+  margin: 0;
+  padding: 4px 8px 8px;
+}
+
+.files-places__list {
+  display: flex;
+  flex-direction: column;
+}
+
+.files-places__item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-radius: var(--radius-xs);
+}
+
+.files-places__item:hover,
+.files-places__item:focus-within {
+  background: var(--surface-3);
+}
+
+.files-places__main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 6px 8px;
+}
+
+.files-places__main:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.files-places__main:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.files-places__name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-places__path {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.files-places__actions {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+  opacity: 0;
+}
+
+.files-places__item:hover .files-places__actions,
+.files-places__item:focus-within .files-places__actions {
+  opacity: 1;
+}
+
+.files-places__actions button {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+}
+
+.files-places__actions button:hover,
+.files-places__actions button:focus-visible {
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+}
+
+.files-places__foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.files-more-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 200px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 8px;
+}
+
+.files-path-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  padding: 0;
+}
+
+.files-path-star:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.files-path-star--active {
+  color: var(--accent);
+}
+
+.files-path-star:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.files-copy__summary {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Between the narrow layout and very wide windows the selection actions do
+   not fit one row with their text, so they show icons only; the label stays
+   the accessible name and each button carries a tooltip. */
+@media (min-width: 1101px) and (max-width: 1699px) {
+  .files-actions__selection .btn {
+    padding-inline: 9px;
+    gap: 0;
+  }
+
+  .files-actions__selection .btn__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 1100px) {
+  .files-actions__selection {
+    display: none;
+  }
+
+  .files-actions__more {
+    display: inline-flex;
+  }
 }
 
 /* Table */
@@ -728,6 +955,177 @@
   .files-pathbar__filter .input {
     width: 110px;
   }
+}
+
+/* Files extras (T10c) */
+.files-row-star {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.files-row-star:hover {
+  color: var(--text);
+}
+.files-row-star:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.files-bookmarks {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+.files-bookmarks__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.files-bookmarks__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.files-bookmarks__item:first-child {
+  border-top: 0;
+}
+.files-bookmarks__main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px;
+}
+.files-bookmarks__main:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.files-bookmarks__name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.files-bookmarks__path {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.files-bookmarks__missing {
+  color: var(--red);
+  font-size: var(--text-small);
+}
+.files-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.files-preview__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.files-preview__wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-small);
+}
+.files-preview__image-wrap {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  text-align: center;
+}
+.files-preview__image--fit {
+  max-width: 100%;
+  height: auto;
+}
+.files-preview__image--actual {
+  max-width: none;
+}
+.files-preview__text {
+  overflow: auto;
+  max-height: 55vh;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.files-preview__lines {
+  border-collapse: collapse;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+.files-preview__lineno {
+  color: var(--faint);
+  text-align: right;
+  padding: 0 10px 0 12px;
+  vertical-align: top;
+  user-select: none;
+  width: 48px;
+}
+.files-preview__line {
+  color: var(--text-2);
+  white-space: pre;
+  padding: 0 12px 0 4px;
+}
+.files-preview__text--wrap .files-preview__line {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.files-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.files-copy__folders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 6px;
+}
+.files-copy__folder {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+.files-copy__folder:hover {
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 @media (prefers-reduced-motion: reduce) {

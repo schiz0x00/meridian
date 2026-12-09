@@ -491,3 +491,147 @@ describe("assistant provider secrets in encrypted backups", () => {
     });
   });
 });
+
+describe("bookmarks in encrypted backups (T10c r1)", () => {
+  const NOW = new Date().toISOString();
+  function seedBookmarks(env: ReturnType<typeof makeEnv>): void {
+    env.store.update((draft) => {
+      draft.sftpBookmarks = [
+        {
+          id: "bm-1",
+          serverId: "srv-1",
+          path: "/srv/data",
+          name: "data",
+          kind: "folder",
+          createdAt: NOW,
+        },
+        {
+          id: "bm-2",
+          serverId: "srv-1",
+          path: "/srv/data/a.txt",
+          name: "a.txt",
+          kind: "file",
+          createdAt: NOW,
+        },
+        {
+          id: "bm-3",
+          serverId: "srv-absent",
+          path: "/nowhere",
+          name: "nowhere",
+          kind: "folder",
+          createdAt: NOW,
+        },
+      ];
+      draft.sftpRecents = [
+        { serverId: "srv-1", path: "/srv/recent", kind: "folder", openedAt: NOW },
+      ];
+    });
+    env.store.flush();
+  }
+  function svcFor(env: ReturnType<typeof makeEnv>): EncryptedBackupService {
+    return new EncryptedBackupService({
+      store: env.store,
+      secrets: env.secrets,
+      version: "0.1.0",
+    });
+  }
+
+  it("exports bookmarks with counts, and does not export recents", () => {
+    const src = makeEnv();
+    seed(src);
+    seedBookmarks(src);
+    const payload = buildBackupPayload(src.store.data, src.secrets);
+    expect((payload.data.sftpBookmarks ?? []).map((b) => b.id)).toEqual([
+      "bm-1",
+      "bm-2",
+      "bm-3",
+    ]);
+    expect((payload.data as Record<string, unknown>).sftpRecents).toBeUndefined();
+    const svc = svcFor(src);
+    const { counts } = svc.exportToText(PASSPHRASE);
+    expect(counts.bookmarks).toBe(3);
+  });
+
+  it("replace restore keeps bookmarks for restored servers and skips absent-server ones", async () => {
+    const src = makeEnv();
+    seed(src);
+    seedBookmarks(src);
+    const { text } = svcFor(src).exportToText(PASSPHRASE);
+
+    const dst = makeEnv();
+    const dstSvc = svcFor(dst);
+    const inspected = dstSvc.inspect(text, PASSPHRASE);
+    expect(inspected.counts.bookmarks).toBe(3);
+    const restored = await dstSvc.restore(inspected.token, "replace");
+    expect(restored.imported.bookmarks).toBe(2);
+    expect(restored.skipped.bookmarks).toBe(1);
+    expect((dst.store.data.sftpBookmarks ?? []).map((b) => b.id)).toEqual([
+      "bm-1",
+      "bm-2",
+    ]);
+    expect(dst.store.data.sftpRecents ?? []).toEqual([]);
+  });
+
+  it("merge skips existing serverId+path and absent servers", async () => {
+    const src = makeEnv();
+    seed(src);
+    seedBookmarks(src);
+    const { text } = svcFor(src).exportToText(PASSPHRASE);
+
+    const dst = makeEnv();
+    seed(dst); // server srv-1 present
+    dst.store.update((draft) => {
+      draft.sftpBookmarks = [
+        {
+          id: "bm-existing",
+          serverId: "srv-1",
+          path: "/srv/data",
+          name: "data",
+          kind: "folder",
+          createdAt: NOW,
+        },
+      ];
+    });
+    dst.store.flush();
+    const dstSvc = svcFor(dst);
+    const restored = await dstSvc.restore(
+      dstSvc.inspect(text, PASSPHRASE).token,
+      "merge",
+    );
+    expect(restored.imported.bookmarks).toBe(1); // bm-2 only
+    expect(restored.skipped.bookmarks).toBe(2); // bm-1 dup path, bm-3 absent server
+    expect((dst.store.data.sftpBookmarks ?? []).map((b) => b.id)).toEqual([
+      "bm-existing",
+      "bm-2",
+    ]);
+  });
+
+  it("older backup files without the bookmarks field still restore", async () => {
+    const dst = makeEnv();
+    seed(dst);
+    dst.store.update((draft) => {
+      draft.sftpBookmarks = [
+        {
+          id: "bm-keep",
+          serverId: "srv-1",
+          path: "/keep",
+          name: "keep",
+          kind: "folder",
+          createdAt: NOW,
+        },
+      ];
+    });
+    dst.store.flush();
+    const oldPayload = { version: 1, data: {}, secrets: {} };
+    const text = encryptBackupText(JSON.stringify(oldPayload), PASSPHRASE, {
+      createdAt: NOW,
+      appVersion: "0.1.0",
+    });
+    const dstSvc = svcFor(dst);
+    const inspected = dstSvc.inspect(text, PASSPHRASE);
+    expect(inspected.counts.bookmarks).toBe(0);
+    const restored = await dstSvc.restore(inspected.token, "replace");
+    expect(restored.imported.bookmarks ?? 0).toBe(0);
+    expect((dst.store.data.sftpBookmarks ?? []).map((b) => b.id)).toEqual(["bm-keep"]);
+  });
+});

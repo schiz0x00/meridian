@@ -17,9 +17,12 @@ import type {
 } from "../../shared/ipc";
 import type {
   PersistedState,
+  SftpBookmark,
   SftpEntry,
   SftpEntryType,
   SftpListing,
+  SftpPreviewResult,
+  SftpRecentEntry,
   SftpTextFile,
   TransferSnapshot,
 } from "../../shared/types";
@@ -195,6 +198,141 @@ export function isBinaryContent(data: Buffer): boolean {
     }
     return true;
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Files extras (T10c) — preview sniffing + bookmark/recent reducers           */
+/* -------------------------------------------------------------------------- */
+
+export const MAX_PREVIEW_IMAGE_BYTES = 8 * 1024 * 1024;
+export const PREVIEW_TEXT_CHUNK_BYTES = 256 * 1024;
+export const MAX_BOOKMARKS_PER_SERVER = 100;
+export const MAX_RECENT_PER_SERVER = 20;
+
+/** Sniff an image MIME type from magic bytes only. SVG returns null (text). */
+export function sniffImageMime(data: Buffer | Uint8Array): string | null {
+  const b = data;
+  const starts = (bytes: readonly number[], off = 0): boolean =>
+    b.length >= off + bytes.length && bytes.every((v, i) => b[off + i] === v);
+  if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (starts([0xff, 0xd8, 0xff])) return "image/jpeg";
+  const gif = Buffer.from(b.subarray(0, 6)).toString("ascii");
+  if (gif === "GIF87a" || gif === "GIF89a") return "image/gif";
+  if (
+    b.length >= 12 &&
+    Buffer.from(b.subarray(0, 4)).toString("ascii") === "RIFF" &&
+    Buffer.from(b.subarray(8, 12)).toString("ascii") === "WEBP"
+  )
+    return "image/webp";
+  if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) return "image/bmp";
+  if (starts([0x00, 0x00, 0x01, 0x00])) return "image/x-icon";
+  return null;
+}
+
+/**
+ * Decode a UTF-8 chunk without splitting a multi-byte character at the end:
+ * an incomplete trailing sequence is left unconsumed so the caller can
+ * advance by `consumed` bytes and re-read those bytes in the next chunk.
+ */
+export function decodeUtf8Chunk(buf: Buffer): { text: string; consumed: number } {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  for (let trim = 0; trim <= 3 && trim <= buf.length; trim += 1) {
+    try {
+      const text = decoder.decode(buf.subarray(0, buf.length - trim));
+      return { text, consumed: buf.length - trim };
+    } catch {
+      // Maybe an incomplete trailing character; retry with fewer bytes.
+    }
+  }
+  // Genuinely invalid UTF-8 somewhere in the chunk: lossy decode, consume all.
+  return { text: buf.toString("utf8"), consumed: buf.length };
+}
+
+/** User-facing copy error: names the server, never its id (T10c r1). */
+export function sideErrorMessage(
+  error: unknown,
+  side: "source" | "destination",
+  serverName: string,
+  path: string,
+): MeridianError {
+  const normalized = normalizeSftpError(error);
+  return new MeridianError(
+    normalized.code,
+    `${normalized.message} on ${side} ${serverName}: ${path}`,
+  );
+}
+
+/** True when the preview should treat this path as a log file. */
+export function isLogPath(path: string): boolean {
+  return path.endsWith(".log") || path === "/var/log" || path.startsWith("/var/log/");
+}
+
+export function upsertBookmark(
+  list: readonly SftpBookmark[],
+  bookmark: SftpBookmark,
+): SftpBookmark[] {
+  const existingIdx = list.findIndex(
+    (x) =>
+      x.id === bookmark.id ||
+      (x.serverId === bookmark.serverId && x.path === bookmark.path),
+  );
+  if (existingIdx >= 0) {
+    const next = [...list];
+    next[existingIdx] = {
+      ...bookmark,
+      id: list[existingIdx]!.id,
+      createdAt: list[existingIdx]!.createdAt,
+    };
+    return next;
+  }
+  const forServer = list.filter((x) => x.serverId === bookmark.serverId);
+  if (forServer.length >= MAX_BOOKMARKS_PER_SERVER) {
+    throw new MeridianError(
+      "QUOTA",
+      `Bookmark limit (${MAX_BOOKMARKS_PER_SERVER}) reached for this server`,
+    );
+  }
+  return [...list, bookmark];
+}
+
+export function removeBookmarkById(
+  list: readonly SftpBookmark[],
+  serverId: string,
+  id: string,
+): SftpBookmark[] {
+  return list.filter((x) => !(x.serverId === serverId && x.id === id));
+}
+
+export function upsertRecent(
+  list: readonly SftpRecentEntry[],
+  entry: SftpRecentEntry,
+): SftpRecentEntry[] {
+  const rest = list.filter(
+    (x) => !(x.serverId === entry.serverId && x.path === entry.path),
+  );
+  const sameServer = rest.filter((x) => x.serverId === entry.serverId);
+  const others = rest.filter((x) => x.serverId !== entry.serverId);
+  const kept = [entry, ...sameServer].slice(0, MAX_RECENT_PER_SERVER);
+  return [...others, ...kept];
+}
+
+export function bookmarksForServer(
+  list: readonly SftpBookmark[] | undefined,
+  serverId: string,
+): SftpBookmark[] {
+  return (list ?? []).filter((x) => x.serverId === serverId);
+}
+export function recentsForServer(
+  list: readonly SftpRecentEntry[] | undefined,
+  serverId: string,
+): SftpRecentEntry[] {
+  return (list ?? []).filter((x) => x.serverId === serverId);
+}
+export function withoutServerEntries<T extends { serverId: string }>(
+  list: readonly T[] | undefined,
+  serverId: string,
+): T[] {
+  return (list ?? []).filter((x) => x.serverId !== serverId);
 }
 
 /** Maximum number of paths one drag-and-drop upload may carry (T5c). */
@@ -613,6 +751,83 @@ export async function pipelinedUpload(
   }
 }
 
+export interface PipelinedCopyOptions extends PipelinedTransferOptions {
+  /** Formatted as `on source <server name>: <path>` (never ids). */
+  sourceLabel: string;
+  /** Formatted as `on destination <server name>: <path>` (never ids). */
+  destinationLabel: string;
+}
+
+function withSideLabel(error: unknown, label: string): MeridianError {
+  const n = normalizeSftpError(error);
+  return new MeridianError(n.code, `${n.message} ${label}`);
+}
+
+/** Stream source->destination SFTP with bounded memory (32KB chunks, windowed). */
+export async function pipelinedCopy(
+  source: PipelinedSftp,
+  sourcePath: string,
+  destination: PipelinedSftp,
+  destinationPartPath: string,
+  options: PipelinedCopyOptions,
+): Promise<void> {
+  const { total, isCancelled, onProgress } = options;
+  let srcHandle: Buffer;
+  try {
+    srcHandle = await sftpOpen(source, sourcePath, "r");
+  } catch (error) {
+    throw withSideLabel(error, options.sourceLabel);
+  }
+  let dstHandle: Buffer;
+  try {
+    dstHandle = await sftpOpen(destination, destinationPartPath, "w");
+  } catch (error) {
+    await sftpCloseQuiet(source, srcHandle);
+    throw withSideLabel(error, options.destinationLabel);
+  }
+  try {
+    await runChunkWindow(total, isCancelled, async (index) => {
+      const start = index * TRANSFER_CHUNK_BYTES;
+      const length = Math.min(TRANSFER_CHUNK_BYTES, total - start);
+      const buffer = Buffer.alloc(length);
+      let filled = 0;
+      while (filled < length) {
+        if (isCancelled()) throw cancelledError();
+        let bytesRead: number;
+        try {
+          bytesRead = await sftpRead(
+            source,
+            srcHandle,
+            buffer,
+            filled,
+            length - filled,
+            start + filled,
+          );
+        } catch (error) {
+          throw withSideLabel(error, options.sourceLabel);
+        }
+        if (bytesRead === 0) {
+          throw new MeridianError(
+            "INTERNAL",
+            `Remote file ended unexpectedly at byte ${start + filled} of ${total} ${options.sourceLabel}`,
+          );
+        }
+        filled += bytesRead;
+      }
+      if (isCancelled()) throw cancelledError();
+      try {
+        await sftpWrite(destination, dstHandle, buffer, 0, length, start);
+      } catch (error) {
+        throw withSideLabel(error, options.destinationLabel);
+      }
+      onProgress(length);
+    });
+  } finally {
+    await sftpCloseQuiet(source, srcHandle);
+    await sftpCloseQuiet(destination, dstHandle);
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* SFTP (T5a) — SftpService                                                    */
 /* -------------------------------------------------------------------------- */
@@ -644,6 +859,12 @@ interface TransferRecord {
   cancelled: boolean;
   lastProgressEmit: number;
   promise: Promise<void> | null;
+  /* Copy (T10c) */
+  copySourcePath?: string;
+  copySourceServerId?: string;
+  copyDestServerId?: string;
+  copyDestDir?: string;
+  copyOverwrite?: boolean;
 }
 
 export class SftpService {
@@ -776,7 +997,9 @@ export class SftpService {
   private hasActiveTransfer(serverId: string): boolean {
     for (const rec of this.transferMap.values()) {
       if (
-        rec.snapshot.serverId === serverId &&
+        (rec.snapshot.serverId === serverId ||
+          rec.copyDestServerId === serverId ||
+          rec.snapshot.destinationServerId === serverId) &&
         (rec.snapshot.state === "queued" || rec.snapshot.state === "running")
       ) {
         return true;
@@ -1366,6 +1589,324 @@ export class SftpService {
   }
 
   /* ---------------------------------------------------------------------- */
+  /* Files extras (T10c): preview / bookmarks / recents                      */
+  /* ---------------------------------------------------------------------- */
+
+  private async readRange(
+    sftp: SFTPWrapper,
+    path: string,
+    offset: number,
+    length: number,
+  ): Promise<Buffer> {
+    const pipe = asPipelinedSftp(sftp);
+    const handle = await sftpOpen(pipe, path, "r").catch((e: unknown) => {
+      throw normalizeSftpError(e, path);
+    });
+    try {
+      const out = Buffer.alloc(length);
+      let filled = 0;
+      while (filled < length) {
+        const n = await sftpRead(
+          pipe,
+          handle,
+          out,
+          filled,
+          length - filled,
+          offset + filled,
+        ).catch((e: unknown) => {
+          throw normalizeSftpError(e, path);
+        });
+        if (n === 0) break;
+        filled += n;
+      }
+      return out.subarray(0, filled);
+    } finally {
+      await sftpCloseQuiet(pipe, handle);
+    }
+  }
+
+  async readPreview(
+    serverId: string,
+    path: string,
+    options: { offset?: number; tail?: boolean } = {},
+  ): Promise<SftpPreviewResult> {
+    const target = validateRemotePath(path);
+    const sftp = await this.getSftp(serverId);
+    try {
+      const stats = await this.statFollow(sftp, target);
+      const entry = await this.entryFor(sftp, target);
+      if (!stats.isFile()) {
+        return { kind: "metadata", path: target, entry, reason: "Not a regular file" };
+      }
+      const total = stats.size;
+      // Tail mode for text/logs.
+      if (options.tail) {
+        let start = Math.max(0, total - PREVIEW_TEXT_CHUNK_BYTES);
+        let buf = await this.readRange(sftp, target, start, total - start);
+        if (isBinaryContent(buf))
+          return {
+            kind: "metadata",
+            path: target,
+            entry,
+            reason: "File appears to be binary",
+          };
+        // Drop the partial first line unless the view starts at byte 0.
+        if (start > 0) {
+          const nl = buf.indexOf(0x0a);
+          if (nl >= 0) {
+            buf = buf.subarray(nl + 1);
+            start += nl + 1;
+          } else {
+            buf = Buffer.alloc(0);
+            start = total;
+          }
+        }
+        const decoded = decodeUtf8Chunk(buf);
+        return {
+          kind: "text",
+          path: target,
+          content: decoded.text,
+          offset: start,
+          totalSize: total,
+          hasMore: false,
+          isTail: true,
+          consumedBytes: decoded.consumed,
+        };
+      }
+      const offset = options.offset ?? 0;
+      if (offset > 0) {
+        const len = Math.min(PREVIEW_TEXT_CHUNK_BYTES, Math.max(0, total - offset));
+        const buf =
+          len > 0 ? await this.readRange(sftp, target, offset, len) : Buffer.alloc(0);
+        if (isBinaryContent(buf))
+          return {
+            kind: "metadata",
+            path: target,
+            entry,
+            reason: "File appears to be binary",
+          };
+        const decoded = decodeUtf8Chunk(buf);
+        return {
+          kind: "text",
+          path: target,
+          content: decoded.text,
+          offset,
+          totalSize: total,
+          hasMore: offset + decoded.consumed < total,
+          consumedBytes: decoded.consumed,
+        };
+      }
+      if (total <= MAX_PREVIEW_IMAGE_BYTES) {
+        const buf =
+          total > 0 ? await this.readRange(sftp, target, 0, total) : Buffer.alloc(0);
+        const mime = sniffImageMime(buf);
+        if (mime)
+          return {
+            kind: "image",
+            path: target,
+            data: new Uint8Array(buf),
+            mimeType: mime,
+            totalSize: total,
+          };
+        if (isBinaryContent(buf))
+          return {
+            kind: "metadata",
+            path: target,
+            entry,
+            reason: "File appears to be binary",
+          };
+        const slice = buf.subarray(0, PREVIEW_TEXT_CHUNK_BYTES);
+        const decoded = decodeUtf8Chunk(Buffer.from(slice));
+        return {
+          kind: "text",
+          path: target,
+          content: decoded.text,
+          offset: 0,
+          totalSize: total,
+          hasMore: decoded.consumed < buf.length,
+          consumedBytes: decoded.consumed,
+        };
+      }
+      // >8MB: sniff header only.
+      const head = await this.readRange(sftp, target, 0, Math.min(total, 8192));
+      const mime = sniffImageMime(head);
+      if (mime)
+        return {
+          kind: "metadata",
+          path: target,
+          entry,
+          reason: `Image is larger than ${MAX_PREVIEW_IMAGE_BYTES} bytes and cannot be previewed`,
+        };
+      if (isBinaryContent(head))
+        return {
+          kind: "metadata",
+          path: target,
+          entry,
+          reason: "File appears to be binary",
+        };
+      const buf = await this.readRange(
+        sftp,
+        target,
+        0,
+        Math.min(PREVIEW_TEXT_CHUNK_BYTES, total),
+      );
+      const decodedBig = decodeUtf8Chunk(buf);
+      return {
+        kind: "text",
+        path: target,
+        content: decodedBig.text,
+        offset: 0,
+        totalSize: total,
+        hasMore: total > decodedBig.consumed,
+        consumedBytes: decodedBig.consumed,
+      };
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  private assertServerExists(serverId: string): void {
+    if (!this.store.data.servers.some((s) => s.id === serverId)) {
+      throw new MeridianError("NOT_FOUND", `Server '${serverId}' was not found`);
+    }
+  }
+
+  listBookmarks(serverId: string): SftpBookmark[] {
+    this.assertServerExists(serverId);
+    return bookmarksForServer(this.store.data.sftpBookmarks, serverId);
+  }
+
+  saveBookmark(input: {
+    serverId: string;
+    path: string;
+    name?: string;
+    kind?: "folder" | "file";
+    id?: string;
+  }): SftpBookmark {
+    this.assertServerExists(input.serverId);
+    const path = validateRemotePath(input.path);
+    const name = (input.name?.trim() || posix.basename(path) || "/").slice(0, 120);
+    const existing = (this.store.data.sftpBookmarks ?? []).find(
+      (x) =>
+        x.serverId === input.serverId &&
+        (input.id ? x.id === input.id : x.path === path),
+    );
+    const bookmark: SftpBookmark = {
+      id: existing?.id ?? input.id ?? randomUUID(),
+      serverId: input.serverId,
+      path,
+      name,
+      kind: input.kind ?? existing?.kind ?? "folder",
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+    };
+    // For rename-by-id, path may stay same; upsertBookmark handles dedup.
+    let next: SftpBookmark[];
+    try {
+      next = upsertBookmark(this.store.data.sftpBookmarks ?? [], bookmark);
+    } catch (e) {
+      throw e instanceof MeridianError
+        ? e
+        : new MeridianError("QUOTA", "Bookmark limit reached");
+    }
+    this.store.update((d) => {
+      d.sftpBookmarks = next;
+    });
+    this.store.flush();
+    return bookmark;
+  }
+
+  removeBookmark(serverId: string, id: string): void {
+    this.assertServerExists(serverId);
+    this.store.update((d) => {
+      d.sftpBookmarks = removeBookmarkById(d.sftpBookmarks ?? [], serverId, id);
+    });
+    this.store.flush();
+  }
+
+  listRecent(serverId: string): SftpRecentEntry[] {
+    this.assertServerExists(serverId);
+    return recentsForServer(this.store.data.sftpRecents, serverId);
+  }
+
+  recordRecent(input: {
+    serverId: string;
+    path: string;
+    kind: "folder" | "file";
+  }): void {
+    this.assertServerExists(input.serverId);
+    const path = validateRemotePath(input.path);
+    const entry: SftpRecentEntry = {
+      serverId: input.serverId,
+      path,
+      kind: input.kind,
+      openedAt: new Date().toISOString(),
+    };
+    this.store.update((d) => {
+      d.sftpRecents = upsertRecent(d.sftpRecents ?? [], entry);
+    });
+    this.store.flush();
+  }
+
+  clearRecent(serverId: string): void {
+    this.assertServerExists(serverId);
+    this.store.update((d) => {
+      d.sftpRecents = (d.sftpRecents ?? []).filter((x) => x.serverId !== serverId);
+    });
+    this.store.flush();
+  }
+
+  enqueueCopy(input: {
+    sourceServerId: string;
+    sourcePath: string;
+    destinationServerId: string;
+    destinationDir: string;
+    overwrite?: boolean;
+  }): TransferSnapshot {
+    this.assertOpen();
+    const sourcePath = validateRemotePath(input.sourcePath);
+    const destDir = validateRemotePath(input.destinationDir);
+    if (!input.sourceServerId || !input.destinationServerId)
+      throw new MeridianError(
+        "VALIDATION",
+        "Source and destination servers are required",
+      );
+    const name = posix.basename(sourcePath);
+    if (name === "/" || name === "." || name === "..")
+      throw new MeridianError("VALIDATION", "Cannot copy the root folder");
+    const rec: TransferRecord = {
+      snapshot: {
+        id: randomUUID(),
+        serverId: input.sourceServerId,
+        direction: "copy",
+        remotePath: sourcePath,
+        localName: name,
+        bytesTotal: 0,
+        bytesDone: 0,
+        state: "queued",
+        sourceServerId: input.sourceServerId,
+        destinationServerId: input.destinationServerId,
+        destinationPath: posix.join(destDir, name),
+      },
+      localPath: "",
+      remoteDir: destDir,
+      cancelled: false,
+      lastProgressEmit: 0,
+      promise: null,
+      copySourcePath: sourcePath,
+      copySourceServerId: input.sourceServerId,
+      copyDestServerId: input.destinationServerId,
+      copyDestDir: destDir,
+      copyOverwrite: input.overwrite ?? false,
+    };
+    this.transferMap.set(rec.snapshot.id, rec);
+    this.queue.push(rec.snapshot.id);
+    this.emitTransfer(rec);
+    const queued = { ...rec.snapshot };
+    this.pump();
+    return queued;
+  }
+
+  /* ---------------------------------------------------------------------- */
   /* Transfers                                                               */
   /* ---------------------------------------------------------------------- */
 
@@ -1591,12 +2132,13 @@ export class SftpService {
     let partRemote: string | undefined;
     let partLocal: string | undefined;
     let sftpRef: SFTPWrapper | null = null;
+    let destSftpRef: SFTPWrapper | null = null;
     const discardParts = async (): Promise<void> => {
       if (partLocal !== undefined) {
         await rm(partLocal, { force: true }).catch(() => undefined);
       }
       const remotePart = partRemote;
-      const sftp = sftpRef;
+      const sftp = destSftpRef ?? sftpRef;
       if (remotePart !== undefined && sftp) {
         try {
           await this.voidOp((cb) => sftp.unlink(remotePart, cb), remotePart);
@@ -1618,7 +2160,87 @@ export class SftpService {
         },
       };
 
-      if (snap.direction === "upload") {
+      if (snap.direction === "copy") {
+        const sourceServerId = rec.copySourceServerId ?? snap.serverId;
+        const destServerId = rec.copyDestServerId ?? snap.serverId;
+        const sourcePath = rec.copySourcePath ?? snap.remotePath;
+        const destDir = rec.copyDestDir ?? "/";
+        const destSftp =
+          destServerId === sourceServerId
+            ? sftp
+            : await this.getSftp(destServerId).catch((e: unknown) => {
+                const name =
+                  this.store.data.servers.find((s) => s.id === destServerId)?.name ??
+                  "unknown server";
+                throw sideErrorMessage(e, "destination", name, destDir);
+              });
+        destSftpRef = destSftp;
+        this.throwIfCancelled(rec);
+        const serverNameOf = (id: string): string =>
+          this.store.data.servers.find((s) => s.id === id)?.name ?? "unknown server";
+        const sourceName = serverNameOf(sourceServerId);
+        const destName = serverNameOf(destServerId);
+        const finalDest = posix.join(destDir, snap.localName);
+        const sourceLabel = `on source ${sourceName}: ${sourcePath}`;
+        const destLabel = `on destination ${destName}: ${finalDest}`;
+        let sourceStats;
+        try {
+          sourceStats = await this.statFollow(sftp, sourcePath);
+        } catch (e) {
+          throw sideErrorMessage(e, "source", sourceName, sourcePath);
+        }
+        if (!sourceStats.isFile()) {
+          throw new MeridianError(
+            "UNSUPPORTED",
+            `Not a regular file on source ${sourceName}: ${sourcePath} (folders cannot be copied)`,
+          );
+        }
+        snap.destinationPath = finalDest;
+        snap.destinationServerId = destServerId;
+        snap.sourceServerId = sourceServerId;
+        if (!rec.copyOverwrite) {
+          const existingDest = await this.tryLstat(destSftp, finalDest).catch(
+            (e: unknown) => {
+              throw sideErrorMessage(e, "destination", destName, finalDest);
+            },
+          );
+          if (existingDest)
+            throw new MeridianError(
+              "CONFLICT",
+              `Destination already exists on destination ${destName}: ${finalDest}`,
+            );
+        }
+        snap.bytesTotal = sourceStats.size;
+        partRemote = posix.join(destDir, `.${snap.localName}.meridian-part-${snap.id}`);
+        engineOptions.total = sourceStats.size;
+        await pipelinedCopy(
+          asPipelinedSftp(sftp),
+          sourcePath,
+          asPipelinedSftp(destSftp),
+          partRemote,
+          {
+            ...engineOptions,
+            sourceLabel,
+            destinationLabel: destLabel,
+          },
+        );
+        this.throwIfCancelled(rec);
+        // Preserve mode best-effort.
+        try {
+          await this.voidOp(
+            (cb) => destSftp.chmod(partRemote!, sourceStats.mode & 0o7777, cb),
+            destLabel,
+          );
+        } catch {
+          /* best effort */
+        }
+        try {
+          await this.renameReplace(destSftp, partRemote, finalDest);
+        } catch (e) {
+          throw sideErrorMessage(e, "destination", destName, finalDest);
+        }
+        partRemote = undefined;
+      } else if (snap.direction === "upload") {
         const localStats = await stat(rec.localPath).catch((error: unknown) => {
           throw this.normalizeTransferError(error, rec);
         });
@@ -1700,6 +2322,8 @@ export class SftpService {
     } finally {
       this.trimFinished();
       this.touch(snap.serverId);
+      if (rec.copyDestServerId && rec.copyDestServerId !== snap.serverId)
+        this.touch(rec.copyDestServerId);
     }
   }
 

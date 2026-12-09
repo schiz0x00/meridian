@@ -6,13 +6,21 @@ import { IPC } from "../../shared/ipc";
 import {
   sftpCancelTransferSchema,
   sftpChmodSchema,
+  sftpClearRecentSchema,
+  sftpCopySchema,
   sftpDownloadSchema,
   sftpHomeSchema,
+  sftpListBookmarksSchema,
+  sftpListRecentSchema,
   sftpListSchema,
   sftpMkdirSchema,
+  sftpReadPreviewSchema,
   sftpReadTextSchema,
+  sftpRecordRecentSchema,
+  sftpRemoveBookmarkSchema,
   sftpRemoveSchema,
   sftpRenameSchema,
+  sftpSaveBookmarkSchema,
   sftpStatSchema,
   sftpUploadPathsSchema,
   sftpUploadSchema,
@@ -182,4 +190,54 @@ export function registerSftpIpc(ctx: IpcContext, sftp: SftpService): void {
     () => sftp.clearFinishedTransfers(),
     { logger },
   );
+
+  registerHandler(
+    IPC.sftpReadPreview,
+    sftpReadPreviewSchema,
+    ({ serverId, path, offset, tail }) =>
+      sftp.readPreview(serverId, path, {
+        ...(offset !== undefined ? { offset } : {}),
+        ...(tail !== undefined ? { tail } : {}),
+      }),
+    { logger },
+  );
+  registerHandler(
+    IPC.sftpListBookmarks,
+    sftpListBookmarksSchema,
+    ({ serverId }) => sftp.listBookmarks(serverId),
+    { logger },
+  );
+  registerHandler(
+    IPC.sftpSaveBookmark,
+    sftpSaveBookmarkSchema,
+    (input) => sftp.saveBookmark(input),
+    { logger },
+  );
+  registerHandler(
+    IPC.sftpRemoveBookmark,
+    sftpRemoveBookmarkSchema,
+    ({ serverId, id }) => sftp.removeBookmark(serverId, id),
+    { logger },
+  );
+  registerHandler(
+    IPC.sftpListRecent,
+    sftpListRecentSchema,
+    ({ serverId }) => sftp.listRecent(serverId),
+    { logger },
+  );
+  registerHandler(
+    IPC.sftpRecordRecent,
+    sftpRecordRecentSchema,
+    (input) => sftp.recordRecent(input),
+    { logger },
+  );
+  registerHandler(
+    IPC.sftpClearRecent,
+    sftpClearRecentSchema,
+    ({ serverId }) => sftp.clearRecent(serverId),
+    { logger },
+  );
+  registerHandler(IPC.sftpCopy, sftpCopySchema, (input) => sftp.enqueueCopy(input), {
+    logger,
+  });
 }

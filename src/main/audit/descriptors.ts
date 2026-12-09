@@ -198,6 +198,30 @@ export const AUDIT_DESCRIPTORS: AuditDescriptor[] = [
     target: (p) => serverTarget(p),
     detail: (p) => short(str(rec(p).remotePath)),
   }),
+  d({
+    channel: IPC.sftpCopy,
+    action: "sftp.copy",
+    target: (p) =>
+      joinParts(str(rec(p).sourceServerId), str(rec(p).destinationServerId)),
+    detail: (p) => short(str(rec(p).sourcePath)),
+  }),
+  d({
+    channel: IPC.sftpSaveBookmark,
+    action: "sftp.bookmark.save",
+    target: (p) => serverTarget(p),
+    detail: (p) => short(str(rec(p).path)),
+  }),
+  d({
+    channel: IPC.sftpRemoveBookmark,
+    action: "sftp.bookmark.remove",
+    target: (p) => serverTarget(p),
+    detail: (p) => short(str(rec(p).id)),
+  }),
+  d({
+    channel: IPC.sftpClearRecent,
+    action: "sftp.recent.clear",
+    target: (p) => serverTarget(p),
+  }),
   /* Processes */
   d({
     channel: IPC.metricsSignalProcess,
