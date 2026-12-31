@@ -286,8 +286,14 @@ describe("command builders", () => {
     expect(buildVolumesCommand("docker")).toContain("volume ls");
     expect(buildNetworksCommand("docker")).toContain("network ls");
     expect(buildSystemDfCommand("docker")).toContain("system df");
+  });
+
+  it("lists stopped compose projects too", () => {
     expect(buildComposeLsCommand("docker")).toBe(
-      `docker compose ls --format ${shellQuote("json")}`,
+      `docker compose ls --all --format ${shellQuote("json")}`,
+    );
+    expect(buildComposeLsCommand("podman")).toBe(
+      `podman compose ls --all --format ${shellQuote("json")}`,
     );
   });
 

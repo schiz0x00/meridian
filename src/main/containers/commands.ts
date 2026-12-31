@@ -649,7 +649,7 @@ export function buildSystemDfCommand(runtime: ContainerRuntime): string {
 
 export function buildComposeLsCommand(runtime: ContainerRuntime): string {
   const bin = runtimeBinary(runtime);
-  return `${bin} compose ls --format ${q("json")}`;
+  return `${bin} compose ls --all --format ${q("json")}`;
 }
 
 export type ComposeAction = "up" | "down" | "restart" | "stop";
