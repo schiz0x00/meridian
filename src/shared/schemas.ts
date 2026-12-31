@@ -462,16 +462,25 @@ export const serverTestSchema = serverInputSchema.extend({
   serverId: idSchema.optional(),
 });
 
+const batchLineNumberSchema = z.number().int().min(1).max(100_000);
+
+/** Jump host of a batch row: an existing server, or another row of the same batch. */
+const batchJumpSchema = z.union([
+  z.object({ serverId: idSchema }).strict(),
+  z.object({ line: batchLineNumberSchema }).strict(),
+]);
+
 /** Fleet (T10a, additive): batch-add rows, one server per line. */
 export const serversCreateManySchema = z.object({
   lines: z
     .array(
       z.object({
-        line: z.number().int().min(1).max(100_000),
+        line: batchLineNumberSchema,
         name: z.string().trim().min(1).max(120),
         username: z.string().trim().min(1).max(128),
         host: hostSchema,
         port: portSchema,
+        jump: batchJumpSchema.optional(),
       }),
     )
     .min(1)

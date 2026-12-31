@@ -74,6 +74,76 @@ export interface InventoryServiceDeps {
 
 const DEFAULT_KEEPALIVE_SECONDS = 30;
 
+interface BatchRow {
+  line: number;
+  jump: ServersCreateManyInput["lines"][number]["jump"];
+  /** Set when the row passed validation. */
+  pending?: { profile: ServerProfile; input: ServerInput };
+  /** Set when the row is skipped. */
+  reason?: string;
+  /** The batch row this one jumps through. */
+  bastion?: BatchRow;
+}
+
+/**
+ * Resolve jumps between batch rows, skipping every row whose jump host is
+ * unusable. Returns the rows to create, each jump host before the rows that
+ * use it and otherwise in input order.
+ */
+function linkBatchRows(rows: BatchRow[]): NonNullable<BatchRow["pending"]>[] {
+  const byLine = new Map<number, BatchRow[]>();
+  for (const row of rows) {
+    byLine.set(row.line, [...(byLine.get(row.line) ?? []), row]);
+  }
+  for (const row of rows) {
+    if (row.reason !== undefined || !row.jump || !("line" in row.jump)) continue;
+    const { line } = row.jump;
+    const targets = byLine.get(line) ?? [];
+    if (line === row.line) row.reason = "A server cannot use itself as a jump host.";
+    else if (targets.length === 0) row.reason = `Jump host line ${line} is missing.`;
+    else if (targets.length > 1) {
+      row.reason = `Jump host line ${line} occurs more than once.`;
+    } else row.bastion = targets[0];
+  }
+
+  const inCycle = rows.filter((row) => {
+    const seen = new Set<BatchRow>();
+    let next = row.bastion;
+    while (next && next !== row && !seen.has(next)) {
+      seen.add(next);
+      next = next.bastion;
+    }
+    return next === row;
+  });
+  for (const row of inCycle) row.reason ??= "Jump host cycle detected.";
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const row of rows) {
+      if (row.reason === undefined && row.bastion?.reason !== undefined) {
+        row.reason = `Jump host on line ${row.bastion.line} was skipped.`;
+        changed = true;
+      }
+    }
+  }
+
+  const ordered = new Set<BatchRow>();
+  const place = (row: BatchRow): void => {
+    if (ordered.has(row)) return;
+    if (row.bastion) place(row.bastion);
+    ordered.add(row);
+  };
+  for (const row of rows) if (row.reason === undefined) place(row);
+
+  return [...ordered].map((row) => {
+    const pending = row.pending!;
+    const bastionId = row.bastion?.pending?.profile.id;
+    if (bastionId !== undefined) pending.profile.jumpServerId = bastionId;
+    return pending;
+  });
+}
+
 export class InventoryService {
   readonly store: JsonStore<PersistedState>;
   readonly secrets: SecretStore;
@@ -148,18 +218,22 @@ export class InventoryService {
    * the existing server input schema plus reference/credential checks;
    * invalid rows and duplicates of an existing `user@host:port` (or an
    * earlier row in the same batch) are reported in `skipped` instead of
-   * aborting the batch. All valid rows land in one store update. Host
+   * aborting the batch. A row may name a jump host: an existing server, or
+   * another row by line number, which is then created first. A row whose
+   * jump host cannot be used is skipped, never created as a direct
+   * connection. All valid rows land in one store update. Host
    * keys are not trusted here — new servers keep the normal unverified
    * host-key state until each is tested.
    */
   createManyServers(input: ServersCreateManyInput): ServersCreateManyResult {
-    const skipped: { line: number; reason: string }[] = [];
+    const rows: BatchRow[] = [];
     const seen = new Set(
       this.store.data.servers.map((s) => serverIdentityKey(s.username, s.host, s.port)),
     );
-    const pending: { profile: ServerProfile; input: ServerInput }[] = [];
 
     for (const row of input.lines) {
+      const entry: BatchRow = { line: row.line, jump: row.jump };
+      rows.push(entry);
       const candidate: ServerInput = {
         name: row.name,
         host: row.host,
@@ -180,43 +254,45 @@ export class InventoryService {
         agentForwarding: false,
         keepaliveSeconds: DEFAULT_KEEPALIVE_SECONDS,
         hiddenDisks: [],
+        ...(row.jump && "serverId" in row.jump
+          ? { jumpServerId: row.jump.serverId }
+          : {}),
         ...(input.password !== undefined ? { password: input.password } : {}),
       };
       const parsed = serverInputSchema.safeParse(candidate);
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
-        skipped.push({
-          line: row.line,
-          reason: issue
-            ? `${issue.path.join(".") || "line"}: ${issue.message}`
-            : "Invalid server input",
-        });
+        entry.reason = issue
+          ? `${issue.path.join(".") || "line"}: ${issue.message}`
+          : "Invalid server input";
         continue;
       }
       const key = serverIdentityKey(candidate.username, candidate.host, candidate.port);
       if (seen.has(key)) {
-        skipped.push({ line: row.line, reason: "already exists" });
+        entry.reason = "already exists";
         continue;
       }
       try {
         this.validateReferences(parsed.data, null);
         this.validateCredentialsForCreate(parsed.data);
       } catch (error) {
-        skipped.push({
-          line: row.line,
-          reason:
-            error instanceof MeridianError ? error.message : "Invalid server input",
-        });
+        entry.reason =
+          error instanceof MeridianError ? error.message : "Invalid server input";
         continue;
       }
       seen.add(key);
       const id = randomUUID();
       const now = new Date().toISOString();
-      pending.push({
+      entry.pending = {
         profile: this.profileFromInput(parsed.data, id, now, now, null),
         input: parsed.data,
-      });
+      };
     }
+
+    const pending = linkBatchRows(rows);
+    const skipped = rows.flatMap(({ line, reason }) =>
+      reason === undefined ? [] : [{ line, reason }],
+    );
 
     if (pending.length === 0) {
       return { created: [], skipped };
