@@ -16,6 +16,7 @@ import {
   createAlertTrackingState,
   evaluateAlertRule,
   formatAlertMessage,
+  getCustomMetric,
   ruleMatchesServer,
 } from "./evaluate";
 import type { AlertTrackingState } from "./evaluate";
@@ -277,6 +278,7 @@ export class AlertEngine {
         nowMs,
         serverGroupIds: server.groupIds,
         createId: () => randomUUID(),
+        customMetrics: server.customMetrics,
       });
 
       if (result.transition === "skip") {
@@ -291,7 +293,14 @@ export class AlertEngine {
           serverId: snapshot.serverId,
           severity: rule.severity,
           state: "active",
-          message: formatAlertMessage(rule, result.value ?? 0, server.name),
+          message: formatAlertMessage(
+            rule,
+            result.value ?? 0,
+            server.name,
+            rule.customMetricLabel
+              ? getCustomMetric(visible, rule.customMetricLabel)?.unit
+              : undefined,
+          ),
           value: result.value ?? 0,
           startedAt: new Date(nowMs).toISOString(),
         };
@@ -520,6 +529,9 @@ export class AlertEngine {
       enabled: input.enabled,
       ...(input.containerName !== undefined
         ? { containerName: input.containerName }
+        : {}),
+      ...(input.metric === "custom" && input.customMetricLabel !== undefined
+        ? { customMetricLabel: input.customMetricLabel }
         : {}),
       createdAt,
       updatedAt,

@@ -235,21 +235,42 @@ export const tunnelSchema = z.object({
   autoStart: z.boolean(),
 });
 
-export const alertRuleSchema = z.object({
-  id: idSchema.optional(),
-  name: z.string().trim().min(1).max(120),
-  metric: z.enum(["cpu", "memory", "disk", "load", "offline", "container"]),
-  operator: z.enum(["gt", "gte", "lt", "lte", "eq", "neq"]),
-  threshold: z.number().finite().min(0).max(100_000),
-  durationSeconds: z.number().int().min(0).max(86_400),
-  scope: z.enum(["all", "server", "group"]),
-  scopeId: idSchema.optional(),
-  severity: z.enum(["info", "warning", "critical"]),
-  cooldownSeconds: z.number().int().min(0).max(86_400),
-  enabled: z.boolean(),
-  /** T10d (M6b): container name for `container` metric rules. */
-  containerName: z.string().trim().min(1).max(128).optional(),
-});
+export const alertRuleSchema = z
+  .object({
+    id: idSchema.optional(),
+    name: z.string().trim().min(1).max(120),
+    metric: z.enum(["cpu", "memory", "disk", "load", "offline", "container", "custom"]),
+    operator: z.enum(["gt", "gte", "lt", "lte", "eq", "neq"]),
+    /* The widest range any metric allows; narrowed per metric below. */
+    threshold: z.number().finite().min(-1_000_000).max(1_000_000),
+    durationSeconds: z.number().int().min(0).max(86_400),
+    scope: z.enum(["all", "server", "group"]),
+    scopeId: idSchema.optional(),
+    severity: z.enum(["info", "warning", "critical"]),
+    cooldownSeconds: z.number().int().min(0).max(86_400),
+    enabled: z.boolean(),
+    /** T10d (M6b): container name for `container` metric rules. */
+    containerName: z.string().trim().min(1).max(128).optional(),
+    /** Configured custom metric label for `custom` metric rules. */
+    customMetricLabel: z.string().trim().min(1).max(64).optional(),
+  })
+  .superRefine((rule, ctx) => {
+    if (rule.metric === "custom") {
+      if (rule.customMetricLabel === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["customMetricLabel"],
+          message: "A custom metric rule needs a metric name",
+        });
+      }
+    } else if (rule.threshold < 0 || rule.threshold > 100_000) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["threshold"],
+        message: "Threshold must be between 0 and 100000",
+      });
+    }
+  });
 
 export const proxySchema = z.object({
   id: idSchema.optional(),

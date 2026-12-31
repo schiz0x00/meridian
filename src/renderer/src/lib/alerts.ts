@@ -82,6 +82,8 @@ export function metricLabel(metric: AlertMetric): string {
       return "Offline";
     case "container":
       return "Container";
+    case "custom":
+      return "Custom metric";
   }
 }
 
