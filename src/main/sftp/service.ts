@@ -1517,10 +1517,16 @@ export class SftpService {
           );
         });
         if (preserveMode !== undefined) {
-          await this.voidOp(
-            (cb) => sftp.chmod(effectiveTarget, preserveMode, cb),
-            effectiveTarget,
-          );
+          try {
+            await this.voidOp(
+              (cb) => sftp.chmod(effectiveTarget, preserveMode, cb),
+              effectiveTarget,
+            );
+          } catch (error) {
+            // A user who may write the file but does not own it is refused
+            // here, after the content was already saved.
+            if (normalizeSftpError(error).code !== "PERMISSION_DENIED") throw error;
+          }
         }
       };
 
