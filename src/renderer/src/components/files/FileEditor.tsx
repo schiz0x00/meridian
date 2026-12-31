@@ -144,7 +144,54 @@ export function FileEditor() {
     };
   });
 
+  /* Set from the sudo confirmation until the save settles, so that Escape in
+   * it or in the password dialog does not also close the editor. */
+  const sudoBusyRef = useRef(false);
+
+  const doSudoSave = async (): Promise<void> => {
+    const asked = useFilesStore.getState().editor;
+    if (!asked?.sudoOffer || asked.saving || sudoBusyRef.current) return;
+    sudoBusyRef.current = true;
+    try {
+      const server = useAppStore
+        .getState()
+        .snapshot?.servers.find((s) => s.id === asked.serverId);
+      const ok = await requestConfirm({
+        title: "Save with sudo?",
+        message:
+          `“${asked.path}” on ${server?.name ?? asked.serverId} will be written as root.` +
+          (asked.sudoOffer.overwrite
+            ? " This replaces the newer version on the server."
+            : ""),
+        confirmLabel: "Save with sudo",
+        destructive: true,
+      });
+      const store = useFilesStore.getState();
+      // Only the file that was named in the confirmation.
+      if (
+        !ok ||
+        store.editor?.serverId !== asked.serverId ||
+        store.editor.path !== asked.path
+      ) {
+        return;
+      }
+      if (await store.saveEditorWithSudo()) {
+        pushToast({ kind: "success", title: "File saved" });
+      }
+    } catch (error) {
+      const err = toMeridianError(error);
+      pushToast({ kind: "error", title: "Couldn't save file", message: err.message });
+    } finally {
+      // Not at once: the Escape that dismissed the confirmation may still be
+      // on its way to this drawer's listener.
+      setTimeout(() => {
+        sudoBusyRef.current = false;
+      }, 0);
+    }
+  };
+
   const handleClose = async (): Promise<void> => {
+    if (sudoBusyRef.current) return;
     const store = useFilesStore.getState();
     if (store.editor?.dirty) {
       const ok = await requestConfirm({
@@ -429,6 +476,31 @@ export function FileEditor() {
                   data-testid="editor-conflict-overwrite"
                 >
                   Overwrite
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {editor.sudoOffer && !editor.conflict ? (
+          <div
+            className="files-editor__conflict"
+            role="alert"
+            data-testid="editor-sudo"
+          >
+            <AlertTriangle size={18} aria-hidden="true" />
+            <div>
+              <strong>Your login user may not write this file.</strong>
+              <p>Your edits are still here. You can save them as root with sudo.</p>
+              <div className="files-editor__conflict-actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={editor.saving}
+                  onClick={() => void doSudoSave()}
+                  data-testid="editor-sudo-save"
+                >
+                  Save with sudo
                 </Button>
               </div>
             </div>

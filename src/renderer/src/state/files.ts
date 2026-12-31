@@ -74,6 +74,9 @@ export interface EditorState {
   error: string | null;
   /** A save was rejected because the file changed on the server. */
   conflict: boolean;
+  /** Set when a save was refused and can be tried with sudo; `overwrite`
+   *  remembers that it was meant to replace a newer version. */
+  sudoOffer: { overwrite: boolean } | null;
   /** Set when the file cannot be opened as text (binary / too large). */
   readOnlyReason: string | null;
 }
@@ -156,6 +159,8 @@ interface FilesState {
   openFile: (serverId: string, path: string) => Promise<void>;
   setEditorContent: (content: string) => void;
   saveEditor: (options?: { overwrite?: boolean }) => Promise<boolean>;
+  /** Save as root, once a save was refused (`editor.sudoOffer`). */
+  saveEditorWithSudo: () => Promise<boolean>;
   reloadEditor: () => Promise<void>;
   discardEditorIfClean: () => boolean;
   closeEditor: () => void;
@@ -491,6 +496,7 @@ export const useFilesStore = create<FilesState>((set, get) => {
           saving: false,
           error: null,
           conflict: false,
+          sudoOffer: null,
           readOnlyReason: null,
         },
       });
@@ -546,7 +552,7 @@ export const useFilesStore = create<FilesState>((set, get) => {
     async saveEditor(options = {}) {
       const editor = get().editor;
       if (!editor || editor.readOnlyReason) return false;
-      set({ editor: { ...editor, saving: true, error: null } });
+      set({ editor: { ...editor, saving: true, error: null, sudoOffer: null } });
       try {
         const entry = await api.sftp.writeText(
           editor.serverId,
@@ -583,12 +589,75 @@ export const useFilesStore = create<FilesState>((set, get) => {
               saving: false,
               conflict: err.code === "CONFLICT",
               error: err.code === "CONFLICT" ? null : err.message,
+              sudoOffer:
+                err.code === "PERMISSION_DENIED"
+                  ? { overwrite: options.overwrite === true }
+                  : null,
             },
           });
         }
         if (err.code === "CONFLICT") return false;
         throw err;
       }
+    },
+
+    async saveEditorWithSudo() {
+      const editor = get().editor;
+      if (!editor?.sudoOffer || editor.saving) return false;
+      const isSameFile = (other: EditorState | null): other is EditorState =>
+        other?.serverId === editor.serverId && other.path === editor.path;
+      set({ editor: { ...editor, saving: true, error: null } });
+      try {
+        const entry = await api.sftp.writeTextSudo(
+          editor.serverId,
+          editor.path,
+          editor.content,
+          editor.sudoOffer.overwrite
+            ? {}
+            : { expectedModifiedAt: editor.expectedModifiedAt },
+        );
+        const current = get().editor;
+        if (isSameFile(current)) {
+          // Text typed while the save ran is not saved. Changing the path or
+          // the original content would rebuild the view and drop it.
+          const unchanged = current.content === editor.content;
+          set({
+            editor: {
+              ...current,
+              ...(unchanged
+                ? { path: entry.path, originalContent: editor.content }
+                : {}),
+              savedPath: entry.path,
+              expectedModifiedAt: entry.modifiedAt,
+              modifiedAt: entry.modifiedAt,
+              size: entry.size,
+              dirty: !unchanged,
+              saving: false,
+              conflict: false,
+              sudoOffer: null,
+            },
+          });
+        }
+      } catch (error) {
+        const err = toMeridianError(error);
+        const conflict = err.code === "CONFLICT";
+        const current = get().editor;
+        if (isSameFile(current)) {
+          set({
+            editor: {
+              ...current,
+              saving: false,
+              conflict,
+              error: conflict ? null : err.message,
+              sudoOffer: conflict ? null : current.sudoOffer,
+            },
+          });
+        }
+        if (conflict) return false;
+        throw err;
+      }
+      await get().refresh(editor.serverId);
+      return true;
     },
 
     async reloadEditor() {
