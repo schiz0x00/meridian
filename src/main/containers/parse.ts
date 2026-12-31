@@ -694,7 +694,12 @@ export function parseComposeProjects(text: string): ParseResult<ComposeProject> 
     }
     const filesValue = pick(record, ["ConfigFiles", "configFiles", "ConfigFile"]);
     let configFiles: string[] = [];
-    if (typeof filesValue === "string" && filesValue.length > 0) {
+    // Compose reports "N/A" when the containers carry no config file label.
+    if (
+      typeof filesValue === "string" &&
+      filesValue.length > 0 &&
+      filesValue !== "N/A"
+    ) {
       configFiles = filesValue.includes(",")
         ? filesValue
             .split(",")
