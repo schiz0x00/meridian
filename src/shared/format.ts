@@ -10,17 +10,19 @@ export function formatBytes(bytes: number, decimals = 1): string {
   if (!Number.isFinite(bytes)) return "—";
   const sign = bytes < 0 ? "-" : "";
   const absolute = Math.abs(bytes);
-  if (absolute < 1024) return `${sign}${Math.round(absolute)} B`;
+  const places = Math.max(0, Math.min(4, decimals));
 
+  // Pick the unit from the rounded value, so 1023.999 KB reads as 1 MB, not 1024 KB.
   let value = absolute;
   let unit = 0;
-  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+  let shown = String(Math.round(value));
+  while (Number(shown) >= 1024 && unit < BYTE_UNITS.length - 1) {
     value /= 1024;
     unit += 1;
+    shown = value.toFixed(places);
   }
 
-  const fixed = value.toFixed(Math.max(0, Math.min(4, decimals))).replace(/\.0+$/, "");
-  return `${sign}${fixed} ${BYTE_UNITS[unit]}`;
+  return `${sign}${shown.replace(/\.0+$/, "")} ${BYTE_UNITS[unit]}`;
 }
 
 /** Format a throughput value, e.g. `1.4 MB/s`. */
