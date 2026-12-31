@@ -41,6 +41,23 @@ describe("formatBytes", () => {
     expect(formatBytes(1536, 4)).toBe("1.5000 KB");
     expect(formatBytes(1536, 1)).toBe("1.5 KB");
   });
+
+  it("moves up a unit when rounding reaches 1024", () => {
+    expect(formatBytes(1023.7)).toBe("1 KB");
+    expect(formatBytes(1048575)).toBe("1 MB");
+    expect(formatBytes(1048575, 0)).toBe("1 MB");
+    expect(formatBytes(1024 ** 3 - 1)).toBe("1 GB");
+    expect(formatBytes(-1048575)).toBe("-1 MB");
+  });
+
+  it("stays in the unit when rounding stops short of 1024", () => {
+    expect(formatBytes(1048524)).toBe("1023.9 KB");
+    expect(formatBytes(1048575, 4)).toBe("1023.9990 KB");
+  });
+
+  it("has no unit above PB", () => {
+    expect(formatBytes(1024 ** 6)).toBe("1024 PB");
+  });
 });
 
 describe("formatRate", () => {
@@ -48,6 +65,10 @@ describe("formatRate", () => {
     expect(formatRate(0)).toBe("0 B/s");
     expect(formatRate(1024)).toBe("1 KB/s");
     expect(formatRate(Number.NaN)).toBe("—");
+  });
+
+  it("moves up a unit when rounding reaches 1024", () => {
+    expect(formatRate(1048575)).toBe("1 MB/s");
   });
 });
 
