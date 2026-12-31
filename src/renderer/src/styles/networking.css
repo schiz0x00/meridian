@@ -187,6 +187,10 @@
   font-size: var(--text-small);
 }
 
+.net-batch-wrap {
+  overflow-wrap: anywhere;
+}
+
 .detail-tunnels-list {
   list-style: none;
   margin: 0;

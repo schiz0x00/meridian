@@ -467,6 +467,7 @@ export function Discovery() {
           open={batchOpen}
           onClose={() => setBatchOpen(false)}
           keys={keys}
+          servers={servers}
           initialText={batchTextSeed}
         />
       )}
