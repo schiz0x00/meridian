@@ -79,6 +79,16 @@
   gap: var(--space-1);
 }
 
+.alert-rule-warning {
+  color: var(--amber);
+}
+
+.alert-rule-unmatched {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .alert-rule-note {
   border: 1px solid var(--line);
   border-left: 3px solid var(--amber);

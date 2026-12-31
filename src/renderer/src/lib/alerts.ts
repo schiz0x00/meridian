@@ -28,6 +28,7 @@ export const METRIC_OPTIONS: { value: AlertMetric; label: string }[] = [
   { value: "load", label: "Load per core (1 min)" },
   { value: "offline", label: "Offline" },
   { value: "container", label: "Container" },
+  { value: "custom", label: "Custom metric" },
 ];
 
 export const OPERATOR_OPTIONS: { value: AlertOperator; label: string }[] = [
@@ -106,6 +107,8 @@ function trimNumber(value: number, decimals: number): string {
 /** Format a metric value with its unit, e.g. `42%`, `1.25`, `1`. */
 export function formatMetricValue(value: number, metric: AlertMetric): string {
   if (!Number.isFinite(value)) return "—";
+  // Unrounded, as the custom metric tiles show it.
+  if (metric === "custom") return String(value);
   if (isPercentMetric(metric)) return `${trimNumber(value, 1)}%`;
   if (metric === "load") return trimNumber(value, 2);
   return trimNumber(Math.round(value), 0);
@@ -140,6 +143,54 @@ export function severityTone(severity: Severity): "blue" | "amber" | "red" {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Custom metrics                                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface CustomMetricHost {
+  id: string;
+  groupIds: readonly string[];
+  customMetrics?: readonly { label: string; unit: string }[];
+}
+
+export interface CustomMetricScope {
+  /** Distinct labels defined on the servers in scope, sorted. */
+  suggestions: string[];
+  /** Number of servers in scope that have the metric. */
+  matchCount: number;
+  /** The metric's unit when every match has the same one, else "". */
+  unit: string;
+}
+
+/**
+ * What the servers in a rule's scope define, for the custom metric `label`.
+ * Matching follows the alert engine: exact trimmed label, and the first
+ * definition on a server wins.
+ */
+export function customMetricScope(
+  servers: readonly CustomMetricHost[],
+  scope: AlertRule["scope"],
+  scopeId: string | undefined,
+  label: string,
+): CustomMetricScope {
+  const wanted = label.trim();
+  const labels = new Set<string>();
+  const units: string[] = [];
+  for (const server of servers) {
+    if (scope === "server" && server.id !== scopeId) continue;
+    if (scope === "group" && !server.groupIds.includes(scopeId ?? "")) continue;
+    const metrics = server.customMetrics ?? [];
+    for (const metric of metrics) labels.add(metric.label.trim());
+    const match = metrics.find((metric) => metric.label.trim() === wanted);
+    if (match) units.push(match.unit);
+  }
+  return {
+    suggestions: [...labels].sort((a, b) => a.localeCompare(b)),
+    matchCount: units.length,
+    unit: units.every((unit) => unit === units[0]) ? (units[0] ?? "") : "",
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /* Rule summaries                                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -148,9 +199,14 @@ export function severityTone(severity: Severity): "blue" | "amber" | "red" {
  * `CPU ≥ 90% for 60s on web-1`. The duration part is omitted when it is 0;
  * cooldown is omitted from the summary. `scopeLabel` names the target for
  * server/group scoped rules (e.g. the server or group name); for "all"
- * scope the summary says "all servers".
+ * scope the summary says "all servers". `customUnit` follows the threshold
+ * of a custom metric rule.
  */
-export function summarizeRule(rule: AlertRule, scopeLabel?: string): string {
+export function summarizeRule(
+  rule: AlertRule,
+  scopeLabel?: string,
+  customUnit?: string,
+): string {
   const target =
     rule.scope === "all"
       ? "all servers"
@@ -158,6 +214,10 @@ export function summarizeRule(rule: AlertRule, scopeLabel?: string): string {
   const duration = rule.durationSeconds > 0 ? ` for ${rule.durationSeconds}s` : "";
   if (rule.metric === "container") {
     return `Container '${rule.containerName ?? "?"}' not running${duration} on ${target}`;
+  }
+  if (rule.metric === "custom") {
+    const unit = customUnit ? ` ${customUnit}` : "";
+    return `${rule.customMetricLabel ?? "?"} ${operatorSymbol(rule.operator)} ${rule.threshold}${unit}${duration} on ${target}`;
   }
   return `${metricLabel(rule.metric)} ${operatorSymbol(rule.operator)} ${formatMetricValue(rule.threshold, rule.metric)}${duration} on ${target}`;
 }
@@ -357,6 +417,9 @@ export function duplicateRuleInput(rule: AlertRule): AlertRuleInput {
     cooldownSeconds: rule.cooldownSeconds,
     enabled: rule.enabled,
     ...(rule.containerName !== undefined ? { containerName: rule.containerName } : {}),
+    ...(rule.customMetricLabel !== undefined
+      ? { customMetricLabel: rule.customMetricLabel }
+      : {}),
   };
 }
 
@@ -374,6 +437,9 @@ export function ruleToInput(rule: AlertRule): AlertRuleInput {
     cooldownSeconds: rule.cooldownSeconds,
     enabled: rule.enabled,
     ...(rule.containerName !== undefined ? { containerName: rule.containerName } : {}),
+    ...(rule.customMetricLabel !== undefined
+      ? { customMetricLabel: rule.customMetricLabel }
+      : {}),
   };
 }
 
@@ -395,6 +461,8 @@ export interface AlertRuleFormState {
   enabled: boolean;
   /** Container name (only for the `container` metric). */
   containerName: string;
+  /** Configured metric label (only for the `custom` metric). */
+  customMetricLabel: string;
 }
 
 export type AlertRuleFormErrors = Partial<Record<string, string>>;
@@ -417,6 +485,7 @@ export function createDefaultAlertRuleForm(): AlertRuleFormState {
     severity: "warning",
     enabled: true,
     containerName: "",
+    customMetricLabel: "",
   };
 }
 
@@ -433,6 +502,7 @@ export function alertRuleFormFromRule(rule: AlertRule): AlertRuleFormState {
     severity: rule.severity,
     enabled: rule.enabled,
     containerName: rule.containerName ?? "",
+    customMetricLabel: rule.customMetricLabel ?? "",
   };
 }
 
@@ -449,6 +519,7 @@ export function alertRuleFormFromInput(input: AlertRuleInput): AlertRuleFormStat
     severity: input.severity,
     enabled: input.enabled,
     containerName: input.containerName ?? "",
+    customMetricLabel: input.customMetricLabel ?? "",
   };
 }
 
@@ -475,6 +546,9 @@ export function toAlertRuleInput(state: AlertRuleFormState): AlertRuleInput {
   if (state.metric === "container" && state.containerName.trim()) {
     input.containerName = state.containerName.trim();
   }
+  if (state.metric === "custom" && state.customMetricLabel.trim()) {
+    input.customMetricLabel = state.customMetricLabel.trim();
+  }
   return input;
 }
 
@@ -498,8 +572,8 @@ function parseWholeSeconds(
 /**
  * Validate alert rule form state. Rules: name required; threshold within
  * range for the metric (0-100 for percent metrics, 0-1 for offline, 0-100
- * for load per core, decimals allowed); duration/cooldown whole seconds
- * 0-86400; scope target
+ * for load per core, -1000000 to 1000000 for custom metrics, decimals
+ * allowed); duration/cooldown whole seconds 0-86400; scope target
  * required and must exist when scope is server/group.
  */
 export function validateAlertRuleForm(
@@ -528,6 +602,10 @@ export function validateAlertRuleForm(
       if (threshold < 0 || threshold > 1) {
         errors.threshold = "Offline threshold must be 0 or 1";
       }
+    } else if (state.metric === "custom") {
+      if (threshold < -1_000_000 || threshold > 1_000_000) {
+        errors.threshold = "Threshold must be between -1000000 and 1000000";
+      }
     } else if (threshold < 0 || threshold > 100) {
       errors.threshold = "Threshold must be between 0 and 100";
     }
@@ -543,6 +621,14 @@ export function validateAlertRuleForm(
     const t = Number(state.threshold.trim());
     if (Number.isFinite(t) && (t < 0 || t > 1)) {
       errors.threshold = "Container threshold must be 0 or 1";
+    }
+  }
+
+  if (state.metric === "custom") {
+    if (!state.customMetricLabel.trim()) {
+      errors.customMetricLabel = "Metric name is required";
+    } else if (state.customMetricLabel.trim().length > 64) {
+      errors.customMetricLabel = "Metric name must be at most 64 characters";
     }
   }
 
@@ -585,6 +671,7 @@ export const ALERT_RULE_FORM_FIELD_ORDER = [
   "name",
   "metric",
   "operator",
+  "customMetricLabel",
   "threshold",
   "durationSeconds",
   "cooldownSeconds",

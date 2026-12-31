@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { AlertRule, Group, ServerSnapshot } from "@shared/types";
 import {
   COOLDOWN_PRESETS,
@@ -10,6 +10,7 @@ import {
   alertRuleFormFromRule,
   buildAlertRuleInput,
   createDefaultAlertRuleForm,
+  customMetricScope,
   firstInvalidAlertField,
   metricUnit,
   visibleAlertFieldErrors,
@@ -43,6 +44,7 @@ const FIELD_TESTID: Record<string, string> = {
   severity: "alert-rule-severity",
   enabled: "alert-rule-enabled",
   containerName: "alert-rule-container-name",
+  customMetricLabel: "alert-rule-custom-metric",
 };
 
 const SELECT_FIELDS = new Set(["metric", "operator", "scope", "scopeId", "severity"]);
@@ -76,6 +78,7 @@ export function AlertRuleForm({
 
   // Reset whenever the form is (re)opened for a different rule. Adjusting
   // state during render (React's recommended alternative to an effect).
+  const suggestionsId = useId();
   const sessionKey = open ? (rule?.id ?? "new") : null;
   const [session, setSession] = useState<string | null>(sessionKey);
   if (session !== sessionKey) {
@@ -145,6 +148,23 @@ export function AlertRuleForm({
   const metricOptions = METRIC_OPTIONS;
   const unit = metricUnit(form.metric);
   const isOffline = form.metric === "offline";
+  const isCustom = form.metric === "custom";
+  const custom = customMetricScope(
+    servers,
+    form.scope,
+    form.scopeId,
+    form.customMetricLabel,
+  );
+  // Without a metric name or a chosen target there is nothing to count.
+  const showMatches =
+    form.customMetricLabel.trim() !== "" &&
+    (form.scope === "all" || form.scopeId !== "");
+  const matchText =
+    custom.matchCount === 0
+      ? "No server in scope has this metric. The rule can't fire until one does."
+      : custom.matchCount === 1
+        ? "1 server in scope has this metric."
+        : `${custom.matchCount} servers in scope have this metric.`;
 
   return (
     <Modal
@@ -270,6 +290,43 @@ export function AlertRuleForm({
           </Field>
         )}
 
+        {isCustom && (
+          <Field
+            label="Metric name"
+            required
+            error={err("customMetricLabel")}
+            help={
+              showMatches ? (
+                <span
+                  className={custom.matchCount === 0 ? "alert-rule-warning" : undefined}
+                  data-testid="alert-rule-custom-match"
+                >
+                  {matchText}
+                </span>
+              ) : undefined
+            }
+          >
+            {(p) => (
+              <>
+                <Input
+                  {...p}
+                  data-testid="alert-rule-custom-metric"
+                  value={form.customMetricLabel}
+                  onChange={(e) => update({ customMetricLabel: e.target.value })}
+                  list={suggestionsId}
+                  placeholder="e.g. Queue depth"
+                  autoComplete="off"
+                />
+                <datalist id={suggestionsId}>
+                  {custom.suggestions.map((label) => (
+                    <option key={label} value={label} />
+                  ))}
+                </datalist>
+              </>
+            )}
+          </Field>
+        )}
+
         <div className="form-grid-2">
           <Field
             label={`Threshold${unit ? ` (${unit})` : ""}`}
@@ -289,7 +346,7 @@ export function AlertRuleForm({
                 data-testid="alert-rule-threshold"
                 type="number"
                 step="any"
-                min={0}
+                min={isCustom ? undefined : 0}
                 value={form.threshold}
                 onChange={(e) => update({ threshold: e.target.value })}
               />
