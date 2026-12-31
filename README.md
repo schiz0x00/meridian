@@ -83,7 +83,9 @@ stopping, with durations and cooldowns, a history, and optional desktop notifica
 - **Connections**: password and key login (OpenSSH, PEM, PKCS#8 and PuTTY keys, with
   passphrases); servers that ask for a one-time code or another question at login show
   their prompt in a dialog; jump hosts, SOCKS5 proxies and failover addresses; host
-  keys checked and pinned, with a mismatch blocking the connection.
+  keys checked and pinned, with a mismatch blocking the connection. Batch add can
+  import pasted OpenSSH config text: you pick which hosts to add, and single-hop
+  `ProxyJump` hosts are linked (see [Known gaps](#known-gaps) for what is not read).
 - **AI assistant** (optional): bring your own Anthropic-format or OpenAI-compatible
   endpoint, including local ones such as Ollama. It can read metrics and files and
   propose commands; every command waits for your approval, and a plan mode keeps it
@@ -227,6 +229,11 @@ Built with Electron, React, TypeScript, [ssh2](https://github.com/mscdex/ssh2),
   format but have not been tried with a file PuTTY itself wrote. Passphrase-protected
   version 3 files are refused with a hint to convert them (`puttygen key.ppk -O
 private-openssh -o key`), because they need Argon2, which the Electron runtime lacks.
+- **OpenSSH config import is partial.** `Match` and `Include` are not evaluated, so a
+  jump host or other setting in them is missed and the host can appear as a direct
+  connection; the preview warns about this. Hosts that use `ProxyCommand` or more than
+  one jump host in `ProxyJump` are flagged and not added. Key files are never opened:
+  one password or stored key applies to every host added in a pass, at most 200.
 - Agent forwarding uses the agent in `SSH_AUTH_SOCK` and is untested on Windows.
 - The tray icon and native notification popups are covered by tests of their logic
   but have not been checked across desktop environments.

@@ -444,6 +444,34 @@ function hasBadChars(v: string): boolean {
   return /[\s\p{Cc}]/u.test(v);
 }
 
+export function batchNameError(name: string): string | null {
+  if (!name) return "Name is required";
+  if (name.length > 120) return "Name must be 120 characters or fewer";
+  return null;
+}
+
+export function batchUserError(username: string): string | null {
+  if (!username) return "User is required";
+  if (hasBadChars(username)) return "User must not contain whitespace";
+  if (username.length > 128) return "User must be 128 characters or fewer";
+  return null;
+}
+
+export function batchHostError(host: string): string | null {
+  if (!host) return "Host is required";
+  if (hasBadChars(host)) return "Host must not contain whitespace";
+  if (host.length > 255) return "Host must be 255 characters or fewer";
+  return null;
+}
+
+export const BATCH_PORT_ERROR = "Port must be a whole number between 1 and 65535";
+
+/** The port written as `text`, or null when it is not a valid port. */
+export function parseBatchPort(text: string): number | null {
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
+}
+
 /**
  * Parse `name,user,host,port` lines. Spaces around fields are tolerated,
  * a missing port defaults to 22, blank/comment lines are skipped, and
@@ -471,21 +499,17 @@ export function parseBatchAddLines(text: string): BatchLine[] {
     username = fields[1] ?? "";
     host = fields[2] ?? "";
     const portText = fields[3] ?? "";
-    if (!name) errors.push("Name is required");
-    else if (name.length > 120) errors.push("Name must be 120 characters or fewer");
-    if (!username) errors.push("User is required");
-    else if (hasBadChars(username)) errors.push("User must not contain whitespace");
-    else if (username.length > 128) errors.push("User must be 128 characters or fewer");
-    if (!host) errors.push("Host is required");
-    else if (hasBadChars(host)) errors.push("Host must not contain whitespace");
-    else if (host.length > 255) errors.push("Host must be 255 characters or fewer");
+    for (const error of [
+      batchNameError(name),
+      batchUserError(username),
+      batchHostError(host),
+    ]) {
+      if (error) errors.push(error);
+    }
     if (portText) {
-      const n = Number(portText);
-      if (!Number.isInteger(n) || n < 1 || n > 65535) {
-        errors.push("Port must be a whole number between 1 and 65535");
-      } else {
-        port = n;
-      }
+      const n = parseBatchPort(portText);
+      if (n === null) errors.push(BATCH_PORT_ERROR);
+      else port = n;
     }
     lines.push({
       lineNumber,
