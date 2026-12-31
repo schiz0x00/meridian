@@ -347,6 +347,20 @@ const api: MeridianApi = {
           : {}),
         create: options?.create ?? false,
       }),
+    writeTextSudo: (
+      serverId: string,
+      path: string,
+      content: string,
+      options?: { expectedModifiedAt?: string },
+    ) =>
+      invoke(IPC.sftpWriteTextSudo, {
+        serverId,
+        path,
+        content,
+        ...(options?.expectedModifiedAt !== undefined
+          ? { expectedModifiedAt: options.expectedModifiedAt }
+          : {}),
+      }),
     upload: (serverId: string, remoteDir: string) =>
       invoke(IPC.sftpUpload, { serverId, remoteDir }),
     uploadDropped: async (

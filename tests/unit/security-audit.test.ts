@@ -119,6 +119,7 @@ describe("audit descriptors", () => {
       "sftp:rename",
       "sftp:chmod",
       "sftp:writeText",
+      "sftp:writeTextSudo",
       "sftp:upload",
       "sftp:download",
       "metrics:signalProcess",

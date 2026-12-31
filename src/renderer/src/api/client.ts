@@ -476,6 +476,14 @@ export const api = {
     ): Promise<SftpEntry> {
       return call(() => bridge().sftp.writeText(serverId, path, content, options));
     },
+    writeTextSudo(
+      serverId: string,
+      path: string,
+      content: string,
+      options?: { expectedModifiedAt?: string },
+    ): Promise<SftpEntry> {
+      return call(() => bridge().sftp.writeTextSudo(serverId, path, content, options));
+    },
     upload(serverId: string, remoteDir: string): Promise<TransferSnapshot[]> {
       return call(() => bridge().sftp.upload(serverId, remoteDir));
     },

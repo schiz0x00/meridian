@@ -201,6 +201,12 @@ export const AUDIT_DESCRIPTORS: AuditDescriptor[] = [
     detail: (p) => short(str(rec(p).path)),
   }),
   d({
+    channel: IPC.sftpWriteTextSudo,
+    action: "sftp.writeTextSudo",
+    target: (p) => serverTarget(p),
+    detail: (p) => short(str(rec(p).path)),
+  }),
+  d({
     channel: IPC.sftpUpload,
     action: "sftp.upload",
     target: (p) => serverTarget(p),

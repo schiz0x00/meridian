@@ -700,6 +700,9 @@ export const sftpWriteTextSchema = z.object({
   create: z.boolean().default(false),
 });
 
+/* Saving as root never creates a file, so there is no `create`. */
+export const sftpWriteTextSudoSchema = sftpWriteTextSchema.omit({ create: true });
+
 export const sftpUploadSchema = z.object({
   serverId: idSchema,
   remoteDir: remotePathSchema,
