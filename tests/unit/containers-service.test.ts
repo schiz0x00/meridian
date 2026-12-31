@@ -388,6 +388,137 @@ describe("ContainerService with a stub connection manager", () => {
     expect(text).toContain("\n  ");
   });
 
+  const composeLs = "docker compose ls --all --format 'json'";
+
+  function ok(stdout = ""): ExecResult {
+    return { stdout, stderr: "", code: 0 };
+  }
+
+  function listing(configFiles: string): ExecResult {
+    return ok(
+      JSON.stringify([{ Name: "shop", Status: "exited(2)", ConfigFiles: configFiles }]),
+    );
+  }
+
+  function check(path: string): string {
+    return `test -f '${path}' && test -r '${path}'`;
+  }
+
+  it("compose up checks the listed config files and passes them on", async () => {
+    const { service, commands } = makeService((command) =>
+      command === composeLs ? listing("/srv/my shop/a.yml,/srv/b.yml") : ok("done\n"),
+    );
+    await expect(service.composeAction("server-1", "shop", "up")).resolves.toEqual({
+      output: "done\n",
+    });
+    expect(commands).toEqual([
+      composeLs,
+      check("/srv/my shop/a.yml"),
+      check("/srv/b.yml"),
+      "docker compose -p 'shop' -f '/srv/my shop/a.yml' -f '/srv/b.yml' up -d",
+    ]);
+  });
+
+  it("compose up refuses a project that is no longer listed", async () => {
+    const { service, commands } = makeService(() => listing("/srv/a.yml"));
+    await expect(service.composeAction("server-1", "sho", "up")).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Compose project 'sho' was not found: Compose no longer lists it",
+    });
+    expect(commands).toEqual([composeLs]);
+  });
+
+  it("compose up refuses a project without a usable config file", async () => {
+    const cases: [string, string][] = [
+      ["N/A", "Compose reports no config file for project 'shop'"],
+      [
+        "/srv/a.yml,b.yml",
+        "Compose reports no config file for project 'shop' that can be used: " +
+          "'b.yml' is not an absolute path",
+      ],
+      [
+        "-",
+        "Compose reports no config file for project 'shop' that can be used: " +
+          "'-' is not an absolute path",
+      ],
+    ];
+    for (const [configFiles, message] of cases) {
+      const { service, commands } = makeService(() => listing(configFiles));
+      await expect(
+        service.composeAction("server-1", "shop", "up"),
+      ).rejects.toMatchObject({ code: "NOT_FOUND", message });
+      expect(commands).toEqual([composeLs]);
+    }
+  });
+
+  it("compose up names a missing config file and starts nothing", async () => {
+    const { service, commands } = makeService((command) => {
+      if (command === composeLs) return listing("/srv/a.yml,/srv/gone.yml");
+      return command.includes("gone") ? { stdout: "", stderr: "", code: 1 } : ok();
+    });
+    await expect(service.composeAction("server-1", "shop", "up")).rejects.toMatchObject(
+      {
+        code: "NOT_FOUND",
+        message:
+          "Config file '/srv/gone.yml' of compose project 'shop' was not found " +
+          "on the server or can't be read by the login user",
+      },
+    );
+    expect(commands).toEqual([composeLs, check("/srv/a.yml"), check("/srv/gone.yml")]);
+  });
+
+  it("compose up reports a file check that fails for another reason", async () => {
+    const { service, commands } = makeService((command) =>
+      command === composeLs
+        ? listing("/srv/a.yml")
+        : { stdout: "", stderr: "sh: fork: retry", code: 2 },
+    );
+    await expect(service.composeAction("server-1", "shop", "up")).rejects.toMatchObject(
+      {
+        code: "INTERNAL",
+        message: "Container command failed (compose up shop): sh: fork: retry",
+      },
+    );
+    expect(commands).toEqual([composeLs, check("/srv/a.yml")]);
+  });
+
+  it("compose up stops when the listing fails", async () => {
+    const { service, commands } = makeService(() => ({
+      stdout: "",
+      stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
+      code: 1,
+    }));
+    await expect(service.composeAction("server-1", "shop", "up")).rejects.toMatchObject(
+      {
+        code: "DOCKER_UNAVAILABLE",
+      },
+    );
+    expect(commands).toEqual([composeLs]);
+  });
+
+  it("compose up passes on Compose's error for a malformed file", async () => {
+    const { service, commands } = makeService((command) => {
+      if (command === composeLs) return listing("/srv/a.yml");
+      if (command.startsWith("test ")) return ok();
+      return { stdout: "", stderr: "yaml: line 3: mapping values", code: 15 };
+    });
+    await expect(service.composeAction("server-1", "shop", "up")).rejects.toMatchObject(
+      {
+        message:
+          "Container command failed (compose up shop): yaml: line 3: mapping values",
+      },
+    );
+    expect(commands).toHaveLength(3);
+  });
+
+  it("compose down, stop and restart run one command each", async () => {
+    for (const action of ["down", "stop", "restart"] as const) {
+      const { service, commands } = makeService(() => ok());
+      await service.composeAction("server-1", "shop", action);
+      expect(commands).toEqual([`docker compose -p 'shop' ${action}`]);
+    }
+  });
+
   it("returns the new container id from run", async () => {
     const { service } = makeService(() => ({
       stdout: "abc123def\n",

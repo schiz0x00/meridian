@@ -411,4 +411,14 @@ describe("parseVersion / info / df / compose", () => {
       { name: "db", status: "exited(1)", configFiles: ["/a.yml", "/b.yml"] },
     ]);
   });
+
+  it("keeps a stopped compose project and reads N/A as no config files", () => {
+    const text = JSON.stringify([
+      { Name: "old", Status: "exited(2)", ConfigFiles: "N/A" },
+    ]);
+    expect(parseComposeProjects(text)).toEqual({
+      items: [{ name: "old", status: "exited(2)", configFiles: [] }],
+      skipped: 0,
+    });
+  });
 });

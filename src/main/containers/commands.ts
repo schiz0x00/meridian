@@ -649,7 +649,7 @@ export function buildSystemDfCommand(runtime: ContainerRuntime): string {
 
 export function buildComposeLsCommand(runtime: ContainerRuntime): string {
   const bin = runtimeBinary(runtime);
-  return `${bin} compose ls --format ${q("json")}`;
+  return `${bin} compose ls --all --format ${q("json")}`;
 }
 
 export type ComposeAction = "up" | "down" | "restart" | "stop";
@@ -661,16 +661,39 @@ export function validateComposeAction(value: string): ComposeAction {
   return value;
 }
 
+/** Absolute only: a relative path would resolve against the login folder and
+ *  `-` would make Compose read standard input. */
+function validateComposeFile(path: string): string {
+  assertNoNulOrNewline(path, "Compose config file");
+  if (!path.startsWith("/")) {
+    throw validation(`Compose config file '${path}' must be an absolute path`);
+  }
+  return path;
+}
+
+/** Exits 0 when the path is a file the login user can read, 1 when not. */
+export function buildComposeFileCheckCommand(path: string): string {
+  const file = q(validateComposeFile(path));
+  return `test -f ${file} && test -r ${file}`;
+}
+
+/** `configFiles` is required for `up` and ignored by the other actions, which
+ *  find the project's containers by name. */
 export function buildComposeActionCommand(
   runtime: ContainerRuntime,
   project: string,
   action: ComposeAction,
+  configFiles: readonly string[] = [],
 ): string {
   const bin = runtimeBinary(runtime);
   const proj = validateComposeProject(project);
   validateComposeAction(action);
-  const sub = action === "up" ? "up -d" : action;
-  return `${bin} compose -p ${q(proj)} ${sub}`;
+  if (action !== "up") return `${bin} compose -p ${q(proj)} ${action}`;
+  if (configFiles.length === 0) {
+    throw validation("Compose up needs at least one config file");
+  }
+  const files = configFiles.map((path) => `-f ${q(validateComposeFile(path))}`);
+  return `${bin} compose -p ${q(proj)} ${files.join(" ")} up -d`;
 }
 
 export function buildRunCommand(
