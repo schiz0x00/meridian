@@ -620,6 +620,7 @@ export function registerAllIpc(ctx: IpcContext): void {
     logger: ctx.logger,
     emit: broadcast,
     connectionManager,
+    authPromptBroker,
   });
 
   const containers =

@@ -25,6 +25,7 @@ import {
   sftpUploadPathsSchema,
   sftpUploadSchema,
   sftpWriteTextSchema,
+  sftpWriteTextSudoSchema,
 } from "../../shared/schemas";
 import type { SftpService } from "../sftp/service";
 import { getMainWindow } from "../window";
@@ -115,6 +116,16 @@ export function registerSftpIpc(ctx: IpcContext, sftp: SftpService): void {
       sftp.writeText(serverId, path, content, {
         ...(expectedModifiedAt !== undefined ? { expectedModifiedAt } : {}),
         create,
+      }),
+    { logger },
+  );
+
+  registerHandler(
+    IPC.sftpWriteTextSudo,
+    sftpWriteTextSudoSchema,
+    ({ serverId, path, content, expectedModifiedAt }) =>
+      sftp.writeTextSudo(serverId, path, content, {
+        ...(expectedModifiedAt !== undefined ? { expectedModifiedAt } : {}),
       }),
     { logger },
   );

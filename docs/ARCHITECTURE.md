@@ -246,10 +246,18 @@ pane owns one session id.
 
 ## 10. SFTP / Docker / scripts / tunnels
 
-- SFTP paths are remote strings; operations use ssh2 SFTP, never shell interpolation.
-  Recursive delete traverses with SFTP. Editor refuses files > 2 MB or binary.
-  Transfers are pipelined SFTP reads and writes in 32 KiB chunks with progress and
-  cancellation.
+- SFTP paths are remote strings; operations use ssh2 SFTP and do not go through a
+  shell, with one exception, saving with sudo (below). Recursive delete traverses with
+  SFTP. Editor refuses files > 2 MB or binary. Transfers are pipelined SFTP reads and
+  writes in 32 KiB chunks with progress and cancellation.
+- Save with sudo (`sftp:writeTextSudo`) stages the content over SFTP in a new 0600 file
+  in the login user's home, then runs a constant `sh` script under sudo that copies it
+  over the existing target. Paths are only ever shell-quoted positional arguments, and
+  paths with a backslash or control character are refused. `sudo -n` is tried first;
+  only if it asks for a password is one requested through the sign-in prompt and written
+  once to stdin of `sudo -k -S`. It is never stored or logged. The modification time is
+  checked before each attempt, and the staged file is removed afterwards. The copy is
+  not atomic, and if the connection is lost the staged file can stay behind.
 - Docker commands are whitelisted, ids/names validated against a strict regex, all
   arguments shell-quoted. Logs stream via a channel; inspect JSON parsed and capped.
   Create and template deploy build one command from individually shell-quoted parts.

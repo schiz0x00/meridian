@@ -155,6 +155,7 @@ export const IPC = {
   sftpChmod: "sftp:chmod",
   sftpReadText: "sftp:readText",
   sftpWriteText: "sftp:writeText",
+  sftpWriteTextSudo: "sftp:writeTextSudo",
   sftpUpload: "sftp:upload",
   sftpUploadPaths: "sftp:uploadPaths",
   sftpDownload: "sftp:download",
@@ -719,6 +720,16 @@ export interface MeridianApi {
       path: string,
       content: string,
       options?: { expectedModifiedAt?: string; create?: boolean },
+    ): Promise<SftpEntry>;
+    /**
+     * Replace an existing text file through sudo, keeping its owner and mode.
+     * Main asks for the sudo password itself if one is needed.
+     */
+    writeTextSudo(
+      serverId: string,
+      path: string,
+      content: string,
+      options?: { expectedModifiedAt?: string },
     ): Promise<SftpEntry>;
     /** Opens a file picker in main. */
     upload(serverId: string, remoteDir: string): Promise<TransferSnapshot[]>;

@@ -180,6 +180,7 @@ const AUDIT_LABELS: Record<string, string> = {
   "sftp.rename": "File renamed",
   "sftp.chmod": "Permissions changed",
   "sftp.writeText": "File written",
+  "sftp.writeTextSudo": "File written with sudo",
   "sftp.upload": "File uploaded",
   "sftp.copy": "File copied between servers",
   "sftp.bookmark.save": "Bookmark saved",

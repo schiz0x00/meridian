@@ -48,6 +48,13 @@ disconnect.
 An SFTP browser with upload by drag and drop, a transfer queue, previews, bookmarks,
 copy between servers, and an editor with syntax highlighting that saves atomically.
 
+If the login user may not write a file, the editor offers to save it with sudo, after
+you confirm the server and path. This only replaces existing text files that the login
+user can read, and keeps their owner and mode. It copies over the file, so unlike a
+normal save it is not atomic: a full disk or a crash during the copy can leave a
+partial file. It needs sudo to work without a terminal, takes at most a password (no
+one-time code), and refuses paths containing a backslash or control character.
+
 ![A Python script open in the built-in editor](docs/screenshots/files-editor.png)
 
 ### Manage containers

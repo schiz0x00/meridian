@@ -28,10 +28,19 @@ import type {
 } from "../../shared/types";
 import type { SecretStore } from "../store/secrets";
 import type { JsonStore } from "../store/store";
-import type { SshLogger } from "../ssh/connection";
+import type { AuthPromptBroker } from "../ssh/auth-prompt";
+import type { ExecStreamHandle, SshLogger } from "../ssh/connection";
 import { ConnectionManager } from "../ssh/connection-manager";
 import type { ConnectionLease } from "../ssh/connection-manager";
 import { normalizeSshError } from "../ssh/errors";
+import {
+  assertSudoPath,
+  buildSudoCommand,
+  classifySudoResult,
+  type SudoAttempt,
+  type SudoOutcome,
+  type SudoRunResult,
+} from "./sudo";
 
 /* -------------------------------------------------------------------------- */
 /* SFTP (T5a) — constants + pure helpers (unit-tested)                         */
@@ -46,6 +55,9 @@ export const TRANSFER_CHUNK_BYTES = 32 * 1024;
 export const TRANSFER_WINDOW = 32;
 const PROGRESS_EMIT_INTERVAL_MS = 100;
 const BINARY_SAMPLE_BYTES = 8192;
+export const SUDO_TIMEOUT_MS = 30_000;
+export const SUDO_PASSWORD_TIMEOUT_MS = 60_000;
+const SUDO_STDERR_BYTES = 16 * 1024;
 
 /** Validate + normalise a remote POSIX path. Throws VALIDATION. */
 export function validateRemotePath(path: string): string {
@@ -828,6 +840,36 @@ export async function pipelinedCopy(
   }
 }
 
+/** Encode editor content, enforcing the text editor's size limit. */
+function textBuffer(content: string): Buffer {
+  if (typeof content !== "string") {
+    throw new MeridianError("VALIDATION", "Content must be a string");
+  }
+  const buffer = Buffer.from(content, "utf8");
+  if (buffer.length > MAX_TEXT_FILE_BYTES) {
+    throw new MeridianError(
+      "QUOTA",
+      `Content exceeds the ${MAX_TEXT_FILE_BYTES} byte limit for the text editor`,
+    );
+  }
+  return buffer;
+}
+
+/** CONFLICT unless the file still has the modification time it was read with. */
+function assertUnmodified(existing: Stats | null, expectedModifiedAt: string): void {
+  const expectedMs = Date.parse(expectedModifiedAt);
+  if (Number.isNaN(expectedMs)) {
+    throw new MeridianError(
+      "VALIDATION",
+      "expectedModifiedAt is not a valid timestamp",
+    );
+  }
+  // SFTP stores mtime at second granularity.
+  if (!existing || Math.floor(expectedMs / 1000) !== Math.floor(existing.mtime)) {
+    throw new MeridianError("CONFLICT", "File has been modified since it was read");
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* SFTP (T5a) — SftpService                                                    */
 /* -------------------------------------------------------------------------- */
@@ -840,6 +882,8 @@ export interface SftpServiceDeps {
   connectionManager?: ConnectionManager;
   logger: SshLogger;
   emit: SftpEventEmitter;
+  /** Asks for the sudo password; without it only passwordless sudo works. */
+  authPromptBroker?: AuthPromptBroker;
 }
 
 interface ChannelEntry {
@@ -873,6 +917,7 @@ export class SftpService {
   readonly emit: SftpEventEmitter;
   readonly connectionManager: ConnectionManager;
 
+  private readonly authPromptBroker: AuthPromptBroker | null;
   private readonly channels = new Map<string, ChannelEntry>();
   private readonly transferMap = new Map<string, TransferRecord>();
   private readonly queue: string[] = [];
@@ -883,6 +928,7 @@ export class SftpService {
     this.store = deps.store;
     this.logger = deps.logger;
     this.emit = deps.emit;
+    this.authPromptBroker = deps.authPromptBroker ?? null;
     if (deps.connectionManager) {
       this.connectionManager = deps.connectionManager;
     } else if (deps.secrets) {
@@ -1451,16 +1497,7 @@ export class SftpService {
     options: { expectedModifiedAt?: string; create?: boolean } = {},
   ): Promise<SftpEntry> {
     const target = validateRemotePath(path);
-    if (typeof content !== "string") {
-      throw new MeridianError("VALIDATION", "Content must be a string");
-    }
-    const buffer = Buffer.from(content, "utf8");
-    if (buffer.length > MAX_TEXT_FILE_BYTES) {
-      throw new MeridianError(
-        "QUOTA",
-        `Content exceeds the ${MAX_TEXT_FILE_BYTES} byte limit for the text editor`,
-      );
-    }
+    const buffer = textBuffer(content);
     const sftp = await this.getSftp(serverId);
     try {
       // Resolve symlinks up front: saving writes to the resolved target so
@@ -1484,27 +1521,7 @@ export class SftpService {
         throw new MeridianError("CONFLICT", `File already exists: ${target}`);
       }
       if (options.expectedModifiedAt !== undefined) {
-        const expectedMs = Date.parse(options.expectedModifiedAt);
-        if (Number.isNaN(expectedMs)) {
-          throw new MeridianError(
-            "VALIDATION",
-            "expectedModifiedAt is not a valid timestamp",
-          );
-        }
-        if (!existing) {
-          throw new MeridianError(
-            "CONFLICT",
-            "File has been modified since it was read",
-          );
-        }
-        // SFTP stores mtime at second granularity.
-        const actualMs = existing.mtime * 1000;
-        if (Math.floor(expectedMs / 1000) !== Math.floor(actualMs / 1000)) {
-          throw new MeridianError(
-            "CONFLICT",
-            "File has been modified since it was read",
-          );
-        }
+        assertUnmodified(existing, options.expectedModifiedAt);
       }
       const preserveMode =
         existing && !existing.isSymbolicLink() ? existing.mode & 0o7777 : undefined;
@@ -1517,10 +1534,16 @@ export class SftpService {
           );
         });
         if (preserveMode !== undefined) {
-          await this.voidOp(
-            (cb) => sftp.chmod(effectiveTarget, preserveMode, cb),
-            effectiveTarget,
-          );
+          try {
+            await this.voidOp(
+              (cb) => sftp.chmod(effectiveTarget, preserveMode, cb),
+              effectiveTarget,
+            );
+          } catch (error) {
+            // A user who may write the file but does not own it is refused
+            // here, after the content was already saved.
+            if (normalizeSftpError(error).code !== "PERMISSION_DENIED") throw error;
+          }
         }
       };
 
@@ -1587,6 +1610,224 @@ export class SftpService {
       return await this.entryFor(sftp, effectiveTarget);
     } finally {
       this.touch(serverId);
+    }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Save as root                                                            */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Replace an existing text file through sudo, keeping its owner and mode:
+   * the content is staged in the login user's home and copied over the file.
+   * Nothing is created, and the file is left alone when in doubt.
+   */
+  async writeTextSudo(
+    serverId: string,
+    path: string,
+    content: string,
+    options: { expectedModifiedAt?: string } = {},
+  ): Promise<SftpEntry> {
+    const target = validateRemotePath(path);
+    const buffer = textBuffer(content);
+    assertSudoPath(path);
+    const sftp = await this.getSftp(serverId);
+    try {
+      const linkStats = await this.lstat(sftp, target);
+      let resolved = target;
+      if (linkStats.isSymbolicLink()) {
+        resolved = validateRemotePath(await this.realpath(sftp, target));
+        assertSudoPath(resolved);
+      }
+      const stats = await this.lstat(sftp, resolved);
+      if (!stats.isFile()) {
+        throw new MeridianError("UNSUPPORTED", `Not a regular file: ${resolved}`);
+      }
+      // Only existing text files that the login user can read.
+      await this.readText(serverId, resolved);
+
+      const baseline =
+        options.expectedModifiedAt ?? new Date(stats.mtime * 1000).toISOString();
+      // Looked up each time: the channel may be closed while a prompt is open.
+      const assertStillCurrent = async (): Promise<void> => {
+        const now = await this.tryLstat(await this.getSftp(serverId), resolved);
+        assertUnmodified(now, baseline);
+        if (!now?.isFile()) {
+          throw new MeridianError("CONFLICT", `No longer a regular file: ${resolved}`);
+        }
+      };
+      await assertStillCurrent();
+
+      const home = await this.home(serverId);
+      const tempPath = posix.join(home, `.meridian-tmp-${randomUUID()}`);
+      assertSudoPath(tempPath);
+      try {
+        await this.stageFile(serverId, tempPath, buffer);
+        await assertStillCurrent();
+        let outcome = await this.runSudo(serverId, "passwordless", tempPath, resolved);
+        if (outcome.kind === "password-required") {
+          const password = await this.askSudoPassword(serverId, resolved);
+          await assertStillCurrent();
+          outcome = await this.runSudo(
+            serverId,
+            "password",
+            tempPath,
+            resolved,
+            password,
+          );
+        }
+        if (outcome.kind !== "saved") {
+          throw outcome.kind === "failed"
+            ? outcome.error
+            : new MeridianError("AUTH_FAILED", `sudo asked again: ${resolved}`);
+        }
+      } finally {
+        await this.removeStaged(serverId, tempPath);
+      }
+      return await this.entryFor(await this.getSftp(serverId), resolved);
+    } finally {
+      this.touch(serverId);
+    }
+  }
+
+  private async stageFile(
+    serverId: string,
+    tempPath: string,
+    buffer: Buffer,
+  ): Promise<void> {
+    const sftp = await this.getSftp(serverId);
+    try {
+      await this.voidOp(
+        (cb) => sftp.writeFile(tempPath, buffer, { mode: 0o600, flag: "wx" }, cb),
+        tempPath,
+      );
+    } catch (error) {
+      const cause = normalizeSftpError(error);
+      throw new MeridianError(
+        cause.code,
+        `Could not stage a temporary copy; file not changed: ${cause.message}`,
+      );
+    }
+  }
+
+  private async askSudoPassword(serverId: string, path: string): Promise<string> {
+    const server = this.store.data.servers.find((s) => s.id === serverId);
+    if (!this.authPromptBroker || !server) {
+      throw new MeridianError(
+        "UNSUPPORTED",
+        `sudo needs a password, which cannot be asked for; file not changed: ${path}`,
+      );
+    }
+    let answers: string[] = [];
+    try {
+      answers = await this.authPromptBroker.ask({
+        serverId,
+        serverName: server.name,
+        username: server.username,
+        host: server.host,
+        instructions: `Saving ${path} as root.`,
+        prompts: [{ text: `sudo password for ${server.username}`, echo: false }],
+        interactive: true,
+      });
+    } catch {
+      // Cancelled, timed out or locked: reported below.
+    }
+    const password = answers[0];
+    if (password === undefined) {
+      throw new MeridianError(
+        "CANCELLED",
+        `No password was entered; file not changed: ${path}`,
+      );
+    }
+    if (["\0", "\r", "\n"].some((c) => password.includes(c))) {
+      throw new MeridianError(
+        "VALIDATION",
+        `The password contains a line break or NUL; file not changed: ${path}`,
+      );
+    }
+    return password;
+  }
+
+  /** One sudo attempt. The password goes to stdin, once, and nowhere else. */
+  private async runSudo(
+    serverId: string,
+    attempt: SudoAttempt,
+    tempPath: string,
+    target: string,
+    password?: string,
+  ): Promise<SudoOutcome> {
+    const handle: ExecStreamHandle = await this.connectionManager.execStream(
+      serverId,
+      buildSudoCommand(attempt, tempPath, target),
+      { interactive: true },
+    );
+    if (password !== undefined && (!handle.write || !handle.end)) {
+      handle.stop();
+      throw new MeridianError(
+        "UNSUPPORTED",
+        `The password cannot be sent on this connection; file not changed: ${target}`,
+      );
+    }
+    const result = await new Promise<SudoRunResult>((resolve) => {
+      let stderr = Buffer.alloc(0);
+      let settled = false;
+      const finish = (code: number | null, timedOut = false): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stderr: stderr.toString("utf8"), timedOut });
+      };
+      const timer = setTimeout(
+        () => {
+          finish(null, true);
+          handle.stop();
+        },
+        password === undefined ? SUDO_TIMEOUT_MS : SUDO_PASSWORD_TIMEOUT_MS,
+      );
+      handle.onData((chunk, stream) => {
+        if (stream !== "stderr") return;
+        stderr = Buffer.concat([stderr, chunk]).subarray(-SUDO_STDERR_BYTES);
+      });
+      handle.onClose((info) => finish(info.code));
+      try {
+        if (password !== undefined) handle.write?.(`${password}\n`);
+        handle.end?.();
+      } catch {
+        finish(null);
+        handle.stop();
+      }
+    });
+    return classifySudoResult(result, attempt, { temp: tempPath, target }, password);
+  }
+
+  /** Remove a staged copy. Never throws, so it cannot hide the real error. */
+  private async removeStaged(serverId: string, tempPath: string): Promise<void> {
+    const unlink = (sftp: SFTPWrapper): Promise<void> =>
+      this.voidOp((cb) => sftp.unlink(tempPath, cb), tempPath);
+    const gone = (error: unknown): boolean =>
+      error instanceof MeridianError && error.code === "SFTP_NOT_FOUND";
+    try {
+      await unlink(await this.getSftp(serverId));
+      return;
+    } catch (error) {
+      if (gone(error)) return;
+    }
+    try {
+      // A channel of its own: the cached one may also be carrying transfers.
+      const { sftp, lease } = await this.connectionManager.openSftp(serverId, {
+        interactive: true,
+      });
+      try {
+        await unlink(sftp);
+      } finally {
+        sftp.end();
+        lease.release();
+      }
+    } catch (error) {
+      if (gone(error)) return;
+      this.logger.warn(
+        `Could not remove a temporary copy on server ${serverId}: ${tempPath}`,
+      );
     }
   }
 
