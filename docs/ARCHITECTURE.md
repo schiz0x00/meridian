@@ -226,13 +226,18 @@ closed underneath them. Idle connections close after 5 minutes with no refs.
   First sample uses a second `/proc/stat` read 200 ms later for CPU.
 - Custom metrics: up to eight per server, each a user-defined one-line command with a
   label, unit and optional thresholds. They run as extra sections of the same collector
-  script, each bounded by a 2 s `timeout`; the output must be a number.
+  script, each bounded by a 2 s `timeout`; the output must be a number. The thresholds
+  only colour the tile and never raise alerts.
 - Scheduler: per-server interval from settings (default 5 s), jittered, max 4 concurrent
   collections, paused when app hidden if user chooses. Offline after 90 s without sample.
 - History: in-memory ring (default 720 compact points), not persisted across restarts.
   Never store full process lists in history.
 - Alerts engine evaluates rules after each sample; dedupes with cooldown; emits events
-  and native notifications; persists active/resolved history.
+  and native notifications; persists active/resolved history. A custom metric rule
+  matches the configured label (the first one, if a server repeats it). While the server
+  is not online or the metric has no number the value is unknown, and the alert stays as
+  it is. Once the server no longer defines that label, because it was removed or
+  renamed, the alert resolves at the next evaluation.
 
 ## 9. Terminal
 
