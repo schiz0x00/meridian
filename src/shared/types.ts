@@ -92,6 +92,8 @@ export interface CustomMetricDefinition {
 
 /** T10d (M7): a collected custom-metric value in a sample. */
 export interface CustomMetricValue {
+  /** Configured label. `label` is the displayed one, which JSON output can override. */
+  metric?: string;
   label: string;
   unit: string;
   value: number | null;

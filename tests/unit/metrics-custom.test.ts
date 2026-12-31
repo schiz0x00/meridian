@@ -76,6 +76,18 @@ describe("parseCustomMetricOutput (T10d M7)", () => {
   });
 });
 
+describe("parseCustomMetricOutput configured label", () => {
+  it.each([
+    ["plain output", "42"],
+    ["a JSON label override", '{"value":1,"label":"Other"}'],
+    ["a timeout", `${CUSTOM_TIMEOUT_MARKER}\n`],
+    ["no output", ""],
+    ["no number", "none"],
+  ])("keeps the configured label with %s", (_name, output) => {
+    expect(parseCustomMetricOutput(def, output).metric).toBe(def.label);
+  });
+});
+
 describe("parseCustomMetrics sections", () => {
   it("reads custom-<i> sections in definition order, others untouched", () => {
     const text = [

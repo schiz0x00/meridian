@@ -1208,7 +1208,7 @@ export function parseCustomMetricOutput(
   rawText: string,
 ): CustomMetricValue {
   const text = capBytes(rawText, CUSTOM_METRIC_MAX_BYTES);
-  const base = { label: def.label, unit: def.unit };
+  const base = { metric: def.label, label: def.label, unit: def.unit };
   if (text.includes(CUSTOM_TIMEOUT_MARKER)) {
     return { ...base, value: null, state: "unknown", reason: "timed out" };
   }
@@ -1223,6 +1223,7 @@ export function parseCustomMetricOutput(
         const rec = parsed as Record<string, unknown>;
         if (typeof rec.value === "number" && Number.isFinite(rec.value)) {
           return {
+            metric: def.label,
             label: typeof rec.label === "string" && rec.label ? rec.label : def.label,
             unit: typeof rec.unit === "string" ? rec.unit.slice(0, 12) : def.unit,
             value: rec.value,
