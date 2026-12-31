@@ -29,6 +29,7 @@ import { Switch } from "../components/ui/Switch";
 import { Tabs } from "../components/ui/Tabs";
 import {
   DEFAULT_ALERT_FILTERS,
+  customMetricScope,
   duplicateRuleInput,
   filterAlerts,
   formatValueVsThreshold,
@@ -319,11 +320,28 @@ export function Alerts() {
     {
       key: "summary",
       header: "Summary",
-      render: (r) => (
-        <span data-testid={`rule-summary-${r.id}`}>
-          {summarizeRule(r, ruleScopeLabel(r, servers, groups))}
-        </span>
-      ),
+      render: (r) => {
+        const custom =
+          r.metric === "custom"
+            ? customMetricScope(servers, r.scope, r.scopeId, r.customMetricLabel ?? "")
+            : null;
+        return (
+          <>
+            <span data-testid={`rule-summary-${r.id}`}>
+              {summarizeRule(r, ruleScopeLabel(r, servers, groups), custom?.unit)}
+            </span>
+            {snapshot && custom?.matchCount === 0 && (
+              <span
+                className="alert-rule-warning alert-rule-unmatched small"
+                data-testid={`rule-unmatched-${r.id}`}
+              >
+                <TriangleAlert size={13} aria-hidden="true" />
+                No server in scope has this metric
+              </span>
+            )}
+          </>
+        );
+      },
     },
     {
       key: "scope",

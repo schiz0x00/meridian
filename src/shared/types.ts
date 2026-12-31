@@ -23,7 +23,8 @@ export type TerminalType = "ssh" | "mosh";
 export type TunnelType = "local" | "remote" | "dynamic";
 export type TunnelState = "stopped" | "starting" | "running" | "error";
 export type AlertState = "active" | "acknowledged" | "resolved";
-export type AlertMetric = "cpu" | "memory" | "disk" | "load" | "offline" | "container";
+export type AlertMetric =
+  "cpu" | "memory" | "disk" | "load" | "offline" | "container" | "custom";
 export type AlertOperator = "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
 export type AiProviderKind = "openai" | "anthropic" | "openai-compatible";
 export type IsoTimestamp = string;
@@ -92,6 +93,8 @@ export interface CustomMetricDefinition {
 
 /** T10d (M7): a collected custom-metric value in a sample. */
 export interface CustomMetricValue {
+  /** Configured label. `label` is the displayed one, which JSON output can override. */
+  metric?: string;
   label: string;
   unit: string;
   value: number | null;
@@ -306,6 +309,8 @@ export interface AlertRule {
   enabled: boolean;
   /** T10d (M6b, additive): container name for `container` metric rules. */
   containerName?: string;
+  /** Configured custom metric label for `custom` metric rules. */
+  customMetricLabel?: string;
   createdAt: IsoTimestamp;
   updatedAt: IsoTimestamp;
 }

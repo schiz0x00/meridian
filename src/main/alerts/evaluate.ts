@@ -3,6 +3,8 @@ import type {
   AlertMetric,
   AlertOperator,
   AlertRule,
+  CustomMetricDefinition,
+  CustomMetricValue,
   ServerRuntimeSnapshot,
 } from "../../shared/types";
 
@@ -23,6 +25,11 @@ import type {
  * running, else 0, read from `snapshot.containers`. When that overview is
  * absent (fetch failed / not fetched) the value is "unknown": the rule
  * neither fires nor resolves and tracking is left untouched.
+ *
+ * Custom metric rules match a configured label. A server with no definition
+ * of that label has no value, so an active alert resolves. A defined metric
+ * without a current value (server not online, no sample, not in the sample,
+ * or no number) is "unknown" in the same way as above.
  */
 
 export interface AlertTrackingState {
@@ -59,6 +66,8 @@ export interface EvaluateOptions {
   serverGroupIds?: readonly string[];
   /** Id factory for a firing alert. Defaults to a random UUID. */
   createId?: () => string;
+  /** The server's configured custom metrics. Omitted means it has none. */
+  customMetrics?: readonly CustomMetricDefinition[];
 }
 
 const OPERATOR_SYMBOLS: Record<AlertOperator, string> = {
@@ -123,6 +132,23 @@ export function getContainerMetricValue(
     (c) => normaliseContainerName(c.name) === wanted || c.id === wanted,
   );
   return found && found.state === "running" ? 1 : 0;
+}
+
+/**
+ * The collected value of the custom metric configured as `label`, or null
+ * when it is unknown. Only an online server's sample counts: after a failed
+ * collection the snapshot still carries the previous one. With duplicate
+ * labels the first in definition order decides.
+ */
+export function getCustomMetric(
+  snapshot: ServerRuntimeSnapshot,
+  label: string,
+): (CustomMetricValue & { value: number }) | null {
+  if (snapshot.status !== "online") return null;
+  const wanted = label.trim();
+  const found = snapshot.lastSample?.custom?.find((c) => c.metric?.trim() === wanted);
+  if (!found || found.value === null || !Number.isFinite(found.value)) return null;
+  return { ...found, value: found.value };
 }
 
 export function getMetricValue(
@@ -200,18 +226,27 @@ function metricLabel(metric: AlertMetric): string {
       return "Offline";
     case "container":
       return "Container";
+    case "custom":
+      return "Custom metric";
   }
 }
 
 /**
  * Human-readable message, e.g. `CPU 93% ≥ 90% for 60s on web-1`.
  * The `for Ns` part is omitted when `durationSeconds` is 0.
+ * Custom metrics show unrounded numbers with `customUnit`, the collected unit.
  */
 export function formatAlertMessage(
   rule: AlertRule,
   value: number,
   serverName: string,
+  customUnit?: string,
 ): string {
+  const duration = rule.durationSeconds > 0 ? ` for ${rule.durationSeconds}s` : "";
+  if (rule.metric === "custom") {
+    const suffix = customUnit ? ` ${customUnit}` : "";
+    return `${rule.customMetricLabel ?? "unknown"} ${value}${suffix} ${OPERATOR_SYMBOLS[rule.operator]} ${rule.threshold}${suffix}${duration} on ${serverName}`;
+  }
   const unit =
     rule.metric === "cpu" || rule.metric === "memory" || rule.metric === "disk"
       ? "%"
@@ -223,7 +258,6 @@ export function formatAlertMessage(
       : rule.metric === "container"
         ? `Container '${rule.containerName ?? "unknown"}' ${value === 1 ? "running" : "not running"}`
         : `${metricLabel(rule.metric)} ${formatNumber(value, rule.metric)}${unit} ${op} ${formatNumber(rule.threshold, rule.metric)}${unit}`;
-  const duration = rule.durationSeconds > 0 ? ` for ${rule.durationSeconds}s` : "";
   return `${subject}${duration} on ${serverName}`;
 }
 
@@ -255,6 +289,33 @@ export function evaluateAlertRule(
     }
   }
 
+  // Custom metrics: a defined metric without a current value is unknown in
+  // the same way. A server without the definition falls through with a null
+  // value, which never fires and resolves an active alert.
+  const customLabel = rule.customMetricLabel?.trim();
+  const defined =
+    rule.metric === "custom" &&
+    (options.customMetrics ?? []).some((d) => d.label.trim() === customLabel);
+  const value =
+    rule.metric === "custom"
+      ? defined && customLabel
+        ? (getCustomMetric(snapshot, customLabel)?.value ?? null)
+        : null
+      : getMetricValue(rule.metric, snapshot, rule.containerName);
+  if (
+    defined &&
+    value === null &&
+    rule.enabled &&
+    ruleMatchesServer(rule, snapshot.serverId, serverGroupIds)
+  ) {
+    return {
+      transition: "none",
+      value: null,
+      holds: false,
+      tracking: { ...tracking },
+    };
+  }
+
   const resolvingTracking: AlertTrackingState = {
     conditionSince: null,
     activeAlertId: null,
@@ -266,14 +327,14 @@ export function evaluateAlertRule(
     if (tracking.activeAlertId !== null) {
       return {
         transition: "resolve",
-        value: getMetricValue(rule.metric, snapshot, rule.containerName),
+        value,
         holds: false,
         tracking: resolvingTracking,
       };
     }
     return {
       transition: "none",
-      value: getMetricValue(rule.metric, snapshot, rule.containerName),
+      value,
       holds: false,
       tracking: { ...tracking, conditionSince: null },
     };
@@ -284,20 +345,19 @@ export function evaluateAlertRule(
     if (tracking.activeAlertId !== null) {
       return {
         transition: "resolve",
-        value: getMetricValue(rule.metric, snapshot, rule.containerName),
+        value,
         holds: false,
         tracking: resolvingTracking,
       };
     }
     return {
       transition: "none",
-      value: getMetricValue(rule.metric, snapshot, rule.containerName),
+      value,
       holds: false,
       tracking: { ...tracking, conditionSince: null },
     };
   }
 
-  const value = getMetricValue(rule.metric, snapshot, rule.containerName);
   const holds =
     value !== null && compareMetricValue(value, rule.operator, rule.threshold);
 

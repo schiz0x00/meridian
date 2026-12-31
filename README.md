@@ -67,8 +67,9 @@ servers at once.
 
 ### Get told when something is wrong
 
-Alert rules on CPU, memory, disk, load, a server going offline or a container
-stopping, with durations and cooldowns, a history, and optional desktop notifications.
+Alert rules on CPU, memory, disk, load, a server going offline, a container
+stopping or one of your own custom metrics, with durations and cooldowns, a history,
+and optional desktop notifications.
 
 ![Active alerts and their history](docs/screenshots/alerts.png)
 
@@ -134,7 +135,8 @@ log in with can see.
 
 You can also track your own numbers: each server can have up to eight custom metrics,
 each a one-line command whose output is a number, with a label, a unit and optional
-warning and critical thresholds.
+warning and critical thresholds. Those thresholds only colour the tile. To be alerted,
+add an alert rule that names the metric by its label.
 
 ## Install
 
