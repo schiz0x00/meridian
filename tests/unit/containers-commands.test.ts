@@ -341,8 +341,10 @@ describe("command builders", () => {
   });
 
   it("builds compose commands with a quoted project", () => {
-    expect(buildComposeActionCommand("docker", "proj1", "up")).toBe(
-      `docker compose -p ${shellQuote("proj1")} up -d`,
+    expect(
+      buildComposeActionCommand("docker", "proj1", "up", ["/srv/a/compose.yml"]),
+    ).toBe(
+      `docker compose -p ${shellQuote("proj1")} -f ${shellQuote("/srv/a/compose.yml")} up -d`,
     );
     expect(buildComposeActionCommand("docker", "proj1", "down")).toBe(
       `docker compose -p ${shellQuote("proj1")} down`,
@@ -350,6 +352,42 @@ describe("command builders", () => {
     expect(() => buildComposeActionCommand("docker", "Bad;Project", "up")).toThrow();
     expect(() => buildComposeActionCommand("docker", "-x", "up")).toThrow();
     expect(() => buildComposeActionCommand("docker", "ok", "nuke" as never)).toThrow();
+  });
+
+  it("passes every compose config file to up, quoted and in order", () => {
+    expect(
+      buildComposeActionCommand("podman", "proj1", "up", [
+        "/srv/my app/compose.yml",
+        "/srv/bob's/override.yml",
+      ]),
+    ).toBe(
+      `podman compose -p 'proj1' -f '/srv/my app/compose.yml' -f '/srv/bob'\\''s/override.yml' up -d`,
+    );
+  });
+
+  it("rejects compose up without usable config files", () => {
+    const bad = [
+      undefined,
+      [],
+      ["compose.yml"],
+      ["-"],
+      ["/srv/a.yml", "b.yml"],
+      ["/srv/a\nb.yml"],
+      ["/srv/a\0b.yml"],
+    ];
+    for (const files of bad) {
+      expect(() =>
+        buildComposeActionCommand("docker", "proj1", "up", files),
+      ).toThrowError(expect.objectContaining({ code: "VALIDATION" }));
+    }
+  });
+
+  it("leaves config files out of compose down, stop and restart", () => {
+    for (const action of ["down", "stop", "restart"] as const) {
+      expect(buildComposeActionCommand("docker", "proj1", action, ["/a.yml"])).toBe(
+        `docker compose -p 'proj1' ${action}`,
+      );
+    }
   });
 
   it("builds a run command with every spec value quoted as inert arguments", () => {

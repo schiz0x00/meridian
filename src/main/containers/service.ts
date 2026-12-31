@@ -28,6 +28,7 @@ import { ConnectionManager } from "../ssh/connection-manager";
 import {
   buildActionCommand,
   buildComposeActionCommand,
+  buildComposeFileCheckCommand,
   buildComposeLsCommand,
   buildImagesCommand,
   buildInfoCommand,
@@ -946,6 +947,51 @@ export class ContainerService {
     return parseComposeProjects(result.stdout).items;
   }
 
+  /** The config files Compose reports for a project, checked to be readable on
+   *  the server. Looked up here so no path ever comes from the renderer. */
+  private async composeConfigFiles(
+    serverId: string,
+    project: string,
+  ): Promise<string[]> {
+    const projects = await this.composeProjects(serverId);
+    const listed = projects.find((p) => p.name === project);
+    if (!listed) {
+      throw new MeridianError(
+        "NOT_FOUND",
+        `Compose project '${project}' was not found: Compose no longer lists it`,
+      );
+    }
+    const files = listed.configFiles;
+    const noFile = `Compose reports no config file for project '${project}'`;
+    if (files.length === 0) {
+      throw new MeridianError("NOT_FOUND", noFile);
+    }
+    const relative = files.find((file) => !file.startsWith("/"));
+    if (relative !== undefined) {
+      throw new MeridianError(
+        "NOT_FOUND",
+        `${noFile} that can be used: '${relative}' is not an absolute path`,
+      );
+    }
+    for (const file of files) {
+      const result = await this.connectionManager.exec(
+        serverId,
+        buildComposeFileCheckCommand(file),
+        { timeoutMs: LIST_TIMEOUT_MS },
+      );
+      if (result.code === 1) {
+        throw new MeridianError(
+          "NOT_FOUND",
+          `Config file '${file}' of compose project '${project}' was not found on the server or can't be read by the login user`,
+        );
+      }
+      if (result.code !== 0) {
+        throw mapContainerCliError(result, `compose up ${project}`);
+      }
+    }
+    return files;
+  }
+
   async composeAction(
     serverId: string,
     project: string,
@@ -954,9 +1000,16 @@ export class ContainerService {
     const server = this.requireEnabledServer(serverId);
     const validProject = validateComposeProject(project);
     const validAction = validateComposeAction(action as string);
+    const configFiles =
+      validAction === "up" ? await this.composeConfigFiles(serverId, validProject) : [];
     const result = await this.execChecked(
       serverId,
-      buildComposeActionCommand(server.containerRuntime, validProject, validAction),
+      buildComposeActionCommand(
+        server.containerRuntime,
+        validProject,
+        validAction,
+        configFiles,
+      ),
       {
         timeoutMs: COMPOSE_TIMEOUT_MS,
         maxBytes: LIST_MAX_BYTES,
